@@ -1253,24 +1253,24 @@ class Budgets(list):
     "Each budget that `set_budgets` changed, as `(section, code, build, old, new)` rows."
     def __repr__(self): return '\n'.join(f'{old:>9} -> {new:<9} {build:6}  {s} {c}' for s, c, build, old, new in self)
 
-def set_budgets(
+def update_budgets(
+    text:str, # Contents of a BPL speed file or Rustymath budget file
     expected, # Expected costs keyed by case code, in copies or, for widths, as a 32/64-bit ratio
-    path=_SPEED, # A BPL file/directory, or Rustymath's speed.txt or speed_python.txt
+    *, is_bpl:bool=True, # True for `.bpl` footers, False for Rustymath tab-separated budget lines
     builds=None, # macos, linux or wasm, or a list; None: every column present
     sections=None, # Section names to update; None: all
-    estimate=False, # True for costs that no run has measured on the selected builds, such as estimates for Linux or wasm, which keep budgets at twice the cost
-):
-    "Replace selected budget footers with the budget for each expected cost, by the rule that `rustymath_timing::budget` holds, leaving source, prose and `held` and `busy` lines unchanged; return the changed budgets. A held column's footer keeps this rule budget, and its line gives the cost it is held at."
+    estimate:bool=False, # True for costs that no run has measured on the selected builds, such as estimates for Linux or wasm, which keep budgets at twice the cost
+    name:str='', # Optional file basename for error messages and case labels
+)->tuple[str, Budgets]:
+    "Return `(updated_text, changes)` with selected budget footers replaced for each expected cost."
     if isinstance(builds, str): builds = [builds]
     if isinstance(sections, str): sections = [sections]
     for code, cost in expected.items():
         if not math.isfinite(cost) or cost < 0: raise ValueError(f'{code} should cost {cost}')
-    path = Path(path).expanduser()
-    if path.is_dir(): return Budgets(row for p in sorted(path.glob('*.bpl')) for row in set_budgets(expected, p, builds, sections, estimate))
-    data = path.read_bytes()
-    records = _footers(path, data)
+    data = text.encode()
+    records = _footers(data, is_bpl=is_bpl, name=name)
     width = min(len(_BUDGETS), max((len(row[3]) for row in records), default=0))
-    if builds and (unknown := set(builds) - set(_BUDGETS[:width])): raise ValueError(f'{path.name} has no budget column {", ".join(sorted(unknown))}')
+    if builds and (unknown := set(builds) - set(_BUDGETS[:width])): raise ValueError(f'{name or "input"} has no budget column {", ".join(sorted(unknown))}')
     columns = [i for i, build in enumerate(_BUDGETS[:width]) if builds is None or build in builds]
     changes, edits = Budgets(), []
     for section, code, label, fields, counts, span in records:
@@ -1280,34 +1280,48 @@ def set_budgets(
         for i in columns:
             if new != fields[i]: changes.append((section, code, _BUDGETS[i], fields[i], new))
             fields[i] = new
-        edits.append((*span, _footer(path, code, fields, counts)))
-    _edited(path, data, edits)
+        edits.append((*span, _footer(is_bpl, code, fields, counts)))
+    return _patch_bytes(data, edits).decode(), changes
+
+def set_budgets(
+    expected, # Expected costs keyed by case code, in copies or, for widths, as a 32/64-bit ratio
+    path=_SPEED, # A BPL file/directory, or Rustymath's speed.txt or speed_python.txt
+    builds=None, # macos, linux or wasm, or a list; None: every column present
+    sections=None, # Section names to update; None: all
+    estimate=False, # True for costs that no run has measured on the selected builds, such as estimates for Linux or wasm, which keep budgets at twice the cost
+):
+    "Replace selected budget footers with the budget for each expected cost, by the rule that `rustymath_timing::budget` holds, leaving source, prose and `held` and `busy` lines unchanged; return the changed budgets. A held column's footer keeps this rule budget, and its line gives the cost it is held at."
+    path = Path(path).expanduser()
+    if path.is_dir(): return Budgets(row for p in sorted(path.glob('*.bpl')) for row in set_budgets(expected, p, builds, sections, estimate))
+    text = path.read_text()
+    updated, changes = update_budgets(text, expected, is_bpl=path.suffix == '.bpl', builds=builds, sections=sections, estimate=estimate, name=path.name)
+    if updated != text: path.write_text(updated)
     return changes
 
-def _footers(path, data):
-    "Each case of `path`, a BPL speed file or Rustymath's budget file, whose text is `data`, that has budgets: `(section, code, label, budgets, counts, span)`, where `label` names it on a speed test's log lines, `counts` maps each `(measure, column)` to its count, and `span` holds the byte offsets of its footer or line."
+def _footers(data, is_bpl=True, name=''):
+    "Each case of a BPL speed file or Rustymath budget file whose UTF-8 bytes are `data` that has budgets: `(section, code, label, budgets, counts, span)`."
     text = data.decode()
-    if path.suffix != '.bpl': return [(s, c, c, b, {(m, col): v for m, col, v in n}, span) for s, c, b, n, span in _budget_lines(text) if b]
+    if not is_bpl: return [(s, c, c, b, {(m, col): v for m, col, v in n}, span) for s, c, b, n, span in _budget_lines(text) if b]
     def counts(fields):
         "The counts that the footer's count fields give, such as `instructions linux 33.1 macos 20.2`."
         return {(m, col): float(v) for m, *words in map(str.split, fields) for col, v in zip(words[::2], words[1::2])}
     def label(case):
         "The case's label on log lines, as `basedpl_testkit::timing` writes it: the file and the case's id, or its code on one line."
-        if case.get('id'): return f'{path.name}:{case["id"]}'
+        if case.get('id'): return f'{name}:{case["id"]}'
         return ' ◇ '.join(l.strip() for l in case['code'].splitlines() if l.strip()).replace('{ ◇ ', '{').replace(' ◇ }', '}')
     return [(c['section'], c['code'], label(c), c['budgets'], counts(c.get('counts', [])), c['budget_span']) for c in _reference_file(text)['cases'] if 'budgets' in c]
 
-def _footer(path, code, budgets, counts):
+def _footer(is_bpl, code, budgets, counts):
     "A case's footer, or its line of a Rustymath budget file: its time `budgets`, then one field for each measure in `counts`, in the order they first appear there, each column in `_BUDGETS` order with its count for each item."
     def figure(v): return f'{v:.3f}'.rstrip('0').rstrip('.')
     def field(m): return ' '.join([m, *(f'{col} {figure(counts[m, col])}' for col in _BUDGETS if (m, col) in counts)])
     fields = [*budgets, *map(field, dict.fromkeys(m for m, _ in counts))]
-    return (('⍝⍝: ' if path.suffix == '.bpl' else code+'\t') + '\t'.join(fields)).encode()
+    return (('⍝⍝: ' if is_bpl else code+'\t') + '\t'.join(fields)).encode()
 
-def _edited(path, data, edits):
-    "Write `data` to `path` with each `(start, end, replacement)` of `edits` in place of its bytes, where there are any."
+def _patch_bytes(data, edits):
+    "Return `data` with each `(start, end, replacement)` of `edits` spliced in place of its bytes."
     for start, end, replacement in sorted(edits, reverse=True): data = data[:start]+replacement+data[end:]
-    if edits: path.write_bytes(data)
+    return data
 
 class CountChanges(list):
     "Each count that `set_counts` changed, as `(section, code, measure, old, new)` rows, where `old` is None for a new count."
@@ -1325,24 +1339,37 @@ def logged_counts(
         if m['counts']: found[m['section'], m['code']] = {k: float(v) for k, v in re.findall(r'(\w+) ([\d.]+)', m['counts'])}
     return found
 
+def update_counts(
+    text:str, # Contents of a BPL speed file or Rustymath budget file
+    log, # Counts from `logged_counts`, speed-test output (including nextest), or the path of its log
+    *, is_bpl:bool=True, # True for `.bpl` footers, False for Rustymath tab-separated budget lines
+    platform:str=None, # The column to write: 'macos' or 'linux'; None: this machine's (`_platform`)
+    name:str='', # Optional file basename used in case labels when a BPL case has an explicit `id`
+)->tuple[str, CountChanges]:
+    "Return `(updated_text, changes)` with each case's counts from `log` written into its `platform` column."
+    platform = platform or _platform()
+    if platform not in _BUDGETS[:2]: raise ValueError(f'counts have no column {platform}')
+    counted = log if isinstance(log, dict) else logged_counts(log)
+    data, changes, edits = text.encode(), CountChanges(), []
+    for section, code, label, budgets, counts, span in _footers(data, is_bpl=is_bpl, name=name):
+        if (new := counted.get((section, label))) is None: continue
+        for m, v in new.items():
+            if counts.get((m, platform)) != v: changes.append((section, code, m, counts.get((m, platform)), v))
+            counts[m, platform] = v
+        edits.append((*span, _footer(is_bpl, code, budgets, counts)))
+    return _patch_bytes(data, edits).decode(), changes
+
 def set_counts(
     log, # Counts from `logged_counts`, speed-test output (including nextest), or the path of its log
     path=_SPEED, # A BPL file/directory, or Rustymath's speed.txt or speed_python.txt
     platform:str=None, # The column to write: 'macos' or 'linux'; None: this machine's (`_platform`)
 )->CountChanges:
     "Write each case's counts that `log` gives (`logged_counts`) into its footer's `platform` column, leaving its time budgets and its other columns unchanged; return the changed counts. A footer's counts are measurements: the speed tests apply the margin (`rustymath_timing::Count::over`)."
-    platform = platform or _platform()
-    if platform not in _BUDGETS[:2]: raise ValueError(f'counts have no column {platform}')
     counted, path = log if isinstance(log, dict) else logged_counts(log), Path(path).expanduser()
     if path.is_dir(): return CountChanges(row for p in sorted(path.glob('*.bpl')) for row in set_counts(counted, p, platform))
-    data, changes, edits = path.read_bytes(), CountChanges(), []
-    for section, code, label, budgets, counts, span in _footers(path, data):
-        if (new := counted.get((section, label))) is None: continue
-        for m, v in new.items():
-            if counts.get((m, platform)) != v: changes.append((section, code, m, counts.get((m, platform)), v))
-            counts[m, platform] = v
-        edits.append((*span, _footer(path, code, budgets, counts)))
-    _edited(path, data, edits)
+    text = path.read_text()
+    updated, changes = update_counts(text, counted, is_bpl=path.suffix == '.bpl', platform=platform, name=path.name)
+    if updated != text: path.write_text(updated)
     return changes
 
 def _speed_batches(files, size=16):

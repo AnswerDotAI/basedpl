@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import pytest
 from basedpl.reference import Corpus
-from basedpl.bpltests import Case, parse, render, convert, add, description, literal, set_budgets, set_counts, check_file, SpeedCosts, _speed_batches
+from basedpl.bpltests import Case, parse, render, convert, add, description, literal, update_budgets, update_counts, check_file, SpeedCosts, _speed_batches
 from basedpl.bpltests import logged_costs
 from basedpl.worker import Worker
 
@@ -115,34 +115,30 @@ def test_incremental_export(tmp_path):
     assert all(row['status']=='active' for row in Corpus(inventory).get_many(rows, '*').values())
 
 
-def test_set_budgets(tmp_path):
-    path = tmp_path/'speed.bpl'
-    path.write_text('⍝⍝ setup\nn←4\n⍝⍝ copies\n⍝ Negation\n-v\n⍝⍝: 2.8\t2.8\t3.4\n\n⌽v\n⍝⍝: 3\t3\t4.8\n\n⍝⍝ widths •prefs ["float":32]\n-v\n⍝⍝: 0.83\t0.83\t0.79\n')
-    changes = set_budgets({'-v': 1.37, '⌽v': 0.1}, path=path, sections='copies')
-    assert '⍝ Negation\n-v\n⍝⍝: 2.8\t2.8\t2.8\n\n⌽v\n⍝⍝: 0.5\t0.5\t0.5\n' in path.read_text()
+def test_set_budgets():
+    text = '⍝⍝ setup\nn←4\n⍝⍝ copies\n⍝ Negation\n-v\n⍝⍝: 2.8\t2.8\t3.4\n\n⌽v\n⍝⍝: 3\t3\t4.8\n\n⍝⍝ widths •prefs ["float":32]\n-v\n⍝⍝: 0.83\t0.83\t0.79\n'
+    text, changes = update_budgets(text, {'-v': 1.37, '⌽v': 0.1}, sections='copies')
+    assert '⍝ Negation\n-v\n⍝⍝: 2.8\t2.8\t2.8\n\n⌽v\n⍝⍝: 0.5\t0.5\t0.5\n' in text
     assert len(changes) == 4
-    set_budgets({'-v': 0.5}, path=path, builds='linux', sections='widths')
-    assert '⍝⍝ widths •prefs ["float":32]\n-v\n⍝⍝: 0.83\t0.75\t0.79\n' in path.read_text()
-    rm = tmp_path/'rustymath.txt'
-    rm.write_text('[float64]\nneg\t1\t1\n')
-    set_budgets({'neg': 1.2}, path=rm)
-    assert rm.read_text() == '[float64]\nneg\t2.4\t2.4\n'
-    with pytest.raises(ValueError): set_budgets({'neg': 1}, path=rm, builds='wasm')
+    text, _ = update_budgets(text, {'-v': 0.5}, builds='linux', sections='widths')
+    assert '⍝⍝ widths •prefs ["float":32]\n-v\n⍝⍝: 0.83\t0.75\t0.79\n' in text
+    rm = '[float64]\nneg\t1\t1\n'
+    rm_out, _ = update_budgets(rm, {'neg': 1.2}, is_bpl=False)
+    assert rm_out == '[float64]\nneg\t2.4\t2.4\n'
+    with pytest.raises(ValueError): update_budgets(rm, {'neg': 1}, is_bpl=False, builds='wasm')
 
 
-def test_set_counts(tmp_path):
-    path = tmp_path/'speed.bpl'
-    path.write_text('⍝⍝ setup\nn←4\n⍝⍝ copies\n-v\n⍝⍝: 2.8\t2.8\t3.4\tinstructions macos 1.5\n\n⍝⍝ steps\nfib 6ₓ\n⍝⍝: -\t-\t-\n')
-    changes = set_counts('copies -v: instructions 2.125, allocated 8.000\n    steps fib 6ₓ: instructions 115000.5, allocated 0.000\n', path=path, platform='linux')
+def test_set_counts():
+    text = '⍝⍝ setup\nn←4\n⍝⍝ copies\n-v\n⍝⍝: 2.8\t2.8\t3.4\tinstructions macos 1.5\n\n⍝⍝ steps\nfib 6ₓ\n⍝⍝: -\t-\t-\n'
+    text, changes = update_counts(text, 'copies -v: instructions 2.125, allocated 8.000\n    steps fib 6ₓ: instructions 115000.5, allocated 0.000\n', platform='linux')
     assert len(changes) == 4
-    assert '-v\n⍝⍝: 2.8\t2.8\t3.4\tinstructions macos 1.5 linux 2.125\tallocated linux 8\n' in path.read_text()
-    assert 'fib 6ₓ\n⍝⍝: -\t-\t-\tinstructions linux 115000.5\tallocated linux 0\n' in path.read_text()
-    set_budgets({'-v': 1.37}, path=path, sections='copies')
-    assert '-v\n⍝⍝: 2.8\t2.8\t2.8\tinstructions macos 1.5 linux 2.125\tallocated linux 8\n' in path.read_text()
-    rm = tmp_path/'rustymath.txt'
-    rm.write_text('[float64]\nneg\t1\t1\n')
-    set_counts('float64 neg: 1.10, budget 2.4, 0.200 ns, instructions 3.500, allocated 0.000\n', path=rm, platform='linux')
-    assert rm.read_text() == '[float64]\nneg\t1\t1\tinstructions linux 3.5\tallocated linux 0\n'
+    assert '-v\n⍝⍝: 2.8\t2.8\t3.4\tinstructions macos 1.5 linux 2.125\tallocated linux 8\n' in text
+    assert 'fib 6ₓ\n⍝⍝: -\t-\t-\tinstructions linux 115000.5\tallocated linux 0\n' in text
+    text, _ = update_budgets(text, {'-v': 1.37}, sections='copies')
+    assert '-v\n⍝⍝: 2.8\t2.8\t2.8\tinstructions macos 1.5 linux 2.125\tallocated linux 8\n' in text
+    rm = '[float64]\nneg\t1\t1\n'
+    rm_out, _ = update_counts(rm, 'float64 neg: 1.10, budget 2.4, 0.200 ns, instructions 3.500, allocated 0.000\n', is_bpl=False, platform='linux')
+    assert rm_out == '[float64]\nneg\t1\t1\tinstructions linux 3.5\tallocated linux 0\n' 
 
 
 def test_checker_counts_runs_by_mode(tmp_path):

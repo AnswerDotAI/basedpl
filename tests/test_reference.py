@@ -1,19 +1,14 @@
 import json, pytest
-from basedpl.reference import Corpus, source_definitions, library_definitions, library_dependencies, lisp_expected, write_cases, scan, selected, activate
-from basedpl.reference import april_file
+from basedpl.reference import Corpus, source_definitions, library_dependencies, lisp_expected, write_cases, scan, selected, activate, april_source
 
 
-def test_library_definitions(tmp_path):
-    path = tmp_path/'library.bpl'
-    path.write_text("⍝ heading\nf ← { ⍝ comment\n  inner←{'⍝'}\n  inner ⍵\n}\ng←f ⍝ alias\n")
-    defs = library_definitions(path)
+def test_library_definitions():
+    defs = source_definitions("⍝ heading\nf ← { ⍝ comment\n  inner←{'⍝'}\n  inner ⍵\n}\ng←f ⍝ alias\n")
     assert defs == {'f': "f ← {\n  inner←{'⍝'}\n  inner ⍵\n}", 'g': 'g←f'}
     assert library_dependencies(defs, 'g 1 "f" ⍝ ignored') == defs
     assert library_dependencies(defs, "'g' ⍝ f") == {}
     assert source_definitions('f←{"[⋄}"⍝ }\n ⍵}\nf 2\ng←f ⋄ g 3') == {'f': 'f←{"[⋄}"\n ⍵}', 'g': 'g←f'}
-    demo = tmp_path/'demo.lisp'
-    demo.write_text('(provision "f←{⍵+1}") (is "f 4" 5)')
-    assert [row['status'] for row in april_file(demo, 'april/demo')] == ['setup', 'pending']
+    assert [row['status'] for row in april_source('(provision "f←{⍵+1}") (is "f 4" 5)', 'april/demo')] == ['setup', 'pending']
 
 
 def test_scan_and_activate(tmp_path):

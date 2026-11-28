@@ -206,8 +206,8 @@ def ngn_cases(root):
     return cases
 
 
-def april_file(path, source):
-    text = path.read_text()
+def april_source(text, source):
+    "Parse April Lisp test forms from `text` into reference case records."
     tokens, stack, forms = lisp_tokens(text), [], []
     for i, token in enumerate(tokens):
         if token[0] == '(': stack.append(i)
@@ -251,6 +251,11 @@ def april_file(path, source):
             case['adaptation'] = 'April power alias ⋆ written with standard APL *'
         cases.append(case)
     return cases
+
+
+def april_file(path, source):
+    "Parse April Lisp test forms from `path` into reference case records."
+    return april_source(Path(path).read_text(), source)
 
 
 def april_cases(root):
