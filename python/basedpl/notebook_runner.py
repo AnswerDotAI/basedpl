@@ -48,10 +48,10 @@ def main(
     compare:bool=False, # Print a diff for each cell whose outputs differ from the stored ones, and exit with status 1 if any do
 ):
     "Run BPL notebooks without starting Jupyter, holding the timing lock shared."
-    try: from fastws.timelock import timing_lock
+    try: from rustymath import timing
     except ImportError: raise SystemExit("bpl-nb runs basedpl's own notebooks and needs the dev extras: pip install 'basedpl[dev]'")
     changed = []
-    with timing_lock():
+    with timing(shared=True):
         paths = sorted(path.rglob('*.ipynb')) if path.is_dir() else [path]
         for p in paths:
             if path.is_dir() and json.loads(p.read_text())['metadata'].get('kernelspec', {}).get('language') not in LANGUAGES: continue

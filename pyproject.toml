@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "nbdev[exec]>=3.3.32", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.49"]
+test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "nbdev[exec]>=3.3.32", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
 dev = ["fastship>=0.0.11", "maturin>=1.13,<2.0", "basedpl[test]"]
 
 [project.scripts]
@@ -67,7 +67,26 @@ addopts = "-p timeout"
 [tool.nbdev]
 to_meta = ["export"]
 lib_path = "python/basedpl"
-custom_sidebar = true
 tst_flags = "dyalog"
 title = "BasedPL"
 put_version_in_init = false
+
+[tool.docs]
+pages = [
+    "getting-started.ipynb", "playground.qmd", "gallery.qmd", "web.ipynb",
+    "python.ipynb", "notebooks.ipynb", "repl.qmd", "cli.qmd",
+]
+Reference = [
+    "glyphs.qmd", "keyboard.qmd", "syntax.qmd", "hanzi-notation.ipynb",
+    "hanzi-notation-zh.ipynb", "evaluation.qmd", "terms.qmd",
+    "system-functions.qmd", "comparison.qmd",
+]
+Explanations = [
+    "overview.ipynb", ["Glyphs Study Guide", "glyphs-study.qmd"], "foundations.qmd",
+    "performance.qmd", "principles.ipynb", "arrays.ipynb", "indexing.ipynb",
+    "numbers.qmd", "mathish.qmd", "strings.ipynb", "bracket-types.ipynb",
+    "scripts.ipynb", "assignment.ipynb", "composition.qmd", "dfns.ipynb",
+    "modules.qmd", "keyed.ipynb", "autodiff.qmd", "index-notation.qmd",
+]
+"Working with data" = ["data.ipynb", "regex.ipynb", "distributions.ipynb", "xml.ipynb", "plot.ipynb"]
+Tooling = ["introspection.ipynb", "processes.qmd", "dyalog.ipynb"]
