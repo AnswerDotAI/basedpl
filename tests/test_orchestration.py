@@ -1,6 +1,6 @@
 import fcntl, os, signal, subprocess, sys
 from contextlib import suppress
-from fastws.procs import JOB_ENV, kill_group
+from basedpl.procs import JOB_ENV, kill_group
 
 
 def test_step_cleanup_after_leader_exit(tmp_path):

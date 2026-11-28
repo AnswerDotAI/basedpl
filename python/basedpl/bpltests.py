@@ -7,19 +7,17 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated
 try:
-    from fastws import store
-    from fastws.cargo import cargo, develop, run_tests
-    from fastws.integrate import by_owner, code_lines, errors, integrate, owners, record
-    from fastws.timelock import LOCK, timing_lock
-    from fastws.procs import JOB_ENV, bounded, kill_group
+    from fastws.cargo import cargo
+    from rustymath import timing
 except ModuleNotFoundError as e: raise ModuleNotFoundError(f"{e.name} isn't installed. bpl-tests is basedpl's contributor tool and needs its dev dependencies: pip install 'basedpl[dev]'", name=e.name) from e
+from .procs import JOB_ENV, bounded, kill_group
 from fastcore.script import parse_cli
 from fastcore.basics import listify
 from fastcore.meta import delegates
 from ._core import _captured_literal, _reference_file, _reference_accounting, _retry_pauses, _budget, _budget_lines, _budget_columns as _BUDGETS
 from .reference import Corpus, _dyalog_string
 from . import BplError, _value
-from .worker import LIMIT, Limit, Worker, environment, fresh, resolved, _commented, _installed
+from .worker import LIMIT, Limit, Worker, environment, resolved, _commented, _installed
 from .syntax import linear
 
 SEPARATOR = '⍝ =>'
@@ -198,7 +196,7 @@ def add(ids, output='tests/reference', directory='provenance'):
 def _check(request, build, timeout, cwd=None):
     limit = Limit.of(timeout)
     cwd = None if cwd is None else Path(cwd).expanduser().resolve()
-    with timing_lock(), limit.running():
+    with timing(shared=True), limit.running():
         seconds = limit.left()
         if seconds is not None: request['timeout_ms'] = math.ceil(seconds*1000)
         p = bounded([resolved(build).resolve(), '--worker'], None if seconds is None else seconds+1,
@@ -228,7 +226,7 @@ def check_file(
 
 def check_page(
     path, # A `.qmd` page
-    build:str=None, # The build to check, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build
+    build:str=None, # The build to check, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build
     unbatched:bool=False, # Run each example with the `batch` pref off
     timeout:float=LIMIT # Seconds of work that the check gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
@@ -358,7 +356,7 @@ def time_cases(
     prefs='', # BPL that runs before `setup`, such as `•prefs ["float":32]`
     section:str=None, # A speed file's section, as `file:section` such as `models.bpl:static`: the file's setup in place of `setup`, and the section's preferences after `prefs`, as the speed test runs them
     threads=1, # Threads that each case's rustymath calls split across, for a scaling check; 0: rustymath's default
-    build:Annotated[str, {'nargs':'+'}]=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build; or a list of builds to compare
+    build:Annotated[str, {'nargs':'+'}]=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build; or a list of builds to compare
     rounds=2, # The fresh workers that each build gets, taking turns with any other builds' in alternating order
     timeout:float=LIMIT, # Seconds of work that the call gets across its builds and rounds, or a `Limit` to share (`worker.Limit`), counted from when each worker holds the timing lock; None: no limit
     cold:bool=False, # First forced read in a fresh worker per case; end setup with the input to force it before timing; copies are not reported
@@ -413,7 +411,7 @@ def _physical_cores():
 def thread_scaling(
     cases:str=None, # Codes of the cases in `_SCALING` to time, or one code; None: all of them, a 1024×1024 product, a 512×512 SVD and Hermitian eigendecomposition, QR decompositions of a stack of 16,384 8×8 matrices, a product of a 3 by 3 convolution's windows, a copy of those windows, and `*` on 4,194,304 floats
     setup:str=_SCALING_SETUP, # BPL that defines the cases' data and its number of items `n`
-    build:str=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build
+    build:str=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build
     timeout:float=LIMIT, # Seconds of work that the check gets across its timings and retries, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
     "Time each case with `time_cases` on one thread and on t threads, the smaller of `_SCALING_THREADS` and this machine's physical cores (`_physical_cores`), and give its speedup, both on one build. Speed budgets are single-thread measurements, so this checks multithreaded speed instead: in the manual `Speed` workflow and locally, not in the `Test` workflow, where a runner's cores and sharing make it noisy. Each case must reach half its expected gain, 1 + (S − 1)/2, where S = 1/(s + (1 − s)/t) for its serial fraction s in `_SCALING`, or in `_ACCELERATED` on macOS. A case expected not to split, with s of 1, must reach 0.9. As the speed tests do, it times a case below its least again after the rest, after each pause in `rustymath_timing::RETRY_PAUSES`, and prints each retry. Raises `ValueError` with the table when a case is below its least every time."
@@ -482,8 +480,8 @@ def _raise_errors(text):
         if line.strip() and (error := json.loads(line)['result'].get('error')): raise ValueError(f'the counted case failed: {error}')
 
 def _locked(pool, calls, limit=None):
-    "The results of `calls`, each a function and its arguments, run at once on `pool` as one batch, holding the machine's timing lock shared for that batch alone, and spending `limit` (`worker.Limit`) while it runs. A timing that waits for the lock runs between batches. An interrupt or error cancels the calls that haven't started; those running end within `limit` (`fastws.procs.bounded`)."
-    with timing_lock(), (limit or Limit(None)).running():
+    "The results of `calls`, each a function and its arguments, run at once on `pool` as one batch, holding the machine's timing lock shared for that batch alone, and spending `limit` (`worker.Limit`) while it runs. A timing that waits for the lock runs between batches. An interrupt or error cancels the calls that haven't started; those running end within `limit` (`basedpl.procs.bounded`)."
+    with timing(shared=True), (limit or Limit(None)).running():
         futures = [pool.submit(*call) for call in calls]
         try: return [f.result() for f in futures]
         except BaseException:
@@ -498,7 +496,7 @@ def instructions(
     section:str=None, # A speed file's section, as `time_cases` takes it: that file's setup, after the section's preferences, in place of `setup`
     counts:Annotated[int, {'nargs':'+'}]=None, # Two or more values of `N`; None: four values past the allocator's warm-up, from rough counts that compare 2s steps with s steps, from s = 2 and 100 times as many each round, until the difference passes `_ROUGH`
     runs=3, # Processes at each value of `N`, of which the lowest count is used
-    build:Annotated[str, {'nargs':'+'}]=None, # The build to count, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build; or a list of builds to compare
+    build:Annotated[str, {'nargs':'+'}]=None, # The build to count, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build; or a list of builds to compare
     timeout:float=LIMIT, # Seconds of work that the count gets, or a `Limit` to share (`worker.Limit`), spent while its processes run; None: no limit
     **kwargs
 ):
@@ -661,7 +659,7 @@ def _estimates(case, setup, prefs, build, seconds, limit, settings, counts, runs
     bpl = resolved(build)
     [(_, per_step)] = instructions(case, setup, prefs=prefs, build=bpl, counts=counts, runs=runs, timeout=limit, **settings)
     command = _command(case, max(1, round(1e8/per_step)), setup, prefs, forever=True)
-    with timing_lock(), limit.running(): samples, total, annotated = _self_samples(command, bpl, seconds, limit.left(), settings, callers, annotate, out)
+    with timing(shared=True), limit.running(): samples, total, annotated = _self_samples(command, bpl, seconds, limit.left(), settings, callers, annotate, out)
     return {f: per_step*n/total for f, n in samples.items()}, per_step, annotated
 
 @delegates(environment)
@@ -670,7 +668,7 @@ def profile(
     setup='', # BPL that defines what the case uses, run before it
     prefs='', # BPL preferences to run before setup
     section:str=None, # A speed file's section, as `time_cases` takes it: that file's setup, after the section's preferences, in place of `setup`
-    build:str=None, # The build to profile, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build,
+    build:str=None, # The build to profile, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build,
     seconds=3, # How long the sampling profiler watches the build
     timeout:float=LIMIT, # Seconds of work that the count and sampling get, or a `Limit` to share (`worker.Limit`); None: no limit
     rows=20, # How many functions to show
@@ -696,7 +694,7 @@ def profile_diff(
     setup='', # BPL that defines what the case uses, run before it
     prefs='', # BPL preferences to run before setup
     section:str=None, # A speed file's section, as `time_cases` takes it: that file's setup, after the section's preferences, in place of `setup`
-    build:str=None, # The build to compare with `base`, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build,
+    build:str=None, # The build to compare with `base`, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build,
     seconds=3, # How long the sampling profiler watches each build
     timeout:float=LIMIT, # Seconds of work that both builds' counts and sampling get, or a `Limit` to share (`worker.Limit`); None: no limit
     rows=20, # How many functions to show
@@ -784,7 +782,7 @@ def call_profile(
     setup='', # BPL that defines what the case uses, run before it
     prefs='', # BPL preferences to run before setup
     base:str=None, # The build to compare with, resolved as `build` is, such as the one installed before a change; None: count one build
-    build:str=None, # The build to count, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build,
+    build:str=None, # The build to count, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build,
     skip=3, # Calls of `function` to let run first, while the case warms up
     timeout:float=LIMIT, # Seconds of work that the counts get, or a `Limit` to share (`worker.Limit`). `lldb` steps about 450 instructions a second, so a call of more than about 13,000 needs a larger one; None: no limit
     allocations=False, # Split the allocator's row by the first function outside the allocator and Rust's standard library that called it
@@ -854,7 +852,7 @@ def _loops(code):
 def disasm(
     pattern, # A regex that the function's demangled name matches, such as `reduce::sliding::<f64, rustymath::reduce::Max>`
     x86=False, # Read the x86-64 code that CI and Linux run, in place of this Mac's
-    build:str=None, # The build to read, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build. With `x86`, unused
+    build:str=None, # The build to read, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build. With `x86`, unused
     loops:bool=False, # In place of the code, each loop that a backward jump closes in every matching function: its offset, and its counts of instructions, vector operations and scalar ones. A loop that the compiler left unvectorized shows scalar operations where the other build shows vector ones
 ):
     "The machine code of the function whose demangled name matches `pattern`, as `objdump` shows it, with names demangled. Where functions of more than one name match, it gives their names; with `loops`, it summarises every one. With `x86`, it first builds basedpl's library and the rustymath library it links for Linux x86-64, as CI's runner compiles them, holding the timing lock shared. Where basedpl doesn't compile, it reads rustymath's library alone and says so first. After a change, that build takes minutes."
@@ -878,7 +876,7 @@ def jit_disasm(
     case, # BPL whose compiled kernels to show, such as `+/ux>127ₓ₁`
     setup:str='', # BPL that defines what the case uses, run before it
     prefs:str='', # BPL that runs first, such as `•prefs ["kinds":"static"]`
-    build:str=None, # The build to run, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build
+    build:str=None, # The build to run, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build
     timeout:float=LIMIT, # Seconds that the run gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
     "The machine code of each kernel that the JIT compiles while `prefs`, `setup` and `case` run, after a line that describes the kernel, as `BASEDPL_JIT_DISASM` prints them. A stage compiles on its first run where that run repays the compile (`Blocks::repays`), from about 2.7 million items for two elementwise steps, and a recording's stages compile when it's reused."
@@ -933,7 +931,7 @@ def _wasm_env(wasm):
 @delegates(environment)
 def speed_costs(
     wasm:Path=None, # A directory that `cargo wasm --out` wrote; None: a fresh native worker
-    build:str=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build,
+    build:str=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build,
     speed:str=None, # One BPL speed file's text; None: tests/speed/*.bpl
     prefs='', # BPL run before each section's preferences and setup
     timeout:float=LIMIT, # Seconds of work that the timing gets, or a `Limit` to share (`worker.Limit`), counted from when it holds the timing lock; None: no limit
@@ -954,7 +952,7 @@ def speed_costs(
     else:
         script = (f'import {{ costs }} from {json.dumps(_PKG.as_uri())}; import {{ readFileSync }} from "node:fs"; '
                   f'process.stdout.write(JSON.stringify(costs(JSON.parse(readFileSync(0, "utf8")), {json.dumps(cases)}, {json.dumps(prefs)})))')
-        with timing_lock(exclusive=True), limit.running():
+        with timing(), limit.running():
             p = bounded([_node(), '--no-liftoff', '--input-type=module', '-e', script], limit.left(), input=json.dumps(files), env=_wasm_env(wasm))
         if p.returncode: raise ValueError(p.stderr)
         if p.stderr: sys.stderr.write(p.stderr)
@@ -1023,73 +1021,6 @@ def compare_costs(
     changed = [r for r in rows if over(r) or moved(r) > CHANGE] + [r for r in only if over(r)]
     return CostChanges(sorted(changed, key=lambda r: (not over(r), -moved(r))) + [r for r in only if not over(r)])
 
-class Bisection(list):
-    "The builds that `bisect` measured, oldest first, as `(build, verdict, measure)` rows, where `build` is a `store.builds` record and `verdict` is `good` or `bad`. `before` and `after` are the adjacent builds where the verdict changes, or None where the endpoints don't differ. `edits` holds the journal's records of edits to `after`'s input files, from the build before `before` up to `after`, or None where the process has no journal (`EXHASH_JOURNAL`), as a shell has none."
-    def __init__(self, rows=(), before=None, after=None, edits=()):
-        super().__init__(rows)
-        self.before, self.after, self.edits = before, after, edits
-    def __repr__(self):
-        def at(t, spec='%m-%d %H:%M:%S'): return time.strftime(spec, time.localtime(t))
-        def names(files): return ', '.join(sorted(Path(f).name for f in files)) or 'none'
-        def shown(m): return f'{m:,.0f}' if isinstance(m, float) else str(m).replace('\n', ' ¶ ')[:120]
-        verdict = {b['id']: v for b, v, _ in self}
-        rows = [f"    {b['id'][:8]}  {at(b['time'])}  {v:4}  {shown(m)}" for b, v, m in self]
-        if self.after is None: return '\n'.join(['no change between the endpoints:', *rows])
-        b, a = self.before, self.after
-        lines = [f"first {verdict[a['id']]} build {a['id'][:8]} ({at(a['time'])}), after {verdict[b['id']]} build {b['id'][:8]} ({at(b['time'])})",
-                 f"  inputs changed: {names(a['changes'] or [])}"]
-        lines += [f"  {x['id'][:8]} inputs possibly modified since build started: {names(x['edited'])}" for x in (b, a) if x['edited']]
-        lines.append('  no journal in this process: EXHASH_JOURNAL is unset' if self.edits is None else '  journal edits to its inputs:' if self.edits else '  no journal edits to its inputs')
-        lines += [f"    {at(e['time'], '%H:%M:%S')}  {(e['author'] or '-')[:8]:8}  {os.path.relpath(e['path'], _ROOT.parent)}  +{e['added']} -{e['removed']}" for e in self.edits or ()]
-        return '\n'.join([*lines, '  measured:', *rows])
-
-def bisect(
-    case, # What to measure on each build: a BPL expression, or for `by='check'` a reference case's id or header line in `path`
-    good:str, # A kept build where `case` passes: a prefix of its id, as `store.builds` lists them
-    bad:str=None, # A kept build where it fails, older or newer than `good`: a prefix of its id; None or `installed`: the installed build
-    by:Annotated[str, {'choices':['check', 'value', 'instructions', 'time']}]='value', # How a build is judged: `check` (the reference case passes), `value` (the expression prints what it prints on `good`), `instructions` or `time` (its cost is nearer `good`'s than `bad`'s)
-    setup:str='', # BPL that defines what `case` uses, run before it, for `value`, `instructions` and `time`
-    prefs:str='', # BPL that runs first in each worker, such as `•prefs ["kinds":"static"]`, for `value` and `time`
-    path:Path=_ROOT/'tests'/'reference'/'core.bpl', # The reference file, for `check`
-    timeout:float=LIMIT, # Seconds of work that every measurement together gets, or a `Limit` to share (`worker.Limit`); None: no limit
-):
-    "Find the adjacent kept builds between `good` and `bad` where `case`'s verdict changes. Each step measures, in fresh workers, the build halfway between the nearest good and bad builds so far. The result names both builds, the input files that changed between them, the edits to those files that every session's journal recorded (the directories beside `EXHASH_JOURNAL`) and each measurement."
-    kept = store.builds(_ROOT, None)
-    def index(prefix):
-        found = [i for i, b in enumerate(kept) if b['id'].startswith(prefix)]
-        if len(found) != 1: raise ValueError(f'{len(found)} kept builds have ids starting {prefix!r}')
-        return found[0]
-    limit = Limit.of(timeout)
-    def printed(b):
-        try: return fresh(f'{setup} ◇ {case}' if setup else case, prefs=prefs, build=b, timeout=limit)
-        except (BplError, EOFError, TimeoutError) as e:
-            limit.left()
-            return f'{type(e).__name__}: {e}'
-    def checked(b):
-        report = check_file(path, [case], build=b, timeout=limit.left())
-        return '; '.join(f"{m.get('mode', '')} {m['status']}: {m.get('message') or ''}".strip() for f in report['failures'] for m in f.get('modes') or [f] if m['status'] != 'pass')
-    measure = dict(check=checked,
-                   value=printed,
-                   instructions=lambda b: instructions(case, setup, build=b, timeout=limit)[0][1],
-                   time=lambda b: time_cases(case, setup or None, prefs, build=b, timeout=limit)[0][1])[by]
-    g, b = index(good), index(kept.installed if bad in (None, 'installed') else bad)
-    measured = {g: measure(kept[g]['id']), b: measure(kept[b]['id'])}
-    is_bad = dict(check=bool, value=lambda m: m != measured[g]).get(by, lambda m: abs(m - measured[b]) < abs(m - measured[g]))
-    lo, hi = sorted((g, b))
-    found = not is_bad(measured[g]) and is_bad(measured[b])
-    while found and hi - lo > 1:
-        mid = (lo + hi) // 2
-        measured[mid] = measure(kept[mid]['id'])
-        if is_bad(measured[mid]) == is_bad(measured[max(g, b)]): hi = mid
-        else: lo = mid
-    edits = None
-    if found and (log := os.environ.get('EXHASH_JOURNAL')):
-        from exhash import journal
-        sessions = [d for d in Path(log).parent.iterdir() if d.is_dir()]
-        edits = sorted((e for d in sessions for e in journal(d, since=kept[max(lo-1, 0)]['time']) if e['time'] <= kept[hi]['time'] and e['path'] in kept[hi]['inputs']), key=lambda e: e['time'])
-    rows = [(kept[i], 'bad' if is_bad(m) else 'good', m) for i, m in sorted(measured.items())]
-    return Bisection(rows, kept[lo] if found else None, kept[hi] if found else None, edits)
-
 _LONG = ('listing', 'site') # Columns that `ExplainDiff` shows on lines of their own and never pairs rows by
 _VARIES = ('site', 'microseconds') # Columns that vary between runs of one build, which a `~` row never reports
 
@@ -1156,7 +1087,7 @@ def explain_diff(
     base:str, # The build to compare with, resolved as `build` is, such as the one installed before a change
     setup='', # BPL that defines what the case uses, run first in each worker
     prefs='', # BPL that runs before `setup`, such as `•prefs ["kinds":"static"]`
-    build:str=None, # The build to compare with `base`, resolved once (`worker.resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build
+    build:str=None, # The build to compare with `base`, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build
     sites=False, # Fill each `forced` and `stopped` row's `site` column, as `•explain`'s `"sites"` option does, on builds that have the option
     timeout:float=LIMIT # Seconds of work that both captures get, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
@@ -1190,23 +1121,20 @@ def cargo_costs(
 ):
     "The speed test's logged cost rows. Build once outside the execution budget, then run that binary directly; `build` runs a saved executable instead. Time inside the binary, including lock waits, spends `timeout`. A case over its budget still gives its row."
     if build: return _run_costs([Path(build).expanduser()], path, timeout, **kwargs)
-    limit = Limit.of(timeout)
-    left = limit.left()
-    result = run_tests(path, '--test', 'speed', timeout=left, env=_cost_env(path, **kwargs))
-    limit.spend(result.seconds)
-    if late := next((s for s in result.suites if s.timed_out), None): raise TimeoutError(late.output)
-    return _cost_rows(result.text, result.returncode)
+    out = cargo(path, 'test', '--no-run', '--profile', 'release', '--test', 'speed', '--message-format=json')
+    exe = next(m['executable'] for l in out.splitlines() if l.startswith('{') and (m := json.loads(l)).get('reason') == 'compiler-artifact' and m['profile']['test'] and m.get('executable'))
+    return _run_costs([exe], path, timeout, **kwargs)
 
 def _python_path(path, build):
-    "The environment variables that put `build`'s Python package before the installed one on `PYTHONPATH`, for the package at `path`, or none where `build` is None. `build` is a directory that holds a copy of the package, or a prefix of the id of a build that `cargo develop` kept (`fastws.store`)."
+    "The environment variables that put `build`'s Python package before the installed one on `PYTHONPATH`, or none where `build` is None. `build` is a directory holding a Python package (such as `<worktree>/python`)."
     if _installed(build): return {}
     d = Path(build).expanduser()
-    if not d.exists(): d = store.resolve(Path(path).expanduser(), str(build))/'python'
+    if not d.exists(): raise FileNotFoundError(d)
     return dict(PYTHONPATH=os.pathsep.join(filter(None, [str(d), os.environ.get('PYTHONPATH')])))
 
 def pytest_costs(
     path='.', # A package, such as rustymath, whose `tests/test_speed.py` prints every cost when `<NAME>_COSTS` is set
-    build:str=None, # The build of the package to time: a prefix of the id of a build that `cargo develop` kept (`fastws.store`), or a directory that holds a copy of its Python package; None or `installed`: the installed one
+    build:str=None, # The build of the package to time: a directory that holds a copy of its Python package; None or `installed`: the installed one
     native=False, # Time rustymath's own linear algebra in place of Accelerate, as `Worker`'s `native` does
     timeout:float=LIMIT # Seconds of work that the run gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
@@ -1216,7 +1144,7 @@ def pytest_costs(
 def run_pytest(
     tests:Annotated[str, {'nargs':'+'}], # A test's `pytest` node ID, such as `tests/test_structure.py::test_edge_modes_pad_take_and_windows`, or a list of them
     path='.', # A package, such as rustymath, whose tests the node IDs name
-    build:str=None, # The build of the package to test: a prefix of the id of a build that `cargo develop` kept (`fastws.store`), or a directory that holds a copy of its Python package; None or `installed`: the installed one
+    build:str=None, # The build of the package to test: a directory that holds a copy of its Python package; None or `installed`: the installed one
     timeout:float=LIMIT # Seconds of work that the run gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
     "What `pytest -q` prints for `tests`, run in the package at `path`."
@@ -1263,7 +1191,7 @@ def wasm_test(
         env = _wasm_env(wasm) | (dict(BASEDPL_COSTS='1') if speed else {})
         if batch is not None: env['BASEDPL_SPEED_BATCH'] = json.dumps(batch)
         limit = Limit.of(timeout)
-        with timing_lock(exclusive=speed), limit.running():
+        with timing(shared=not speed), limit.running():
             p = bounded([_node(), *(['--no-liftoff'] if speed else []), '--test', str(test)], limit.left(), cwd=_ROOT, env=env)
         print(p.stdout + p.stderr, end='', flush=True)
         failed |= p.returncode != 0
@@ -1286,7 +1214,7 @@ def wasm_stack(
         if 'Maximum call stack size exceeded' in p.stderr or not (p.returncode or p.stdout.strip()): return None
         if p.returncode: raise ValueError(p.stderr)
         return json.loads(p.stdout)
-    with timing_lock(), limit.running(): full = depths(most)
+    with timing(shared=True), limit.running(): full = depths(most)
     if short := [name for name, (n, reached, *_) in full.items() if reached != n]: raise ValueError(f'With {most} KB of stack, {", ".join(short)} fall short of their depths')
     jobs = [(name, d) for name, (n, *_) in full.items() for d in (n//2, n)]
     # Each bisection searches for the least worker stack at which its shape reaches its depth, from the 192 KB that Node keeps in reserve.
@@ -1441,12 +1369,9 @@ class _Step:
     timeout: float | None = 1800
     timing: bool = False
 
-def _cargo_test(root, *args, profiles=('default',)):
-    "The command that runs the tests in `root` with Cargo options `args` through fastws's `run_tests`, which runs nextest's `profiles` where `root` has `.config/nextest.toml`, under its default execution budget, and exits 1 when a test fails."
-    return [sys.executable, '-c', f"import sys; from fastws.cargo import run_tests; r = run_tests({', '.join(map(repr, (str(root), *args)))}, profiles={tuple(profiles)!r}); print(r.text); sys.exit(not r.ok)"]
-
-# Focused correctness/diagnostic runs exclude timings; the default profile includes every native test.
-_UNTIMED = ('untimed',)
+def _cargo_test(cargo_profile, *args, profile='default'):
+    "The `cargo nextest run` command using `.config/nextest.toml`'s execution budget."
+    return ['cargo', 'nextest', 'run', '--cargo-profile', cargo_profile, *args, '--profile', profile, '--show-progress=none', '--color=never']
 
 def _steps(out, node, profile):
     "The parser-free commands of `prerelease`; installed fixture parsing belongs to their post-develop processes. Its browser package goes in `out/'wasm'`. `node` is the Node binary that the editor tests run under (`_node`)."
@@ -1458,7 +1383,7 @@ def _steps(out, node, profile):
     return [
         _Step(dev, develop_cmd, B, (rdev,), timeout=None),
         _Step(rdev, develop_cmd, R, timeout=None),
-        *(_Step(f'{r.name}: checked tests', _cargo_test(r, '--profile', 'checked', profiles=_UNTIMED), r, timeout=None) for r in (B, R)),
+        *(_Step(f'{r.name}: checked tests', _cargo_test('checked', profile='untimed'), r, timeout=None) for r in (B, R)),
         _Step('target builds', ['bpl-tests', 'target_builds', wasm, '--profile', profile], B, (dev,), timeout=None),
         _Step('basedpl: pytest', ['pytest', '-q'], B, (dev,), timeout=1200, timing=True),
         _Step('rustymath: pytest', ['pytest', '-q'], R, (rdev,), timeout=1200, timing=True),
@@ -1467,8 +1392,8 @@ def _steps(out, node, profile):
         _Step('basedpl: BPL notebooks', ['bpl-nb', '--save'], B, (dev,)),
         _Step('basedpl: nbdev', ['nbdev-prepare'], B, (dev, 'basedpl: BPL notebooks')),
         _Step('rustymath: nbdev', ['nbdev-prepare'], R, (rdev,)),
-        *(_Step(f'{r.name}: tests', _cargo_test(r, '--profile', profile), r, (d,), timeout=None, timing=True) for r, d in ((B, dev), (R, rdev))),
-        _Step('basedpl: uncompiled kernels', _cargo_test(B, '--profile', profile, '--test', 'speed'), B, (dev,),
+        *(_Step(f'{r.name}: tests', _cargo_test(profile), r, (d,), timeout=None, timing=True) for r, d in ((B, dev), (R, rdev))),
+        _Step('basedpl: uncompiled kernels', _cargo_test(profile, '--test', 'speed'), B, (dev,),
             dict(BASEDPL_COSTS='1', BASEDPL_COMPILE='never', BASEDPL_SPEED_BATCH=json.dumps(native)), None, True),
         *(_Step(f'basedpl: thread scaling {code}', ['bpl-tests', 'thread_scaling', '--cases', code], B, (dev,), timing=True) for code in _SCALING),
         _Step('basedpl: browser speed', ['bpl-tests', 'wasm_test', wasm, '--speed'], B, ('target builds',), timing=True)]
@@ -1558,115 +1483,6 @@ def prerelease(
         name, _, _, log = next((r for r in bad if r[3]), bad[0])
         raise ValueError(f'\n{result!r}' + (f'\n\nThe end of the log of {name}, {log}:\n' + '\n'.join(Path(log).read_text().splitlines()[-40:]) if log else ''))
     return result
-
-def integration_run(
-    n:int, # The run's number: its records are `root/run{n}*`, and run `n-1`'s speed record is the comparison
-    root:Path=Path('/home/ubuntu/git/integration'), # Directory of the snapshot worktrees, their Cargo config and the run records
-    wait:float=120, # Seconds between snapshots while either live tree has compile errors
-    timings:bool=False, # Also time a cold rustymath library build with `--timings`, into `root/timings{n}`?
-    log=print, # Called with a line as each step starts, and with each snapshot's errors by owner
-):
-    "Run integration run `n` as `meta/integration.md` describes: snapshot the live trees until both check clean, then build, test, time and record. After the timings free the timing lock, each test binary that ran out of time and each failed pytest run runs again. The record keeps both results. Each speed row newly over budget, or whose time per item moved more than 25% against run `n-1`, gets instruction counts on both runs' builds, marked `code` where the counts moved more than 3% and `noise` where only the time did. Returns each owner's message count, as `record` gives it. A run takes about 40 minutes. Run it in a thread and `join` it with a timeout, because Rustygate stops a kernel that runs no `exec` for 30 minutes."
-    repos, results = {'basedpl': _ROOT, 'rustymath': _RUSTYMATH}, root/f'run{n}-reference.json'
-    while True:
-        commits = integrate(repos, root)
-        if not any((errs := errors(root, ('rustymath', 'basedpl'))).values()): break
-        log(f'snapshot {commits}: errors {by_owner(errs, owners(_ROOT/"meta/owners.md"))}')
-        time.sleep(wait)
-    log(f'snapshot {commits}: clean; building and testing')
-    env = {'BASEDPL_RESULTS': str(results)}
-    before = store.builds(root/'basedpl', 1).installed
-    develop(root/'basedpl')
-    tests = {r: run_tests(root/r, '--no-fail-fast', env=env, profiles=_UNTIMED) for r in ('rustymath', 'basedpl')}
-    develop(root/'rustymath')
-    bid = {r: store.builds(root/r, 1).installed for r in repos}
-    log('pytest, notebooks and regenerate')
-    sections = {}
-    for r in repos:
-        sections[f'{r} pytest'] = run_pytest('tests', root/r, build=bid[r], timeout=900)
-        sections[f'{r} nbdev-test'] = run_nbtest('nbs', root/r, build=bid[r], timeout=900)
-    since = time.time()
-    sections['basedpl regenerate'] = regenerate(_ROOT, build=bid['basedpl'], timeout=300)
-    sections['live files that regenerate changed'] = '\n'.join(map(str, _changed(_ROOT, since))) or 'none'
-    last = root/f'run{n-1}-speed.json'
-    prev, cur, over = json.loads(last.read_text()) if last.exists() else {}, {}, []
-    for f in sorted((root/'basedpl/tests/speed').glob('*.bpl')):
-        log(f'speed {f.stem}')
-        if isinstance(costs := _timed_file(f, bid['basedpl'], log), str):
-            sections[f'speed {f.stem}'] = costs
-            continue
-        cur[f.stem], base = costs, compare_costs(table_costs(_ROOT/'meta/pre-rewrite-costs.tsv', f.stem), costs)
-        sections[f'speed {f.stem} against the baseline'] = repr(base)
-        if f.stem in prev: sections[f'speed {f.stem} against run {n-1}'] = repr(compare_costs(SpeedCosts(prev[f.stem]), costs))
-        over += [(f.stem, *row[:5]) for row in base if None not in row[3:5] and row[3] > row[4]]
-    (root/f'run{n}-speed.json').write_text(json.dumps({k: [list(row) for row in v] for k, v in cur.items()}))
-    lastover = root/f'run{n-1}-over.md'
-    was_over = {tuple(l.split('\t')[:3]) for l in lastover.read_text().splitlines()[1:]} if lastover.exists() else set()
-    causes = _causes(cur, prev, over, was_over, before, bid['basedpl']) if before not in (None, bid['basedpl']) else {}
-    if causes: sections[f'moved or newly over rows: instructions on builds {before[:8]} and {bid["basedpl"][:8]}'] = '\n'.join(f'{" ".join(k)}: {t} · {v}' for k, (t, v) in causes.items())
-    cell = lambda x: f'{x:.2f}' if isinstance(x, float) else str(x)
-    (root/f'run{n}-over.md').write_text(''.join('\t'.join(map(cell, row)) + '\n' for row in [('file', 'section', 'code', 'baseline', 'now', 'budget', 'cause'), *[(*row, causes.get(row[:3], ('', ''))[1]) for row in over]]))
-    for r, res in tests.items():
-        for s in (s for s in res.suites if s.timed_out):
-            log(f'{r} {s.name}: running again')
-            target = ('--test', Path(s.name).stem) if s.name.startswith('tests/') else ('--lib',)
-            sections[f'{r} {s.name}, run again'] = run_tests(root/r, *target, env=env, timeout=300, profiles=_UNTIMED).summary()
-        if re.search(r'\bfailed\b|\berrors?\b|session-timeout', sections[f'{r} pytest']): sections[f'{r} pytest, run again'] = run_pytest('tests', root/r, build=bid[r], timeout=900)
-    if timings: sections['cold build timings'] = _build_timings(root/'rustymath', root/f'timings{n}')
-    trees = {f'run {n}': root, 'release': Path('/home/ubuntu/git/release-refs'), 'baseline (96ea793/d39f693)': Path('/home/ubuntu/git/pre-rewrite-refs')}
-    sizes = {f'{r} {k}': code_lines(p/r/'src') for r in repos for k, p in trees.items()}
-    sizes |= {f'basedpl {k} {rel}': (_file_code_lines if rel.endswith('.rs') else code_lines)(f) for k, p in trees.items() for rel in ('src/reference.rs', 'testkit/src') if (f := p/'basedpl'/rel).exists()}
-    counts = record(root/f'run{n}.md', f'Run {n}', commits, {}, tests=tests, sizes=sizes, sections=sections)
-    summary = repr(reference_summary(results, _ROOT/'meta/pre-rewrite-results.json')) if results.exists() else 'No results file: the reference binary stopped before its cases.'
-    (root/f'run{n}-reference.md').write_text(summary)
-    log(f'run {n} recorded: {len(over)} rows over budget')
-    return counts
-
-def _changed(root, since):
-    "The files under `root` modified at or after `since`, outside `.git` and `target`."
-    found = []
-    for d, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in ('.git', 'target')]
-        found += [p for f in files if (p := Path(d)/f).lstat().st_mtime >= since]
-    return found
-
-def _timed_file(path, build, log, tries=3):
-    "`speed_costs` of the speed file at `path`, tried again while a build holds the timing lock past its 5-minute wait; the error's message where the file doesn't finish."
-    for i in range(tries):
-        try: return speed_costs(build=build, speed=path.read_text(), timeout=120)
-        except (ValueError, TimeoutError) as e:
-            if LOCK not in str(e) or i == tries - 1: return str(e)
-            log(f'speed {path.stem}: the timing lock stayed busy; trying again')
-
-def _causes(cur, prev, over, was_over, before, after, timed=0.25, retired=0.03):
-    "Instruction counts on builds `before` and `after` for each speed row of `cur` that `over` holds and `was_over` doesn't, or whose time per item moved more than `timed` from `prev`, as `(text, verdict)` by `(file, section, code)`. The verdict is `code` where the counts moved more than `retired`, `noise` where only the time moved, and `?` where the case couldn't be counted. Each row counts on its own, with one process for each value of `N` and its own 120 s, so a slow case can't hold up the rest."
-    found, newly = {}, {o[:3] for o in over} - was_over
-    for stem, rows in cur.items():
-        last = {tuple(r[:2]): r[4] for r in prev.get(stem, [])}
-        for section, code, _, _, ns in rows:
-            b = last.get((section, code))
-            if (stem, section, code) not in newly and not (b and ns and abs(ns/b - 1) > timed): continue
-            try: [(_, i0)], [(_, i1)] = instructions(code, section=f'{stem}.bpl:{section}', build=[before, after], runs=1, timeout=120)
-            except Exception as e:
-                found[stem, section, code] = (f'not counted: {str(e).splitlines()[0][:80]}', '?')
-                continue
-            found[stem, section, code] = (f'{b and round(b, 2)} → {ns and round(ns, 2)} ns, {round(i0):,} → {round(i1):,} instructions ({i1/i0 - 1:+.1%})', 'code' if abs(i1/i0 - 1) > retired else 'noise')
-    return found
-
-
-def _file_code_lines(path):
-    "`code_lines` of the one file at `path`, which `code_lines` reads through a directory holding a link to it."
-    with tempfile.TemporaryDirectory() as d:
-        (Path(d)/path.name).symlink_to(path)
-        return code_lines(d)
-
-def _build_timings(path, out):
-    "Build the library at `path` cold with `--timings` into `out`, and give its unit's seconds, in total and by section, with the report's path."
-    cargo(path, 'build', '--release', '--timings', '--lib', '--target-dir', str(out))
-    report = max((out/'cargo-timings').glob('cargo-timing-*.html'), key=os.path.getmtime)
-    unit = next(u for u in json.loads(re.search(r'const UNIT_DATA = (\[.*?\]);', report.read_text(), re.S)[1]) if u['name'] == path.name and u['target'] == '')
-    parts = ', '.join(f'{k} {s["end"] - s["start"]:.1f} s' for k, s in unit['sections'] or [])
-    return f'{path.name}: {unit["duration"]:.1f} s ({parts}); {report}'
 
 _ENGINE = 'graph fusion plan pervasive agreement program jit array number element error settings explain keyed'.split()
 _USE = re.compile(r'\buse\s+(crate::|super::)?([^;]*);')
@@ -1806,7 +1622,7 @@ def dead_functions(
 
 
 
-_COMMANDS = 'check_file check_page reference_summary time_cases instructions profile profile_diff call_profile disasm jit_disasm speed_costs thread_scaling cargo_costs pytest_costs run_pytest run_nbtest regenerate compare_costs bisect explain_diff wasm_test wasm_stack target_builds prerelease module_edges dead_functions'.split()
+_COMMANDS = 'check_file check_page reference_summary time_cases instructions profile profile_diff call_profile disasm jit_disasm speed_costs thread_scaling cargo_costs pytest_costs run_pytest run_nbtest regenerate compare_costs explain_diff wasm_test wasm_stack target_builds prerelease module_edges dead_functions'.split()
 
 def main():
     "Run a function in `_COMMANDS` from the shell, as `bpl-tests NAME ARGUMENT...`, printing returned values unless the command produces its own output. `bpl-tests NAME -h` lists NAME's arguments."

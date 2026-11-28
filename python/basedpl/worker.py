@@ -8,10 +8,10 @@ from . import BplError, _output_text, _written
 from .syntax import linear
 from fastcore.meta import delegates
 from contextlib import contextmanager, nullcontext
-try: from fastws.timelock import timing_lock
-except ModuleNotFoundError: timing_lock = nullcontext # fastws is a dev dependency
+try: from rustymath import timing
+except ModuleNotFoundError: timing = lambda **kw: nullcontext() # rustymath is a test/dev dependency
 
-INSTALLED_BPL = Path(sysconfig.get_path('scripts'))/'bpl' # The `bpl` that `cargo develop` installs, a link through its installed build (`fastws.store`)
+INSTALLED_BPL = Path(sysconfig.get_path('scripts'))/'bpl' # The `bpl` that `cargo develop` installs
 Compiles = Annotated[str, {'choices': ['always', 'never']}] # The values that `environment`'s `compile` takes, as choices for a shell argument
 def environment(
     native=False, # Run rustymath's own linear algebra in place of Accelerate, through `RUSTYMATH_NATIVE=1`, in a macOS build with rustymath's `native` feature
@@ -133,7 +133,7 @@ class Worker:
         "Send one request to the worker and return its result. A Ctrl-C interrupts the request and re-raises with its partial `output` and `events`. If no reply arrives within `timeout` plus `grace`, or within `stall` seconds of the worker's last line of stderr, the worker closes and its session is lost, since a deadlocked worker never takes the interrupt. The call then raises `TimeoutError`. A worker that exits, as a crash ends it, raises `EOFError` with its last lines of stderr."
         for name, seconds in [('timeout', timeout), ('grace', grace), ('stall', stall)]:
             if seconds is not None and (not math.isfinite(seconds) or seconds < 0): raise ValueError(f'{name} must be finite and nonnegative')
-        with self._request_lock, (timing_lock() if self.lock and not {'timing', 'costs'} & payload.keys() else nullcontext()):
+        with self._request_lock, (timing(shared=True) if self.lock and not {'timing', 'costs'} & payload.keys() else nullcontext()):
             if self.process.poll() is not None: raise RuntimeError('worker is closed; its session is lost')
             self._id += 1
             message = dict(payload, id=self._id)
@@ -183,11 +183,11 @@ def _installed(build):
     return build is None or build == 'installed'
 
 def resolved(build=None):
-    "The native `bpl` of `build`, resolved now, so that no later `cargo develop` changes it: a path to a `bpl` (`~` expands), a prefix of the id of a build that `cargo develop` kept (`fastws.store`), or None or `installed` for the installed build."
+    "The native `bpl` of `build`, resolved now, so that no later `cargo develop` changes it: a path to a `bpl` (`~` expands), or None or `installed` for the installed build."
     if _installed(build): return Path(os.path.realpath(INSTALLED_BPL))
-    if (path := Path(build).expanduser()).exists(): return path
-    from fastws.store import resolve
-    return resolve(Path(__file__).resolve().parents[2], str(build))/'bin'/'bpl'
+    path = Path(build).expanduser()
+    if not path.exists(): raise FileNotFoundError(path)
+    return path
 
 Output = namedtuple('Output', 'code output error')
 
@@ -229,7 +229,7 @@ def fresh(
     code, # BPL source, or a list of expressions to run each in its own fresh worker
     timeout=LIMIT, # Seconds of work that the call gets, or a `Limit` to share (`Limit.of`): each evaluation is interrupted once they're spent, and its worker killed a second later; None: no limit
     prefs='', # BPL that runs before `code` in each worker, such as `•prefs ["kinds":"static"]`
-    build=None, # The build to run (`resolved`): a path to a `bpl`, a prefix of the id of a build that `cargo develop` kept, or None or `installed` for the installed build
+    build=None, # The build to run (`resolved`): a path to a `bpl` (`~` expands), or None or `installed` for the installed build
     **kwargs
 ):
     "Return what `code` prints in a fresh worker process, as `Printed`. Its display shows the code's linear form (`syntax.linear`) before the text. A BPL error raises `BplError`, with the code and its linear form as a note. A worker that doesn't reply within `timeout` plus a second is killed, and `TimeoutError` raises. A list's expressions share `timeout`. A worker that exits, as a crash ends it, raises `EOFError` with its last lines of stderr. A list of expressions gives `Outputs`, with each one's output or error, timeouts and exits included, and runs every one on the same build."
