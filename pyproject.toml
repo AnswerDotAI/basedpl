@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "nbdev[exec]>=3.3.32", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
+test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "nbdev[exec]>=3.3.36", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
 dev = ["fastship>=0.0.11", "maturin>=1.13,<2.0", "basedpl[test]"]
 
 [project.scripts]
@@ -68,6 +68,7 @@ addopts = "-p timeout"
 to_meta = ["export"]
 lib_path = "python/basedpl"
 tst_flags = "dyalog"
+test_use_ipython = true
 title = "BasedPL"
 put_version_in_init = false
 
