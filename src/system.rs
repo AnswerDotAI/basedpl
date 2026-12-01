@@ -43,8 +43,7 @@ pub(crate) enum Call {
     /// A `•canvas` drawing function, holding its JavaScript source.
     Canvas(std::sync::Arc<str>),
     /// A JavaScript function, which only the browser build has.
-    #[cfg(web)]
-    Js(std::sync::Arc<crate::js::JsFunction>),
+    #[cfg(web)] Js(std::sync::Arc<crate::js::JsFunction>),
     Mime,
     Time,
     /// `•prefs`, whose result is shy when it sets something.

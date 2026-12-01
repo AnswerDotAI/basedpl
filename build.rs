@@ -26,10 +26,10 @@ fn main() {
     }
     let mut entries = Vec::new();
     for dir in ["", "glyphs", "system"] {
-        let folder = Path::new("nbs").join(dir);
+        let folder = Path::new("ship").join(dir);
         if !dir.is_empty() { println!("cargo::rerun-if-changed={}", folder.display()); }
         let mut paths: Vec<_> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|s| s == "qmd" || s == "ipynb")).collect();
+            .filter(|path| path.extension().is_some_and(|s| s == "md" || s == "ipynb")).collect();
         paths.sort();
         for path in &paths {
             if dir.is_empty() { println!("cargo::rerun-if-changed={}", path.display()); }

@@ -10,8 +10,7 @@ impl Decimals {
     /// The width of a number's text before its decimal point, and from the point on, measured by `measure`.
     fn of(text: &str, measure: fn(&str) -> usize) -> Self {
         match text.split_once('.') {
-            Some((left, right)) => Self { left: measure(left), right: 1 + measure(right) },
-            None => Self { left: measure(text), right: 0 },
+            Some((left, right)) => Self { left: measure(left), right: 1 + measure(right) }, None => Self { left: measure(text), right: 0 }
         }
     }
     /// Widens the column to hold `number`.
@@ -301,7 +300,10 @@ impl Block {
 pub(crate) struct Cell { block: Block, number: Option<Decimals>, nested: bool }
 impl Cell {
     pub(crate) fn text(text: String) -> Self { Self { block: Block::new(text), number: None, nested: false } }
-    pub(crate) fn number(text: String) -> Self { let block = Block::new(text); Self { number: Some(Decimals::of(&block.lines[0], block.measure)), block, nested: false } }
+    pub(crate) fn number(text: String) -> Self {
+        let block = Block::new(text);
+        Self { number: Some(Decimals::of(&block.lines[0], block.measure)), block, nested: false }
+    }
     /// A cell for `spot`: `item` for an item's offset, and a marker that lines up with the units digits of numbers.
     pub(crate) fn spot(spot: &Spot, item: impl FnOnce(usize) -> Self) -> Self { match *spot { Spot::At(i) => item(i), Spot::Gap(c) => Self::number(c.into()) } }
     /// A cell of `⍕`'s layout for `item`, from the rows of its formatted text.

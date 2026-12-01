@@ -41,8 +41,7 @@ unsafe impl Sync for Shared {}
 /// Types held by a stage's buffers and final slots.
 pub(super) trait Item: Stored + rustymath::buffer::OutputItem + Sync {
     fn last<'a, 'b>(slots: &'a mut Slots<'b, Self>) -> Last<'a, 'b>;
-    #[cfg(not(web))]
-    fn slot(self) -> u64;
+    #[cfg(not(web))] fn slot(self) -> u64;
 }
 
 macro_rules! items {

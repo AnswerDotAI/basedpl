@@ -17,8 +17,7 @@ use rustymath::{
     layout::strides, operation::{Kernel, Settings}, parallel::{self, Slots}, reduce, tolerant::Tolerance
 };
 use std::{borrow::Cow, ops::Range};
-#[cfg(not(web))]
-use {crate::jit, rustymath::buffer::View, std::sync::{Arc, OnceLock, atomic::Ordering::Relaxed}};
+#[cfg(not(web))] use {crate::jit, rustymath::buffer::View, std::sync::{Arc, OnceLock, atomic::Ordering::Relaxed}};
 
 /// Runs `$body` with `$t` bound to the item type of `$dtype`, a type that a stage holds (`readable`).
 macro_rules! with_item {
@@ -38,29 +37,22 @@ macro_rules! with_item {
 
 mod grouping;
 mod items;
-#[cfg(not(web))]
-mod record;
+#[cfg(not(web))] mod record;
 pub(crate) use grouping::*;
 use items::*;
-#[cfg(not(web))]
-use record::*;
+#[cfg(not(web))] use record::*;
 
 /// The most arrays or stored values that a compiled part takes. A run passes them to the kernel in fixed arrays on its stack.
-#[cfg(not(web))]
-const MOST: usize = 16;
+#[cfg(not(web))] const MOST: usize = 16;
 /// The most scalar slots that a compiled part takes: its scalars and strides, two for runs, then its constants (`jit::Kernel::constants`).
-#[cfg(not(web))]
-const SCALARS: usize = 64;
+#[cfg(not(web))] const SCALARS: usize = 64;
 
 /// The fewest items of a run, and the largest stride in items, at which a compiled part reads an input run by run in place of a copy (`Reading::Tabled`). Starting each run costs the kernel a few instructions, and reads far apart miss the cache, where the copy reads the source in blocks. Where the stage's fold has a kernel that folds floats, a run must also hold one item for each of its running totals, 32 (`jit::Kernel::totals`). A shorter run never reaches the loop that steps them all, and its chain of steps of one vector of totals reads slower than the copy. On this Mac on 27 October 2026, `+/,2×a+⊗b`, where `a` repeats over `b`'s f64 items, cost 360 and 351 ps an item from the table for repeats of 16 and 24 against 342 and 305 through the copy, and 153 against 280 for repeats of 32, and rows of 16 and 24 items in `+/,2×[0 1]↓m` cost 319 and 317 against 214 and 210. Without the fold, the table is faster from 16 items: `2×a+⊗b` cost 228 and 203 against 351 and 297 through the copy, and rows of 16 and 32 bytes in `2ₓ₁×[0 1]↓u` cost 72 against 154 and 107. `2×⍉t` with rows of 64 f64 items cost 8.96 copies read at their stride against 3.81 through the copy.
-#[cfg(not(web))]
-const RUNS: usize = 16;
-#[cfg(not(web))]
-const STRIDE: usize = 16;
+#[cfg(not(web))] const RUNS: usize = 16;
+#[cfg(not(web))] const STRIDE: usize = 16;
 
 /// The items at which a block stage compiles its parts on its first run. A kernel that ran before compiles on any run (`Blocks::compiles`), so this size decides only a stage's first run. On this Mac on 27 October 2026, compiling a stage took about 0.24 ms for elementwise steps, 0.6 ms with a fold and 0.9 to 1.5 ms for a comparison, and a process's first compile took about 0.2 ms more. Compiled, a two-step stage of 2²⁰ f64 items saved about 0.08 to 0.1 ns an item, on one thread and on the default threads alike, so a stage of about 3 million items repays its compile. A longer chain repays sooner, a fold later, and a comparison much later or never (`meta/stage4-build.md`, choice 5).
-#[cfg(not(web))]
-const COMPILES_AT: usize = 3 << 20;
+#[cfg(not(web))] const COMPILES_AT: usize = 3 << 20;
 
 /// Whether a stage of `n` items compiles its parts on its first run (`COMPILES_AT`). A compiled part converts an operand of another type in registers as it reads it.
 #[cfg(not(web))]
@@ -70,8 +62,7 @@ pub(crate) fn compiles_on_first_run(n: usize) -> bool { n >= COMPILES_AT }
 pub(crate) fn compiles_on_first_run(_: usize) -> bool { false }
 
 /// Actual calls of compiled kernels. The reference harness checks a case with no compiled parts only where a run with them used one.
-#[cfg(not(web))]
-static COMPILED_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(not(web))] static COMPILED_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How many compiled kernel calls have run so far.
 #[cfg(not(web))]
@@ -407,10 +398,8 @@ impl Blocks {
                     Cow::Owned(self.steps.iter().map(|s| s.constants(|k| Some(numbers[k].clone()))).collect::<Option<_>>()?)
                 }
             };
-            #[cfg(not(web))]
-            let compiled = self.compiles(sizes);
-            #[cfg(web)]
-            let compiled = false;
+            #[cfg(not(web))] let compiled = self.compiles(sizes);
+            #[cfg(web)] let compiled = false;
             let run = Run { inputs, plans: &laid.plans, direct: &self.direct, single: &self.single, constants, reads: &laid.reads, block: laid.block,
                 tally: &tally, compiled };
             let mut outs: Vec<Buffer> = self.extra.iter().map(|&s| Buffer::with_capacity(self.steps[s].made(), self.n)).collect();
@@ -689,8 +678,7 @@ impl Blocks {
                 let to = run.reads.iter().fold(end, |to, r| r.ends(run.compiled).map_or(to, |r| to.min((from / r + 1) * r)));
                 let n = to - from;
                 tally.run();
-                #[cfg(not(web))]
-                let got = if run.compiled { self.prepared(run, &mut copies, from, n) } else { None };
+                #[cfg(not(web))] let got = if run.compiled { self.prepared(run, &mut copies, from, n) } else { None };
                 if bufs.len() < self.kinds.len() { bufs = self.kinds.iter().map(|&k| Buffer::with_capacity(k, capacity)).collect(); }
                 for part in &self.parts {
                     #[cfg(not(web))]
@@ -964,8 +952,7 @@ enum Reading {
     /// Copied into a buffer, run by run.
     Copied,
     /// In place, run by run, where compiled parts read each run from a table of its first items, in one call for each block (`Mapping::runs`). Native kernels read through their maps.
-    #[cfg_attr(web, expect(dead_code, reason = "the browser build compiles nothing"))]
-    Tabled,
+    #[cfg_attr(web, expect(dead_code, reason = "the browser build compiles nothing"))] Tabled,
 }
 
 impl Reading {

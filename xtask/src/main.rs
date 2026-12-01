@@ -2,7 +2,7 @@
 //!
 //! `cargo wasm --strip` also drops the module's name section, which holds every function's name. CI publishes that module to npm.
 //!
-//! `cargo wasm --out DIR` writes the package into `DIR` instead and leaves `nbs/playground/` alone. Builds that run at the same time then don't overwrite each other's modules. `BASEDPL_WASM=DIR` points the Node tests at that directory.
+//! `cargo wasm --out DIR` writes the package into `DIR` instead and leaves `ship/playground/` alone. Builds that run at the same time then don't overwrite each other's modules. `BASEDPL_WASM=DIR` points the Node tests at that directory.
 //!
 //! The glue comes from `wasm-bindgen-cli-support`, wasm-bindgen's generator as a library. It and the `wasm-bindgen` crate each pin an exact version of `wasm-bindgen-shared`, and the workspace lock holds one version of that crate. The generator therefore always matches the crate.
 //!
@@ -79,7 +79,7 @@ fn main() -> anyhow::Result<()> {
     let assets = ["python/basedpl/bpl.tmLanguage.json", "python/basedpl/hpl.tmLanguage.json", "src/canvas.js"].map(|a| root.join(a));
     for asset in &assets { copy_if_changed(asset, &pkg.join(asset.file_name().expect("an asset is a file")))?; }
     let mut browsers = vec![pkg.join("browser")];
-    if out.is_none() { browsers.push(root.join("nbs/playground/browser")); }
+    if out.is_none() { browsers.push(root.join("ship/playground/browser")); }
     for dest in browsers {
         fs::create_dir_all(&dest)?;
         for entry in fs::read_dir(root.join("python/basedpl/browser"))? {
@@ -88,7 +88,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     if out.is_none() {
-        for file in generated.iter().chain(&assets) { copy_if_changed(file, &root.join("nbs/playground").join(file.file_name().expect("a file")))?; }
+        for file in generated.iter().chain(&assets) { copy_if_changed(file, &root.join("ship/playground").join(file.file_name().expect("a file")))?; }
     }
     Ok(())
 }

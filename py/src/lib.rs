@@ -12,8 +12,7 @@ use rustymath_buffer::walk::{Collect, numeric as walk_numeric, walked, within};
 use std::{ffi::c_int, sync::{Arc, Mutex, atomic::{AtomicPtr, Ordering}}};
 use {ctrlc as _, kernmini as _, rustyline as _};
 
-#[global_allocator]
-static GUARD: rustymath::memory::Guard = rustymath::memory::Guard::new();
+#[global_allocator] static GUARD: rustymath::memory::Guard = rustymath::memory::Guard::new();
 
 /// The collector for Python data that becomes BPL values: each item converts on its own, and a level whose items differ in shape nests them, with Python floats at `width`. One collector serves a whole conversion. Every `str` in it that repeats a text shares the one character vector that `texts` holds for the text.
 struct Items { width: FloatWidth, texts: Texts }

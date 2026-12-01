@@ -22,7 +22,7 @@ def test_install_for_user(tmp_path):
 def test_font_spellings():
     from fontTools.ttLib import TTFont
     root = Path(__file__).resolve().parents[1]
-    for name, web in [('SAX2B', root/'python/basedpl/browser'), ('BQN386B', root/'nbs/fonts')]:
+    for name, web in [('SAX2B', root/'python/basedpl/browser'), ('BQN386B', root/'ship/fonts')]:
         for path in [ASSETS/f'fonts/{name}.ttf', web/f'{name}.woff2']:
             with TTFont(path) as font:
                 for cmap in font['cmap'].tables:

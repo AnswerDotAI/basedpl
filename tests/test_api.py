@@ -9,7 +9,7 @@ from basedpl import (Array, bpl, BplError, add, multiply, subtract, divide, expo
 
 
 def test_documentation_examples():
-    for path in (Path(__file__).resolve().parents[1]/'nbs').glob('*.qmd'):
+    for path in (Path(__file__).resolve().parents[1]/'ship').glob('*.md'):
         namespace = {}
         for block in path.read_text().split('```python\n')[1:]: exec(compile(block.split('```', 1)[0], str(path), 'exec'), namespace)
 

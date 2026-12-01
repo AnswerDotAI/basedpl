@@ -23,7 +23,6 @@ jobs:
           r2-url: ${{ secrets.SCCACHE_R2 }}
       - uses: taiki-e/install-action@nextest
       - uses: AnswerDotAI/workflows/setup-uv@master
-      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: uv pip install --system --config-settings-package basedpl:metadata-only=1 -e '.[test]'
@@ -37,7 +36,7 @@ jobs:
         if: ${{ !cancelled() }}
       - run: bpl-nb
         if: ${{ !cancelled() }}
-      - run: nbdev-test
+      - run: ship-test ship
         if: ${{ !cancelled() }}
 
   wasm:

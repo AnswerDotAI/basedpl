@@ -10,13 +10,13 @@
 ⍝ ngn:4 —
 ι6ₓ ~ 0 2 4   ⍝ [1 3 5]ₓ
 
-⍝ ngn:5 — A unit can't be searched, so the searched argument is a one-item vector
-"ab" "cd" "ad"~['a']   ⍝ "ab" "cd" "ad"
+⍝ ngn:5 —
+"ab" "cd" "ad"~'a'   ⍝ "ab" "cd" "ad"
 
 ⍝ ngn:6 —
 "ab" "cd" "ad"~"cd"   ⍝ "ab" "cd" "ad"
 
-⍝ ngn:7 — A unit can't be searched, so the searched argument is a one-item vector
+⍝ ngn:7 — Wrap the string to search for it as one item
 "ab" "cd" "ad"~["cd"]   ⍝ "ab" "ad"
 
 ⍝ ngn:8 —
@@ -760,14 +760,14 @@ T←"ONE(TWO) BOOK(S)"◇(T∊"()")⊽≠\T∊"()" # T   ⍝ "ONE BOOK"
 ⍝ ngn:248 —
 "abc"∪"cad"   ⍝ "abcd"
 
-⍝ ngn:249 — A unit can't be searched, so the searched argument is a one-item vector
-[1]∪1   ⍝ 1ρ1
+⍝ ngn:249 —
+1∪1   ⍝ 1ρ1
 
-⍝ ngn:250 — A unit can't be searched, so the searched argument is a one-item vector
-[1]∪2   ⍝ 1 2
+⍝ ngn:250 —
+1∪2   ⍝ 1 2
 
-⍝ ngn:251 — A unit can't be searched, so the searched argument is a one-item vector
-[1]∪2 1   ⍝ 1 2
+⍝ ngn:251 —
+1∪2 1   ⍝ 1 2
 
 ⍝ ngn:252 —
 1 2∪2 2 2 2   ⍝ 1 2
@@ -814,8 +814,8 @@ T←"ONE(TWO) BOOK(S)"◇(T∊"()")⊽≠\T∊"()" # T   ⍝ "ONE BOOK"
 ⍝ ngn:265 — Only spaces build strands, so the strand is spaced
 1 '2' 3∩ι5ₓ   ⍝ 1 3
 
-⍝ ngn:266 — A unit can't be searched, so the searched argument is a one-item vector
-1∩[2]   ⍝ ⍬
+⍝ ngn:266 —
+1∩2   ⍝ ⍬
 
 ⍝ ngn:267 —
 1∩2 3ρ4

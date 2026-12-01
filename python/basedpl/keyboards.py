@@ -23,7 +23,7 @@ OVERRIDES = {'de': {'7': ('d', CONTROL_OPTION), '\\': ('p', CONTROL_OPTION), '+'
 OPTION_ACCENTS = {'us': False}
 SHIFT_KEYS = {'+': '=', ')': '0'}
 SPACE, DELETE, ESCAPE = 49, 51, 53
-KEYBOARD_PAGE = Path('nbs/keyboard.qmd')
+KEYBOARD_PAGE = Path('ship/keyboard.md')
 GRID = [[50, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51],
         [48, 12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 42],
         [57, 0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 36],

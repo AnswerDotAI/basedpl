@@ -4,8 +4,8 @@ struct Page { name: &'static str, title: &'static str, aliases: &'static [&'stat
 
 include!(concat!(env!("OUT_DIR"), "/help.rs"));
 
-/// The index of BPL's documentation for LLMs, `nbs/llms.txt`, which `]help llms` shows.
-pub(crate) const LLMS: &str = include_str!("../nbs/llms.txt");
+/// The index of BPL's documentation for LLMs, `ship/llms.txt`, which `]help llms` shows.
+pub(crate) const LLMS: &str = include_str!("../ship/llms.txt");
 
 #[derive(Clone, Debug)]
 pub struct Inspection { pub kind: &'static str, pub source: String, pub help: String }

@@ -4,8 +4,7 @@ use basedpl::{EvalOptions, InterruptHandle, Session, Value, hooks::Numeric, sett
 use serde_json::{Value as JsonValue, json};
 use std::{collections::VecDeque, sync::{Arc, Mutex}};
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub mod runner;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))] pub mod runner;
 
 /// A value captured from another interpreter. Its numbers carry no exactness or domain, so its prototype matches by value: a complex array's `0j0` matches a captured `0`. A capture encodes a simple atom as a scalar array, and BPL expectations use based values directly.
 pub fn expected_array(value: &JsonValue) -> Option<Value> {
@@ -837,8 +836,7 @@ pub fn page(text: &str, batch: Option<bool>, interrupt: &InterruptHandle, deadli
 /// The reply to the worker's `reference` request. It gives `text` in a `.bpl` reference file's format, the file's `name` and, optionally, a list of the `ids` to check, each a case's id or its header's line number. An id that matches no case is an error. The file's cases take their skips from `tests/skipped.txt` (`with_skips`). The reply gives each checked case's result, with its route directives, as `results` gives it, in a `reply`.
 pub fn file_request(spec: &JsonValue, interrupt: &InterruptHandle) -> Result<JsonValue, String> {
     let file = file(spec["name"].as_str().unwrap_or_default(), spec["text"].as_str().ok_or("reference needs text as a string")?)?;
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let file = with_skips(file)?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))] let file = with_skips(file)?;
     let cases = &file.cases;
     let ids = match spec.get("ids") {
         None | Some(JsonValue::Null) => None, Some(ids) => Some(ids.as_array().ok_or("ids must be a list of case ids and header line numbers")?)

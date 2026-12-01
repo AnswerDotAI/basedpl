@@ -847,7 +847,9 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
             c if c == '₋' || script_digit(SUBSCRIPT_DIGITS, c).is_some() => TokenKind::Script(
                 ScriptKind::Sub, script_integer(c, chars, SUBSCRIPT_DIGITS, "subscript").map_err(|(k, m)| Error::new(k, m).at(&span(position(chars, len))))?),
             c if c.is_whitespace() || c == '⁝' => return Ok(None),
-            _ if chars.aliases && let Some(name) = dollar(raw) => dollar_token(name.as_bytes()[1] as char, chars, numeric).unwrap(),
+            _ if chars.aliases
+                && let Some(name) = dollar(raw) =>
+            { dollar_token(name.as_bytes()[1] as char, chars, numeric).unwrap() }
             c => match (OperatorKind::from_glyph(c), Primitive::from_glyph(c)) {
                 (Some(op), _) => TokenKind::Operator(op), (_, Some(f)) => TokenKind::Function(f),
                 _ => return Err(Error::new(ErrorKind::Unsupported, format!("{raw:?} is not supported yet")).at(&span(start + raw.len_utf8())).into())
