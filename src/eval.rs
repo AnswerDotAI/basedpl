@@ -124,10 +124,8 @@ fn room() -> bool {
     unsafe extern "C" {
         safe static __stack_low: u8;
     }
-    #[cfg(web)]
-    let left = stacker::remaining_stack().or_else(|| Some((psm::stack_pointer() as usize).saturating_sub(&raw const __stack_low as usize)));
-    #[cfg(not(web))]
-    let left = stacker::remaining_stack();
+    #[cfg(web)] let left = stacker::remaining_stack().or_else(|| Some((psm::stack_pointer() as usize).saturating_sub(&raw const __stack_low as usize)));
+    #[cfg(not(web))] let left = stacker::remaining_stack();
     left.is_some_and(|r| r >= STACK_RED_ZONE)
 }
 /// The LIMIT error for evaluation deeper than `MAX_CALL_DEPTH`.

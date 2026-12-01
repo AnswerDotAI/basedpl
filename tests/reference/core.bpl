@@ -4928,8 +4928,8 @@ y←6 4ρι24 ◇ W←2 3 4ρ⌽ι24 ◇ {+/,W×2 3 4ρω}∂ y
 ⍝ derivative-sort-unit — sorting (`<`, `>`) a unit leaves it unchanged under ∂, as it does without ∂
 [{<ω}∂ 3; {>2×ω}∂ 3]   ⍝ 1 2
 
-⍝ derivative-orders-unit — intersection (`∩`) still refuses a unit right argument under ∂
-{ω∩3}∂ 1 2
+⍝ derivative-orders-unit — intersection (`∩`) still refuses a scalar right argument under ∂
+{ω∩⊂3}∂ 1 2
 ⍝ error: RANK ERROR
 
 ⍝⍝ Optimizing
@@ -6496,9 +6496,8 @@ x   ⍝ 10 20 9
 ⍝ —
 1 1⊃1 2   ⍝ 0
 
-⍝ —
-1⊆3
-⍝ error: RANK ERROR
+⍝ partition-atom —
+1⊆3   ⍝ [[3]]
 
 ⍝ —
 ¯1⊂1 2
@@ -8501,9 +8500,8 @@ m←[3 0◇1 2◇3 0◇2 1]ₓ
 ⍸¯1
 ⍝ error: DOMAIN ERROR
 
-⍝ —
-2ι2
-⍝ error: RANK ERROR
+⍝ atom-search —
+[2ι2 3;1 2 3∊2;2⍸1 2 3]   ⍝ [[0 1]ₓ;$f $t $f;[0 1 1]ₓ]
 
 ⍝ —
 (2 3ρ0)ι1 2
@@ -11197,9 +11195,9 @@ x←u
 x,←9ₓ
 y←u
 y,←300ₓ
-[u,9ₓ;9ₓ⍪u;u∪9ₓ;x;u,300ₓ;u∪300ₓ;y;(•storage ⊃[u;9ₓ]).kind]
+[u,9ₓ;9ₓ⍪u;u∪9ₓ;x;u,300ₓ;u∪300ₓ;y;(•storage ⊃[u;9ₓ]).kind;(•storage (9ₓ∪u)).kind]
 ⍝ =>
-[[0 1 9]ₓ₁;[9 0 1]ₓ₁;[0 1 9]ₓ₁;[0 1 9]ₓ₁;[0 1 300]ₓ₂;[0 1 300]ₓ₂;[0 1 300]ₓ₂;"integer"]
+[[0 1 9]ₓ₁;[9 0 1]ₓ₁;[0 1 9]ₓ₁;[0 1 9]ₓ₁;[0 1 300]ₓ₂;[0 1 300]ₓ₂;[0 1 300]ₓ₂;"integer";"integer"]
 
 ⍝ sized-join-weak — Joining widens a fixed type for a weak literal
 [0 1]ₓ₁,¯1ₓ   ⍝ [0 1 ¯1]ₓ₂

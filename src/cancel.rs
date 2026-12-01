@@ -4,10 +4,8 @@ use rustymath::error::Kind;
 use std::{sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, AtomicU32, Ordering}}, time::Duration};
 
 /// The platform's clock, which deadlines and timings read.
-#[cfg(not(web))]
-pub(crate) use std::time::Instant;
-#[cfg(web)]
-pub(crate) use web_time::Instant;
+#[cfg(not(web))] pub(crate) use std::time::Instant;
+#[cfg(web)] pub(crate) use web_time::Instant;
 
 /// Cancellation for one evaluation; may be sent to another thread.
 #[derive(Clone, Default)]

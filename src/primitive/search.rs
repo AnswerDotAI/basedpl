@@ -7,10 +7,9 @@ use rustymath::{buffer::View, error::Kind};
 
 /// A mask over the major cells of `x`. With `found`, it marks the cells among the major cells of `y`, and otherwise the cells that aren't.
 pub(super) fn found_mask(x: &Value, y: &Value, found: bool, span: &Span) -> Result<Value, Error> {
-    let (matches, frame) = search(y, x, span)?;
+    let (matches, frame, miss) = search(y, x, span)?;
     if frame.shape().len() > 1 { return Err(Error::new(Kind::Rank, "set functions need cells of the same rank")); }
-    let miss = y.shape()[0] as u32;
-    Value::booleans([matches.len()], matches.into_iter().map(|p| (p < miss) == found).collect()).described("invalid set mask")
+    Value::booleans([matches.len()], matches.into_iter().map(|p| ((p as usize) < miss) == found).collect()).described("invalid set mask")
 }
 
 pub(super) fn without(left: &Value, right: &Value, span: &Span) -> Result<Value, Error> {
@@ -18,9 +17,8 @@ pub(super) fn without(left: &Value, right: &Value, span: &Span) -> Result<Value,
 }
 
 pub(super) fn membership(left: &Value, right: &Value, span: &Span) -> Result<Value, Error> {
-    let (matches, frame) = search(right, left, span)?;
-    let miss = right.shape()[0] as u32;
-    frame.booleans(matches.into_iter().map(|p| p < miss).collect()).described("invalid membership result")
+    let (matches, frame, miss) = search(right, left, span)?;
+    frame.booleans(matches.into_iter().map(|p| (p as usize) < miss).collect()).described("invalid membership result")
 }
 
 impl Value {
@@ -32,8 +30,8 @@ impl Value {
             let t = crate::search::compared_at(self.float_width().max(query.float_width()), Numeric::current()).1;
             return rustymath::search::view_member(self.core_layout(), x, query.core_layout(), y, t).map_err(Error::from);
         }
-        let (found, _) = search(self, query, &span)?;
-        Ok((found[0] as usize) < self.shape()[0])
+        let (found, _, miss) = search(self, query, &span)?;
+        Ok((found[0] as usize) < miss)
     }
 }
 
@@ -42,7 +40,8 @@ pub(super) fn unique(right: &Value, span: &Span) -> Result<Value, Error> { repli
 /// `left` with the cells of `right` that it lacks, joined by catenation. An atom that `left` lacks joins as itself, keeping a weak number weak for the join.
 pub(super) fn union(left: &Value, right: &Value, span: &Span) -> Result<Value, Error> {
     let lacked = without(right, left, span)?;
-    catenate(left, if right.is_atom() && !lacked.is_empty() { right } else { &lacked }, None, true)
+    let singleton = left.is_atom().then(|| left.with_shape([1])).transpose().described("invalid union argument")?;
+    catenate(singleton.as_ref().unwrap_or(left), if right.is_atom() && !lacked.is_empty() { right } else { &lacked }, None, true)
 }
 
 pub(super) fn intersection(left: &Value, right: &Value, span: &Span) -> Result<Value, Error> {
@@ -264,19 +263,22 @@ pub(super) fn where_indices(right: &Value) -> Result<Value, Error> {
 
 /// The rank of the major cells of `haystack`, and the frame that the leading axes of `needles` form around cells of that rank.
 fn search_frame(haystack: &Value, needles: &Value) -> Result<(usize, Frame), Error> {
-    if haystack.is_unit() { return Err(Error::new(Kind::Rank, "the searched argument must not be a unit")); }
-    let rank = haystack.shape().len() - 1;
+    let shape = match haystack.shape() {
+        [_, cell @ ..] => cell, [] if haystack.is_atom() => &[], [] => return Err(Error::new(Kind::Rank, "the searched argument must not be a scalar"))
+    };
+    let rank = shape.len();
     let split = needles.shape().len().checked_sub(rank).ok_or_else(|| Error::new(Kind::Rank, "search cells need the rank of a major cell"))?;
-    if haystack.shape()[1..] != needles.shape()[split..] { return Err(Error::new(Kind::Length, "search cell shapes do not agree")); }
+    if shape != &needles.shape()[split..] { return Err(Error::new(Kind::Length, "search cell shapes do not agree")); }
     Ok((rank, if split == 0 { Frame::Direct } else { Frame::Array(needles.layout().axes(0..split)) }))
 }
 
 fn search_cells<'a>(array: &'a Value, rank: usize) -> Result<Cells<'a>, Error> { Cells::of(array, rank).described("invalid search cells") }
 
-/// Where each cell of `needles` first matches a major cell of `haystack`, or the number of major cells when none does, and the frame that the needles form around those cells.
-fn search(haystack: &Value, needles: &Value, span: &Span) -> Result<(Vec<u32>, Frame), Error> {
+/// Each query's first match or miss position, the query frame, and the miss position (the searched cell count).
+fn search(haystack: &Value, needles: &Value, span: &Span) -> Result<(Vec<u32>, Frame, usize), Error> {
     let (rank, frame) = search_frame(haystack, needles)?;
-    Ok((first_matches(&search_cells(haystack, rank)?, &search_cells(needles, rank)?, span)?, frame))
+    let haystack = search_cells(haystack, rank)?;
+    Ok((first_matches(&haystack, &search_cells(needles, rank)?, span)?, frame, haystack.len()))
 }
 
 /// The first major cell that matches each major cell of `right`, and the layout of the major-cell axis.
@@ -289,13 +291,11 @@ fn major_cells<'a>(right: &'a Value) -> Result<Cells<'a>, Error> { search_cells(
 fn major_axis(right: &Value) -> Layout { if right.is_unit() { vec![1].into() } else { right.layout().axes(0..1) } }
 
 pub(super) fn index_of(left: &Value, right: &Value, span: &Span) -> Result<Value, Error> {
-    let (positions, frame) = search(left, right, span)?;
+    let (positions, frame, miss) = search(left, right, span)?;
     if left.keys(0).is_some() {
         return frame.collect(positions.into_iter().map(|p| position_value(left, 0, p as usize)), Value::integer(0)).described("invalid index-of result");
     }
-    // A miss gives the number of haystack cells, so every position is at most that.
-    let bound = left.shape().first().map_or(1, |&n| n + 1);
-    frame.positions_u32(positions, bound).described("invalid index-of result")
+    frame.positions_u32(positions, miss + 1).described("invalid index-of result")
 }
 
 fn position_value(array: &Value, axis: usize, position: usize) -> Value {

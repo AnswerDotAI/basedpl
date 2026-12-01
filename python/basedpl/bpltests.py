@@ -225,12 +225,12 @@ def check_file(
 
 
 def check_page(
-    path, # A `.qmd` page
+    path, # A `.md` page
     build:str=None, # The build to check, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build
     unbatched:bool=False, # Run each example with the `batch` pref off
     timeout:float=LIMIT # Seconds of work that the check gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
-    "Run the BPL examples in `.qmd` page `path` in a fresh worker, as `tests/reference.rs` does, and return the failures."
+    "Run the BPL examples in `.md` page `path` in a fresh worker, as `tests/reference.rs` does, and return the failures."
     text = Path(path).expanduser().read_text().rstrip('\n') + '\n\n```bpl\n0 ⍝ 1\n```\n'
     line = text.count('\n') - 1
     failures = _check(dict(page=dict(text=text, batch=False if unbatched else None)), build, timeout)['failures']
@@ -1153,14 +1153,14 @@ def run_pytest(
     return Report(p.stdout + p.stderr)
 
 def run_nbtest(
-    nb:str, # A notebook or folder of notebooks within the package, as `nbdev-test --path` takes it, such as `nbs/arrays.ipynb`
+    nb:str, # A notebook or folder of notebooks within the package, as `ship-test` takes it, such as `ship/arrays.ipynb`
     path='.', # A package, such as rustymath, whose notebooks these are
     build:str=None, # The build of the package to test, as `run_pytest` takes it
     timeout:float=LIMIT # Seconds of work that the run gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
-    "What `nbdev-test` prints for `nb`, tracebacks included, run in the package at `path` on `build`'s Python package."
+    "What `ship-test` prints for `nb`, tracebacks included, run in the package at `path` on `build`'s Python package."
     limit = Limit.of(timeout)
-    with limit.running(): p = bounded([sys.executable, '-c', 'from nbdev.test import nbdev_test; nbdev_test()', '--path', nb], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
+    with limit.running(): p = bounded([sys.executable, '-c', 'from fastship.test import ship_test; ship_test()', nb], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
     return Report(p.stdout + p.stderr)
 
 def regenerate(
@@ -1417,8 +1417,8 @@ def _steps(out, node, profile):
         *(_Step(f'basedpl: {t} test', [node, f'tests/{t}.mjs'], B, (dev,), timeout=300) for t in ('input', 'highlighting')),
         _Step('basedpl: browser tests', ['bpl-tests', 'wasm_test', wasm], B, ('target builds',), timeout=900),
         _Step('basedpl: BPL notebooks', ['bpl-nb', '--save'], B, (dev,)),
-        _Step('basedpl: nbdev', ['nbdev-prepare'], B, (dev, 'basedpl: BPL notebooks')),
-        _Step('rustymath: nbdev', ['nbdev-prepare'], R, (rdev,)),
+        _Step('basedpl: fastship', ['ship-prepare'], B, (dev, 'basedpl: BPL notebooks')),
+        _Step('rustymath: fastship', ['ship-prepare'], R, (rdev,)),
         *(_Step(f'{r.name}: tests', _cargo_test(profile), r, (d,), timeout=None, timing=True) for r, d in ((B, dev), (R, rdev))),
         _Step('basedpl: uncompiled kernels', _cargo_test(profile, '--test', 'speed'), B, (dev,),
             dict(BASEDPL_COSTS='1', BASEDPL_COMPILE='never', BASEDPL_SPEED_BATCH=json.dumps(native)), None, True),
@@ -1465,7 +1465,8 @@ def _run(steps, logs, jobs, keep_going):
             for s in list(pending):
                 if not all(a in rows for a in s.after) or (s.timing and (running or any(not t.timing for t in pending))): continue
                 if not s.timing and jobs and len(running) >= jobs: continue
-                f = open(logs/f"{re.sub(r'\W+', '-', s.name).strip('-')}.log", 'w')
+                slug = re.sub(r'\W+', '-', s.name).strip('-')
+                f = open(logs/f'{slug}.log', 'w')
                 try: p = subprocess.Popen(s.cmd, cwd=s.cwd, env=os.environ | s.env | {JOB_ENV: '1'}, stdout=f, stderr=subprocess.STDOUT, start_new_session=owner)
                 except BaseException: f.close(); raise
                 running[s.name] = (p, f, time.monotonic(), s)
@@ -1495,7 +1496,7 @@ def prerelease(
     notes, problems, node = _preflight()
     notes.append(f'Build profile: {profile}; checked profile: checked')
     out = Path(out).expanduser() if out else Path(tempfile.gettempdir())/time.strftime('prerelease-%Y%m%d-%H%M%S')
-    steps, cleans = _steps(out, node, profile), [_Step(f'{r.name}: clean', ['nbdev-clean'], r, timeout=300) for r in (_ROOT, _RUSTYMATH)]
+    steps, cleans = _steps(out, node, profile), [_Step(f'{r.name}: clean', ['ship-clean'], r, timeout=300) for r in (_ROOT, _RUSTYMATH)]
     if dry_run:
         listed = lambda ss: [f'  {s.name}: {" ".join(s.cmd)}' + (f'  (after {", ".join(s.after)})' if s.after else '') for s in ss]
         return Report('\n'.join([*notes, *(f'Problem: {p}' for p in problems), 'In parallel, each after the steps it reads:', *listed(s for s in steps if not s.timing),

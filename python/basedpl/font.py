@@ -145,7 +145,7 @@ def write_font(font, name, version, web_dest):
 
 def build():
     "Write installable fonts and licences to the package source, and webfonts to the browser assets and docs."
-    web_dest = Path('nbs/fonts')
+    web_dest = Path('ship/fonts')
     web_dest.mkdir(parents=True, exist_ok=True)
     (GENERATED/'fonts').mkdir(parents=True, exist_ok=True)
     font = TTFont(io.BytesIO(urlread(SAX2_URL + 'SAX2.ttf', decode=False, timeout=30)), recalcTimestamp=False)

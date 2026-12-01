@@ -20,8 +20,8 @@ const HANZI: &[(&str, &str, &str)] = &[
     ("⍣", "次止", ""), ("⇄", "优", "優"), ("⊘", "兼", ""), ("∂", "导梯", "導梯"), ("⍚", "择", "擇"), ("@", "于", "於"),
     ("⌺", "邻", "鄰"), ("←", "是", ""), ("⎕", "出入", ""), ("•", "系", ""), ("α", "甲", ""), ("ω", "乙", ""), ("⍶", "丙", ""),
     ("⍹", "丁", ""), ("∇", "递", "遞"), ("⍢", "循", ""), ("⍝", "注", ""), ("◇", "句", ""), ("⁝", "隔", ""), ("?", "若", ""),
-    ("¯", "负", "負"), ("∞", "永", ""), ("⍬", "空", ""),
-    ("$t", "真", ""), ("$f", "假", ""), ("$n", "缺", ""), ("$a", "英", ""), ("$d", "码", "碼"), ("$m", "微", ""), ("$e", "错", "錯"),
+    ("¯", "负", "負"), ("∞", "永", ""), ("⍬", "空", ""), ("$t", "真", ""), ("$f", "假", ""), ("$n", "缺", ""), ("$a", "英", ""),
+    ("$d", "码", "碼"), ("$m", "微", ""), ("$e", "错", "錯"),
 ];
 
 fn hanzi(glyph: &str) -> [&'static str; 2] {
@@ -34,8 +34,7 @@ pub fn canonical(c: char) -> char {
     static ALIASES: OnceLock<HashMap<char, char>> = OnceLock::new();
     *ALIASES.get_or_init(|| {
         HANZI.iter().filter(|&&(glyph, _, _)| !glyph.starts_with('$'))
-            .flat_map(|&(glyph, simple, traditional)| simple.chars().chain(traditional.chars()).map(move |c| (c, glyph.chars().next().unwrap())))
-            .collect()
+            .flat_map(|&(glyph, simple, traditional)| simple.chars().chain(traditional.chars()).map(move |c| (c, glyph.chars().next().unwrap()))).collect()
     }).get(&c).unwrap_or(&c)
 }
 
@@ -45,16 +44,14 @@ pub fn dollar(c: char) -> Option<&'static str> {
     static DOLLARS: OnceLock<HashMap<char, &'static str>> = OnceLock::new();
     DOLLARS.get_or_init(|| {
         HANZI.iter().filter(|&&(glyph, _, _)| glyph.starts_with('$'))
-            .flat_map(|&(glyph, simple, traditional)| simple.chars().chain(traditional.chars()).map(move |c| (c, glyph)))
-            .collect()
+            .flat_map(|&(glyph, simple, traditional)| simple.chars().chain(traditional.chars()).map(move |c| (c, glyph))).collect()
     }).get(&c).copied()
 }
 
 /// Every `$` name and its simplified and traditional Hanzi spellings, for editors and tests.
 pub fn dollars() -> Vec<(&'static str, [&'static str; 2])> {
     HANZI.iter().filter(|&&(glyph, _, _)| glyph.starts_with('$'))
-        .map(|&(glyph, simple, traditional)| (glyph, [simple, if traditional.is_empty() { simple } else { traditional }]))
-        .collect()
+        .map(|&(glyph, simple, traditional)| (glyph, [simple, if traditional.is_empty() { simple } else { traditional }])).collect()
 }
 
 /// The spelling of generated function and operator notation, independent of input preferences.
@@ -67,7 +64,7 @@ impl Notation {
     }
 }
 
-/// A glyph's kind and names. `name` names the character, and its page in `nbs/glyphs`. `monad` and `dyad` name what the glyph does: a function's monadic and dyadic forms, or an operator's derived function with one argument and with two. An operator's `monad` covers both valences when its `dyad` is empty. A syntax glyph's one name for what it does is its `monad`. An empty name means the glyph has no such name.
+/// A glyph's kind and names. `name` names the character, and its page in `ship/glyphs`. `monad` and `dyad` name what the glyph does: a function's monadic and dyadic forms, or an operator's derived function with one argument and with two. An operator's `monad` covers both valences when its `dyad` is empty. A syntax glyph's one name for what it does is its `monad`. An empty name means the glyph has no such name.
 pub struct Symbol {
     pub glyph: &'static str,
     pub name: &'static str,

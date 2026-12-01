@@ -3,7 +3,7 @@ from pathlib import Path
 from basedpl import symbols
 from basedpl.editors import key
 
-GLYPHS = Path(__file__).resolve().parents[1]/'nbs/glyphs.qmd'
+GLYPHS = Path(__file__).resolve().parents[1]/'ship/glyphs.md'
 SECTIONS = {'Functions': {'function'}, 'Monadic operators': {'monadic-operator'}, 'Dyadic operators': {'dyadic-operator'},
             'Syntax and literals': {'argument', 'literal', 'comment', 'system', 'syntax'}}
 
@@ -16,8 +16,8 @@ def check(path):
         if not (kinds and line.startswith('| `')): continue
         cells = [c.strip().replace('\\|', '|') for c in re.split(r'(?<!\\)\|', line)[1:-1]]
         keys = cells[1].split(', ') if cells[1] else []
-        for i, (form, name, page) in enumerate(re.findall(r'`([^`]+)` \[([\w-]+)\]\(glyphs/([\w-]+)\.qmd\)', cells[0])):
-            if name != page or not (path.parent/'glyphs'/f'{page}.qmd').exists(): problems.append(f'`{form}` [{name}]: links to missing or different page {page}')
+        for i, (form, name, page) in enumerate(re.findall(r'`([^`]+)` \[([\w-]+)\]\(glyphs/([\w-]+)\.md\)', cells[0])):
+            if name != page or not (path.parent/'glyphs'/f'{page}.md').exists(): problems.append(f'`{form}` [{name}]: links to missing or different page {page}')
             s = names.get(name)
             if s is None:
                 if 'syntax' not in kinds: problems.append(f'`{form}` [{name}]: no symbol has this name')

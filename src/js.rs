@@ -224,10 +224,8 @@ pub(crate) fn serialize(js: &Js) -> (Json, Vec<u8>) {
     (write(js, &mut bytes), bytes)
 }
 
-#[cfg(web)]
-pub use web::{JsFunction, from_js, to_js};
-#[cfg(web)]
-pub(crate) use web::{call, function, message, prototype};
+#[cfg(web)] pub use web::{JsFunction, from_js, to_js};
+#[cfg(web)] pub(crate) use web::{call, function, message, prototype};
 
 /// The browser build's side: JavaScript values, and the JavaScript functions that BPL calls.
 #[cfg(web)]

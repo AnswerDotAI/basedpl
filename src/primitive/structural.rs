@@ -564,9 +564,8 @@ pub(super) fn split(right: &Value, axis: Option<usize>) -> Result<Value, Error> 
 }
 
 pub(super) fn partition(left: &Value, right: &Value, axis: Option<usize>, runs: bool) -> Result<Value, Error> {
-    if left.shape().len() > 1 || runs && right.is_unit() {
-        return Err(Error::new(Kind::Rank, "partition needs a unit or vector left argument and a right argument that is not a unit"));
-    }
+    if left.shape().len() > 1 { return Err(Error::new(Kind::Rank, "partition marks must be a unit or vector")); }
+    if runs && right.is_unit() && !right.is_atom() { return Err(Error::new(Kind::Rank, "partition does not accept a scalar on the right")); }
     let right = if right.is_unit() { right.with_shape(vec![1]).unwrap() } else { right.clone() };
     let axis = axis.unwrap_or(0);
     let traversal = Lanes::new(right.shape(), axis)?;

@@ -169,7 +169,9 @@ impl Value {
                 let edges = if self.shape().len() == 1 { el.last(self.shape()) } else { el.edges(self.shape()) };
                 if self.is_string(el.display) { return quoted(&self.elided_text(el)); }
                 if let Some(s) = crate::keyed::name(self) {
-                    return format!("{}{}ucs {}", el.notation.glyph(","), el.notation.glyph("•"), s.chars().map(|c| (c as u32).to_string()).collect::<Vec<_>>().join(" "));
+                    return format!(
+                        "{}{}ucs {}", el.notation.glyph(","), el.notation.glyph("•"), s.chars().map(|c| (c as u32).to_string()).collect::<Vec<_>>().join(" ")
+                    );
                 }
                 if self.is_empty() && !self.has_keys() { return self.empty_literal(el); }
                 let mark = self.mark(el);
@@ -249,8 +251,10 @@ impl Value {
     /// The value as an operator's operand, which is one item. Text with anything other than literals outside brackets, as in `⊂3` or `0 3ρ0`, needs parentheses.
     pub(crate) fn operand(&self, el: Elide) -> String {
         let text = self.source(el);
-        let literal = |c: char| c.is_ascii_digit() || " ¯.∞".contains(c) || crate::symbols::canonical(c) == '⍬'
-            || crate::symbols::dollar(c).is_some() || crate::number::subscript(c);
+        let literal = |c: char| {
+            c.is_ascii_digit() || " ¯.∞".contains(c) || crate::symbols::canonical(c) == '⍬' || crate::symbols::dollar(c).is_some()
+                || crate::number::subscript(c)
+        };
         if outside(&text, |c| !literal(c)) { format!("({text})") } else { text }
     }
 

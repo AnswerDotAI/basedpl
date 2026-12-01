@@ -1,7 +1,6 @@
 use basedpl::{ErrorKind::*, EvalOptions, ParseStatus, Session, Source, Value as AplValue, Value::Character, parse};
 use std::sync::Arc;
-#[macro_use]
-mod common;
+#[macro_use] mod common;
 use common::*;
 
 #[track_caller]

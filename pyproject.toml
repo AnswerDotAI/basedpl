@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "nbdev[exec]>=3.3.36", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
+test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "fastship", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
 dev = ["fastship>=0.0.11", "maturin>=1.13,<2.0", "basedpl[test]"]
 
 [project.scripts]
@@ -28,9 +28,9 @@ bpl-nb = "basedpl.notebook_runner:main"
 bpl-install-magic = "basedpl.notebooks:create_ipython_config"
 bpl-tests = "basedpl.bpltests:main"
 
-[project.entry-points.nbdev]
-basedpl = "basedpl.doclinks:d"
 
+[project.entry-points.fastship]
+basedpl = "basedpl.doclinks:d"
 [project.urls]
 Homepage = "https://github.com/AnswerDotAI/basedpl"
 Repository = "https://github.com/AnswerDotAI/basedpl"
@@ -58,36 +58,186 @@ wasm-package = { name = "basedpl", path = "wasm/pkg" }
 
 [tool.fastship]
 branch = "main"
+to-meta = ["export"]
+lib-path = "python/basedpl"
+tst-flags = "dyalog"
+test-use-ipython = true
+title = "BasedPL"
+math = "dollars"
+site-url = "https://answerdotai.github.io/basedpl"
+description = "BasedPL, the Based-array Programming Language, is an APL-derived array language, borrowing ideas from J and BQN, with an emphasis on simple, consistent notation."
+open-graph = true
+twitter-card = true
+toc = true
+css = ["fonts.css", "styles.css"]
+highlight = "basedpl.editors:HIGHLIGHT_RULES"
 
+[[tool.fastship.nav-links]]
+text = "Get started"
+href = "getting-started.html"
+
+[[tool.fastship.nav-links]]
+text = "Glyph reference"
+href = "glyphs.html"
+
+[[tool.fastship.nav-links]]
+text = "Python"
+href = "python.html"
+
+[[tool.fastship.tools]]
+icon = "github"
+href = "https://github.com/AnswerDotAI/basedpl"
+label = "GitHub"
+
+[[tool.fastship.sidebar-links]]
+href = "index.html"
+
+[[tool.fastship.sidebar-links]]
+href = "getting-started.html"
+
+[[tool.fastship.sidebar-links]]
+href = "playground.html"
+
+[[tool.fastship.sidebar-links]]
+href = "gallery.html"
+
+[[tool.fastship.sidebar-links]]
+href = "web.html"
+
+[[tool.fastship.sidebar-links]]
+href = "python.html"
+
+[[tool.fastship.sidebar-links]]
+href = "notebooks.html"
+
+[[tool.fastship.sidebar-links]]
+href = "repl.html"
+
+[[tool.fastship.sidebar-links]]
+href = "cli.html"
+
+[[tool.fastship.sidebar-links]]
+text = "Reference"
+
+[[tool.fastship.sidebar-links.children]]
+href = "glyphs.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "keyboard.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "syntax.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "hanzi-notation.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "hanzi-notation-zh.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "evaluation.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "terms.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "system-functions.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "comparison.html"
+
+[[tool.fastship.sidebar-links]]
+text = "Explanations"
+
+[[tool.fastship.sidebar-links.children]]
+href = "overview.html"
+
+[[tool.fastship.sidebar-links.children]]
+text = "Glyphs Study Guide"
+href = "glyphs-study.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "foundations.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "performance.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "principles.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "arrays.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "indexing.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "numbers.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "mathish.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "strings.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "bracket-types.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "scripts.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "assignment.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "composition.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "dfns.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "modules.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "keyed.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "autodiff.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "index-notation.html"
+
+[[tool.fastship.sidebar-links]]
+text = "Working with data"
+
+[[tool.fastship.sidebar-links.children]]
+href = "data.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "regex.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "distributions.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "xml.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "plot.html"
+
+[[tool.fastship.sidebar-links]]
+text = "Tooling"
+
+[[tool.fastship.sidebar-links.children]]
+href = "introspection.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "processes.html"
+
+[[tool.fastship.sidebar-links.children]]
+href = "dyalog.html"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 30
 addopts = "-p timeout"
 
-[tool.nbdev]
-to_meta = ["export"]
-lib_path = "python/basedpl"
-tst_flags = "dyalog"
-test_use_ipython = true
-title = "BasedPL"
-put_version_in_init = false
-
-[tool.docs]
-pages = [
-    "getting-started.ipynb", "playground.qmd", "gallery.qmd", "web.ipynb",
-    "python.ipynb", "notebooks.ipynb", "repl.qmd", "cli.qmd",
-]
-Reference = [
-    "glyphs.qmd", "keyboard.qmd", "syntax.qmd", "hanzi-notation.ipynb",
-    "hanzi-notation-zh.ipynb", "evaluation.qmd", "terms.qmd",
-    "system-functions.qmd", "comparison.qmd",
-]
-Explanations = [
-    "overview.ipynb", ["Glyphs Study Guide", "glyphs-study.qmd"], "foundations.qmd",
-    "performance.qmd", "principles.ipynb", "arrays.ipynb", "indexing.ipynb",
-    "numbers.qmd", "mathish.qmd", "strings.ipynb", "bracket-types.ipynb",
-    "scripts.ipynb", "assignment.ipynb", "composition.qmd", "dfns.ipynb",
-    "modules.qmd", "keyed.ipynb", "autodiff.qmd", "index-notation.qmd",
-]
-"Working with data" = ["data.ipynb", "regex.ipynb", "distributions.ipynb", "xml.ipynb", "plot.ipynb"]
-Tooling = ["introspection.ipynb", "processes.qmd", "dyalog.ipynb"]

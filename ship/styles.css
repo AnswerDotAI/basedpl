@@ -1,0 +1,194 @@
+.title-block .description { font-style: italic; }
+
+:root {
+  --bpl-name-color: #e66101;
+  --bpl-op-color: #df00f4;
+  --bpl-fu-color: #1139f9;
+  --bpl-co-color: #04a38a;
+  --bpl-va-color: #8f5902;
+  --bpl-st-color: #20794d;
+  --bpl-dv-color: #ad0000;
+  --bpl-kw-color: #003b4f;
+}
+
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"]) .hl-name { color: var(--bpl-name-color); }
+/* Monaco and Shiki encode token weight as bold; only names use it. */
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"]) .hl-name,
+.bpl-editor .mtkb,
+.vm-code[data-lang="bpl"] code span[style*="font-weight:bold"] {
+  box-shadow:
+    inset 0  0.7px 0 rgb(255 107 1 / 40%),
+    inset 0 -0.7px 0 rgb(255 107 1 / 40%);
+  font-weight: 400 !important;
+}
+
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"]) :is(pre, code) {
+  font-family: var(--bpl-font), monospace;
+  line-height: 1.05;
+}
+
+.output pre,
+.output code,
+.output .bpl_out {
+  font-family: var(--apl-font), monospace !important;
+  line-height: 1.05;
+}
+
+.vm-code:is([data-lang="apl"], [data-lang="dyalog"], [data-lang="bqn"]) :is(pre, code) {
+  font-family: var(--apl-font), monospace;
+  line-height: 1.05;
+}
+
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"]) pre,
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"]) + .output pre,
+.bpl_out {
+  font-size: calc(0.875em + 1pt);
+}
+
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"], [data-lang="apl"], [data-lang="dyalog"], [data-lang="bqn"]) .hl-operator {
+  color: var(--bpl-op-color);
+}
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"], [data-lang="apl"], [data-lang="dyalog"], [data-lang="bqn"]) .hl-variable {
+  color: var(--bpl-va-color);
+}
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"], [data-lang="apl"], [data-lang="dyalog"], [data-lang="bqn"]) .hl-function {
+  color: var(--bpl-fu-color);
+}
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"], [data-lang="apl"], [data-lang="dyalog"], [data-lang="bqn"]) .hl-comment {
+  color: var(--bpl-co-color);
+}
+.vm-code:is([data-lang="bpl"], [data-lang="hpl"]) .hl-keyword { font-weight: normal; }
+
+/* Language labels on the APL-family blocks, placed left of Octavo's copy button. A block gets a label when its language sets `content`. */
+.vm-code::before {
+  position: absolute;
+  top: 0.35rem;
+  right: 4rem;
+  font: 0.75rem system-ui, sans-serif;
+  opacity: 0.65;
+}
+
+.vm-code[data-lang="apl"]::before { content: "APL"; }
+.vm-code[data-lang="dyalog"]::before { content: "Dyalog"; }
+.vm-code[data-lang="bqn"]::before { content: "BQN"; }
+.vm-code[data-lang="hpl"]::before { content: "BPL (Hanzi)"; }
+
+.cell { margin-bottom: 1rem; }
+
+.cell > .vm-code,
+.cell > .vm-code > pre,
+.output > pre {
+  margin-bottom: 0;
+}
+
+.output > pre {
+  margin-left: 0.8rem;
+  margin-top: 0;
+  background: none;
+  border-left: 2px solid lightsalmon;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.bpl-keyboard-wrap { overflow-x: auto; }
+
+.bpl-keyboard {
+  width: 100%;
+  min-width: 42rem;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0.25rem;
+}
+
+.bpl-keyboard td {
+  position: relative;
+  height: 4.2rem;
+  padding: 0.2rem;
+  text-align: center;
+  border: 1px solid var(--oct-border);
+  border-radius: var(--oct-radius);
+  background: var(--oct-bg-subtle);
+}
+
+.bpl-keyboard td.dead { border: 2px solid #ed9227; }
+
+.bpl-keyboard .key-shift,
+.bpl-keyboard .key-option {
+  display: block;
+  font-family: var(--bpl-font), monospace;
+}
+
+.bpl-keyboard .key-shift { height: 1.1rem; font-size: 0.9rem; }
+.bpl-keyboard .key-option { height: 2rem; font-size: 1.7rem; line-height: 1.1; }
+.bpl-keyboard .key-label { position: absolute; bottom: 0.1rem; left: 0.3rem; font-size: 0.7rem; }
+.bpl-keyboard .key-name { font-size: 0.8rem; }
+
+.bpl-editor {
+  border: 1px solid var(--oct-border);
+  border-radius: var(--oct-radius);
+  font-family: var(--bpl-font), monospace;
+  font-size: calc(0.875em + 1pt);
+  line-height: 1.1;
+}
+.bpl-buttons { display: flex; gap: 0.3rem; }
+.bpl-btn {
+  padding: 0.25rem 0.6rem;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  border: 1px solid var(--oct-border);
+  border-radius: var(--oct-radius);
+  background: var(--oct-bg-card);
+  color: inherit;
+  cursor: pointer;
+}
+.bpl-btn:hover:not(:disabled) { background: var(--oct-bg-subtle); }
+.bpl-btn:disabled { opacity: 0.5; cursor: default; }
+.bpl-btn-primary {
+  background: var(--oct-primary);
+  border-color: var(--oct-primary);
+  color: var(--oct-header-fg);
+}
+.bpl-btn-primary:hover:not(:disabled) {
+  background: var(--oct-primary-hover);
+  border-color: var(--oct-primary-hover);
+}
+:is(#playground, #gallery) pre.error { color: light-dark(#c62828, #f87171); }
+
+#playground .playground-editor { display: flex; align-items: start; gap: 0.4rem; }
+#playground .vm-code pre { margin-bottom: 0; }
+#playground .output > pre > code { white-space: pre; }
+#playground #code { flex: 1; min-width: 0; box-sizing: content-box; height: 1.5em; }
+
+#gallery { display: flex; align-items: start; gap: 1rem; }
+#gallery #demos { flex: 0 0 9rem; display: flex; flex-direction: column; gap: 0.15rem; }
+#gallery #demos a {
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--oct-radius);
+  text-decoration: none;
+  color: inherit;
+}
+#gallery #demos a:hover { background: var(--oct-bg-subtle); }
+#gallery #demos a.active { background: var(--oct-primary); color: var(--oct-header-fg); }
+#gallery .gallery-main { flex: 1; min-width: 0; }
+#gallery .gallery-bar { display: flex; align-items: center; gap: 0.3rem; border-bottom: 1px solid var(--oct-border); }
+#gallery .gallery-tabs { flex: 1; display: flex; gap: 0.25rem; }
+#gallery .gallery-tabs button {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 0.4rem 0.8rem;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--oct-radius) var(--oct-radius) 0 0;
+}
+#gallery .gallery-tabs button:hover { background: var(--oct-bg-subtle); }
+#gallery .gallery-tabs button[aria-selected="true"] {
+  font-weight: 600;
+  border-bottom-color: var(--oct-primary);
+}
+#gallery #code { height: 60vh; margin-top: 0.5rem; }
+#gallery #output { padding-top: 0.5rem; }
+#gallery #output :is(svg, img, canvas) { max-width: 100%; height: auto; }

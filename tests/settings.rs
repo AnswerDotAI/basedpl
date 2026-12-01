@@ -1,6 +1,5 @@
 //! Checks that change settings. The settings are one store for the whole process, so these checks run in turn, in one test, each from the defaults.
-#[macro_use]
-mod common;
+#[macro_use] mod common;
 use basedpl::{EvalOptions, Session, Value as AplValue};
 use common::*;
 
@@ -99,8 +98,10 @@ fn boxed_display_and_function_trees() {
         s.eval(r#"$t ◇ $f ◇ $t $f ◇ $n ◇ $nₛ ◇ ⍬ ◇ ⍬ₓ ◇ 0ρ$f ◇ 0 2ρ0 ◇ 0 2ρ$f ◇ ⍬:⍬ ◇ ⊂4ₓ ◇ ["i":2]ρ1 2 ◇ •ucs 7"#).output_text(),
         ["真", "假", "真 假", "缺", "缺ₛ", "空", "空ₓ", "0形假", "0 2形0", "0 2形假", "空:空", "包4ₓ", r#"["i":2]形[1 2]"#, "系ucs 7"]
     );
-    assert_eq!(s.eval(r#"¯3 ◇ ∞ ◇ ¯∞ ◇ ○⁻ ◇ •json⁻ ◇ f⍣⍬ ◇ f⍣$t ◇ [[1 2◇3 4] 5]"#).output_text(),
-        ["¯3", "∞", "¯∞", "圆⁻", "系json⁻", "{加总乙}次空", "{加总乙}次真", "[[1 2◇3 4] 5]"]);
+    assert_eq!(
+        s.eval(r#"¯3 ◇ ∞ ◇ ¯∞ ◇ ○⁻ ◇ •json⁻ ◇ f⍣⍬ ◇ f⍣$t ◇ [[1 2◇3 4] 5]"#).output_text(),
+        ["¯3", "∞", "¯∞", "圆⁻", "系json⁻", "{加总乙}次空", "{加总乙}次真", "[[1 2◇3 4] 5]"]
+    );
     assert_eq!(s.eval(r#"["a":"x" "y"; "b":"p"; "c":"q"]:2 1 1ρ1 2"#).output_text(), ["\"x\"索\n  q\np 1\n\n\"y\"索\n  q\np 2"]);
     assert_eq!(s.eval(r#"⍕$t $f ◇ •literal⁻ $t $f ◇ •literal⁻ ⍬ ◇ •literal⁻ 0ρ$f"#).output_text(), [r#""$t $f""#, r#""[$t $f]""#, r#""⍬ₚ""#, r#""0ρ$f""#]);
     let boxed = s.eval(r#"]Display 2 2ρ[$t 1.5 2 $n]"#).output_text().join("\n");
@@ -205,8 +206,7 @@ fn hanzi_spellings_and_language() {
         "真" => "$t", "假" => "$f", "真 假" => "$t $f", "真加假" => "1ₓ", "缺≡$n" => "$t",
         "(系storage 缺ₛ).kind" => "\"float32\"", "(系storage 缺ₕ).kind" => "\"float16\"",
         "英" => "$a", "码" => "$d", "碼" => "$d", "微" => "$m", "微ₛ" => "$mₛ", "微ₕ" => "$mₕ",
-        "{\"DOMAIN\"键键错内kind句除'a'}0" => "\"DOMAIN\"", "{\"DOMAIN\"键键錯内kind句除'a'}0" => "\"DOMAIN\"",
-        "_真←9 ◇ _真" => "9",
+        "{\"DOMAIN\"键键错内kind句除'a'}0" => "\"DOMAIN\"", "{\"DOMAIN\"键键錯内kind句除'a'}0" => "\"DOMAIN\"", "_真←9 ◇ _真" => "9",
     );
     assert_eq!(s.name_class("系time"), 3);
     assert_eq!(s.inspect("系time").unwrap().source, "•time");

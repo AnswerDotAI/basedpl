@@ -43,7 +43,7 @@ def run_notebook(path, save=False, compare=False):
 
 @call_parse(pos=['path'])
 def main(
-    path:Path=Path('nbs'), # BPL notebook or directory to search
+    path:Path=Path('ship'), # BPL notebook or directory to search
     save:bool=False, # Save outputs in the notebook
     compare:bool=False, # Print a diff for each cell whose outputs differ from the stored ones, and exit with status 1 if any do
 ):

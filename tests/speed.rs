@@ -10,8 +10,7 @@ use basedpl_testkit::{reference::{self, File}, timing};
 use serde_json::Value as JsonValue;
 use std::{io::Write, path::Path};
 
-#[global_allocator]
-static ALLOCATOR: rustymath_timing::Counting<rustymath::memory::Guard> = rustymath_timing::Counting(rustymath::memory::Guard::new());
+#[global_allocator] static ALLOCATOR: rustymath_timing::Counting<rustymath::memory::Guard> = rustymath_timing::Counting(rustymath::memory::Guard::new());
 
 /// The speed file `name` and the rows of it that `BASEDPL_SPEED_BATCH` selects, or `None` where the batch selects another file's rows.
 fn load(name: &str) -> Option<(Vec<File>, Option<JsonValue>)> {

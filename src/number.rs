@@ -1015,8 +1015,7 @@ fn write_float<F: Copy + Into<f64> + fmt::Display + fmt::UpperExp>(out: &mut imp
 
 /// The complex number `z`: its real part, `ⱼ` and its imaginary part, each written as `write_float` writes it.
 fn write_complex<F: Copy + Into<f64> + fmt::Display + fmt::UpperExp>(
-    out: &mut impl fmt::Write, z: num_complex::Complex<F>, notation: crate::symbols::Notation
-) -> fmt::Result {
+    out: &mut impl fmt::Write, z: num_complex::Complex<F>, notation: crate::symbols::Notation) -> fmt::Result {
     write_float(out, z.re, notation)?;
     out.write_str("ⱼ")?;
     write_float(out, z.im, notation)
@@ -1044,9 +1043,7 @@ impl<W: fmt::Write + ?Sized> fmt::Write for HighMinus<'_, W> {
 pub(crate) struct Displayed<'a> { number: &'a Number, notation: crate::symbols::Notation, unmarked: bool }
 
 impl Number {
-    pub(crate) fn display_in(&self, notation: crate::symbols::Notation, unmarked: bool) -> Displayed<'_> {
-        Displayed { number: self, notation, unmarked }
-    }
+    pub(crate) fn display_in(&self, notation: crate::symbols::Notation, unmarked: bool) -> Displayed<'_> { Displayed { number: self, notation, unmarked } }
 }
 
 impl fmt::Display for Displayed<'_> {
@@ -1055,12 +1052,11 @@ impl fmt::Display for Displayed<'_> {
         let mark = if self.unmarked { "" } else { Mark::integer(self.number.fixed_width()).marker() };
         let mut out = HighMinus(f);
         match &self.number.0 {
-            Boolean(b, _) => out.write_str(self.notation.glyph(if *b { TRUE_NAME } else { FALSE_NAME })),
-            Integer(n, _) => write!(out, "{n}{mark}"), Fixed(n) => write!(out, "{}{mark}", n.value()),
-            Half(n, _) => write_float(&mut out, *n, self.notation), Single(n, _) => write_float(&mut out, *n, self.notation),
-            Float(n, _) => write_float(&mut out, *n, self.notation), Exact(n, _) if n.is_integer() => write!(out, "{}ᵣ", n.numer()),
-            Exact(n, _) => write!(out, "{}ᵣ{}", n.numer(), n.denom()), Complex(n, _) => write_complex(&mut out, *n, self.notation),
-            Complex32(n, _) => write_complex(&mut out, *n, self.notation)
+            Boolean(b, _) => out.write_str(self.notation.glyph(if *b { TRUE_NAME } else { FALSE_NAME })), Integer(n, _) => write!(out, "{n}{mark}"),
+            Fixed(n) => write!(out, "{}{mark}", n.value()), Half(n, _) => write_float(&mut out, *n, self.notation),
+            Single(n, _) => write_float(&mut out, *n, self.notation), Float(n, _) => write_float(&mut out, *n, self.notation),
+            Exact(n, _) if n.is_integer() => write!(out, "{}ᵣ", n.numer()), Exact(n, _) => write!(out, "{}ᵣ{}", n.numer(), n.denom()),
+            Complex(n, _) => write_complex(&mut out, *n, self.notation), Complex32(n, _) => write_complex(&mut out, *n, self.notation)
         }
     }
 }

@@ -1,7 +1,5 @@
 /// Decoding and encoding of image files: ImageIO on Apple platforms, and the `image` and `png` crates elsewhere.
-#[cfg_attr(target_vendor = "apple", path = "imageio.rs")]
-#[cfg_attr(not(target_vendor = "apple"), path = "codecs.rs")]
-mod codec;
+#[cfg_attr(target_vendor = "apple", path = "imageio.rs")] #[cfg_attr(not(target_vendor = "apple"), path = "codecs.rs")] mod codec;
 pub use codec::decode;
 
 /// Encodes frames whose dimensions and channels match their samples.

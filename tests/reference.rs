@@ -4,8 +4,7 @@ use serde_json::{Value, json};
 use std::io::BufRead;
 
 /// The memory guard, as `bpl` registers it, so that `reference::failures` can check that each case gives back the large allocations it makes.
-#[global_allocator]
-static GUARD: rustymath::memory::Guard = rustymath::memory::Guard::new();
+#[global_allocator] static GUARD: rustymath::memory::Guard = rustymath::memory::Guard::new();
 
 fn cases(text: &str) -> Vec<Value> { reference::file("", text).unwrap().cases }
 
@@ -106,19 +105,19 @@ const CHILD: &str = "BASEDPL_CHILD";
 const RESULTS: &str = "BASEDPL_RESULTS";
 /// The file where `reference_cases` keeps the seconds that each item took in its last run, which order the next run's items.
 const COSTS: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/reference-times.json");
-/// The documentation pages whose examples `reference_cases` checks: the `.qmd` pages and `.bpl` gallery demos in `nbs`, `nbs/glyphs`, `nbs/system` and `nbs/gallery`.
+/// The documentation pages whose examples `reference_cases` checks: the `.md` pages and `.bpl` gallery demos in `ship`, `ship/glyphs`, `ship/system` and `ship/gallery`.
 fn pages() -> Vec<String> {
     let mut pages = Vec::new();
-    for dir in ["nbs", "nbs/glyphs", "nbs/system", "nbs/gallery"] {
+    for dir in ["ship", "ship/glyphs", "ship/system", "ship/gallery"] {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_some_and(|ext| ext == "qmd" || ext == "bpl") { pages.push(path.display().to_string()); }
+            if path.extension().is_some_and(|ext| ext == "md" || ext == "bpl") { pages.push(path.display().to_string()); }
         }
     }
     pages
 }
 
-/// The failures of the page at `path`. A `.qmd` page fails on each example that fails (`reference::page`) and on each link to a missing file. A gallery demo is a whole program, run after the gallery's settings `prefs`, as the gallery runs it, and fails on its first error. A demo that defines `frame` also draws its first frame.
+/// The failures of the page at `path`. A `.md` page fails on each example that fails (`reference::page`) and on each link to a missing file. A gallery demo is a whole program, run after the gallery's settings `prefs`, as the gallery runs it, and fails on its first error. A demo that defines `frame` also draws its first frame.
 fn page_failures(path: &str, prefs: &str) -> Vec<String> {
     let text = std::fs::read_to_string(path).unwrap();
     if path.ends_with(".bpl") {
@@ -147,7 +146,7 @@ fn page_failures(path: &str, prefs: &str) -> Vec<String> {
 fn reference_cases() {
     use reference::runner::{Job, run};
     if std::env::var_os(CHILD).is_some() {
-        let prefs = std::fs::read_to_string("nbs/gallery/prefs.bpl").unwrap();
+        let prefs = std::fs::read_to_string("ship/gallery/prefs.bpl").unwrap();
         let speed = std::cell::LazyCell::new(speed);
         println!(); // End any partial line from the test harness.
         for line in std::io::stdin().lock().lines() {

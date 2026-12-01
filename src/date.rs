@@ -124,8 +124,7 @@ pub(crate) fn write(left: Option<&Value>, right: &Value, _: &Span) -> Result<Val
         let mut s = String::new();
         #[cfg(not(web))]
         let written = match locale { Some(locale) => write!(s, "{}", t.format_localized(&pattern, locale)), None => write!(s, "{}", t.format(&pattern)) };
-        #[cfg(web)]
-        let written = write!(s, "{}", t.format(&pattern));
+        #[cfg(web)] let written = write!(s, "{}", t.format(&pattern));
         written.map(|()| keyed::text(&s)).map_err(|_| Error::domain("invalid •date⁻ pattern"))
     });
     keyed::texts(shape, texts.collect::<Result<_, _>>()?).described("invalid date text")
