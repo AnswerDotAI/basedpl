@@ -2,7 +2,7 @@
 
 Import `Apl` and `AplError` from `basedpl.dyalog`. Sessions return Dyalog output or JSON-converted Python values, not BPL arrays. Importing this module does not start Dyalog or register notebook magics.
 
-Install Dyalog separately. The examples use a local interpreter and run with `nbdev-test --flags dyalog`. The default test run skips them.
+Install Dyalog separately. The examples use a local interpreter and run with `ship-test --flags dyalog`. The default test run skips them.
 
 Docs: https://bpl.fast.ai/dyalog.md"""
 
