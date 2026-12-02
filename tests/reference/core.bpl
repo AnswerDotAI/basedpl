@@ -600,7 +600,7 @@ a←128ρ0.5
 r←a×a
 b←1+128↑0.5
 c←0.5+64•float 32•float 128ρ16777217.0
-[r₁ ; ρr.[[1]] ; ρ(⊂1)⌷r ; ↑r ; b.[[0 1 127 128]] ; ↑c]   ⍝ [0.25 [1]ₓ ⍬ₓ 0.25 [1.5 1 1 0] 16777216.5]
+[r₁ ; ρr.[[1]] ; ρ1ˢ⌷r ; ↑r ; b.[[0 1 127 128]] ; ↑c]   ⍝ [0.25 [1]ₓ ⍬ₓ 0.25 [1.5 1 1 0] 16777216.5]
 
 ⍝ pending-fill-static-floor — A scalar-box Copy keeps its planned float storage before a static floor reads it
 •prefs ["kinds":"static" "float":32]
@@ -2492,7 +2492,7 @@ m←[1 2 3◇4 5 6]
 [[¯9 ¯8 ¯7◇¯16 ¯15 ¯14] [9 8 7◇16 15 14] [¯9 ¯18 ¯27◇¯6 ¯15 ¯24] [9 18 27◇6 15 24] [¯9 ¯8 ¯7◇¯19 ¯18 ¯17] [9 8 7◇19 18 17]]
 
 ⍝ — Broadcasting recurs inside nested arrays
-(⊂[[1]◇[2]])+⊂[10 20 30◇]   ⍝ ⊂[11 21 31◇12 22 32]
+[[1]◇[2]]ˢ+⊂[10 20 30◇]   ⍝ ⊂[11 21 31◇12 22 32]
 
 ⍝ — Broadcast integer overflow wraps at i64
 [9223372036854775807 1◇]ₓ+[1 2]ₓ
@@ -4059,10 +4059,10 @@ a←⍎""
 ⌻⁻⊂[1 5◇¯1 0]ₓ   ⍝ [¯1 0 0 0 0 1]ₓ
 
 ⍝ — Fractional exponents evaluate numerically even with exact input
-(⊂[2ₓ 1r2◇3ₓ 1r4])⌻16ₓ   ⍝ 14
+[2ₓ 1r2◇3ₓ 1r4]ˢ⌻16ₓ   ⍝ 14
 
 ⍝ — Evaluate a two-variable exponent table at an enclosed coordinate vector
-(⊂[¯1 2 1◇1 1 1◇2 1 2◇3 0 2])⌻⊂2.5 ¯1   ⍝ 11.75
+[¯1 2 1◇1 1 1◇2 1 2◇3 0 2]ˢ⌻⊂2.5 ¯1   ⍝ 11.75
 
 ⍝ — Empty exact evaluation points retain an exact prototype
 [1 2]ₓ⌻0ρ0ₓ   ⍝ ⍬ₓ
@@ -4095,7 +4095,7 @@ f←[1 2 3]↣⌻ ◇ f∂∂0   ⍝ 6
 f←[2 [1 3]]↣⌻ ◇ f∂∂1   ⍝ 4
 
 ⍝ polynomial-zero-coefficient — A zero coefficient does not evaluate a negative power at zero
-f←(⊂[0 ¯1◇1 0])↣⌻ ◇ f∂0   ⍝ 0
+f←[0 ¯1◇1 0]ˢ↣⌻ ◇ f∂0   ⍝ 0
 
 ⍝ power-opaque-zero — An exponent supplied as data retains higher derivatives at zero
 exponent←2 ◇ f←{ω*exponent} ◇ f∂∂0   ⍝ 2
@@ -4104,7 +4104,7 @@ exponent←2 ◇ f←{ω*exponent} ◇ f∂∂0   ⍝ 2
 {exponent←ω ◇ {ω*exponent}∂2}∂0   ⍝ 0.5
 
 ⍝ polynomial-power-table-zero — A power table uses the same higher derivative at zero
-f←(⊂[1 2◇])↣⌻ ◇ f∂∂0   ⍝ 2
+f←[1 2◇]ˢ↣⌻ ◇ f∂∂0   ⍝ 2
 
 ⍝ — A vector of points gives the Jacobian, which is diagonal
 f←[1 2 3]ₓ↣⌻ ◇ f∂ [1 2]ₓ   ⍝ [8 0◇0 14]
@@ -4616,7 +4616,7 @@ basic←[{10⊥ω}∂ 1 2 3; {24 60 60⊥ω}∂ 1 2 3; {ω⊥1 2 3}∂ 10; {ω�
 d←{10ₛ⊥ω}∂[1 2 3]ₛ ◇ e←{⊥ω}∂[1 0 1]ₛ
 b←["a":10 "b":10 "c":10] ◇ v←["c":3 "a":1 "b":2]
 g←{2⊥ω}∂ ◇ replay←[g 1 2;g 1 2 3;g 1 2 3 4;g 3 4]
-[basic;d;e;[(•storage d).kind;(•storage e).kind];[{⊥ω}∂⍬;{⍬⊥ω}∂2;{10 10 10⊥ω}∂(⊂2)];{b⊥ω}∂v;replay;{"LENGTH"::1 ◇ {["a":10]⊥ω}∂v ◇ 0}0]
+[basic;d;e;[(•storage d).kind;(•storage e).kind];[{⊥ω}∂⍬;{⍬⊥ω}∂2;{10 10 10⊥ω}∂2ˢ];{b⊥ω}∂v;replay;{"LENGTH"::1 ◇ {["a":10]⊥ω}∂v ◇ 0}0]
 ⍝ =>
 [[100 10 1;3600 60 1;22;0 60 62;4 2 1;111];[100 10 1]ₛ;[4 2 1]ₛ;["float32" "float32"];[⍬;0;⊂111];["c":1 "a":100 "b":10];[2 1;4 2 1;8 4 2 1;2 1];1]
 
@@ -4735,7 +4735,7 @@ c←1 2 3 ◇ {+/,c∩ω}∂ 1.5 2 3.5   ⍝ 0 0 0
 ⍝ error: SYNTAX ERROR
 
 ⍝ — The coordinate count must match the exponent table's variables
-(⊂[1 2 3◇])⌻⊂1 2 3
+[1 2 3◇]ˢ⌻⊂1 2 3
 ⍝ error: LENGTH ERROR
 
 ⍝ — Converting coefficients to roots and back gives the coefficients again [atol=1e-10]
@@ -6265,7 +6265,7 @@ a   ⍝ [0 1 2]ₓ
 
 ⍝ — Nested index paths select fields inside matrix items
 G←2 3ρ[["ABC" 1] ["DEF" 2] ["GHI" 3] ["JKL" 4] ["MNO" 5] ["PQR" 6]]
-(⊂[[[0 1] 0] [[1 2] 1]])⌷G   ⍝ "DEF" 6
+[[[0 1] 0] [[1 2] 1]]ˢ⌷G   ⍝ "DEF" 6
 
 ⍝ — At replaces nested fields without replacing their containing items
 G←2 3ρ[["ABC" 1] ["DEF" 2] ["GHI" 3] ["JKL" 4] ["MNO" 5] ["PQR" 6]]
@@ -6349,10 +6349,10 @@ x←10 10⊤[12 34]ₓ ◇ [x (•storage x).kind]   ⍝ [[1 2◇3 4];"float64"]
 1⌷₁ (3 4ρι12ₓ)   ⍝ [1 5 9]ₓ
 
 ⍝ — With an axis, a selector of coordinates lists every axis it covers, in any order, and its result takes the place of the first of them
-a←2 3 4ρι24ₓ ◇ [(⊂[[0 1] [1 0]])(⌷₂ ₁)a;(⊂[[0 1] [1 2]])(⌷₀ ₂)a]   ⍝ [[4 1◇16 13]ₓ;[1 5 9◇14 18 22]ₓ]
+a←2 3 4ρι24ₓ ◇ [[[0 1] [1 0]]ˢ(⌷₂ ₁)a;[[0 1] [1 2]]ˢ(⌷₀ ₂)a]   ⍝ [[4 1◇16 13]ₓ;[1 5 9◇14 18 22]ₓ]
 
 ⍝ — With an axis, a selector of coordinates that lists only its first axis has too few axes
-(⊂[[0 1] [1 0]])(⌷₁)2 3 4ρι24ₓ
+[[0 1] [1 0]]ˢ(⌷₁)2 3 4ρι24ₓ
 ⍝ error: LENGTH ERROR
 
 ⍝ — Bracket indexing pairs arrays of positions at any rank
@@ -6372,10 +6372,10 @@ m←3 4ρι12ₓ ◇ m.[[0 1] [0 1 2]]
 ⍝ error: LENGTH ERROR
 
 ⍝ — A selector whose items are coordinates reads the item at each
-(⊂[[0 1] [1 0]])⌷[1 2◇3 4]   ⍝ 2 3
+[[0 1] [1 0]]ˢ⌷[1 2◇3 4]   ⍝ 2 3
 
 ⍝ — Coordinates count from the end when negative
-(⊂[[¯1 ¯1] [0 ¯1]])⌷[1 2◇3 4]   ⍝ 4 2
+[[¯1 ¯1] [0 ¯1]]ˢ⌷[1 2◇3 4]   ⍝ 4 2
 
 ⍝ — A selector of short coordinates covers their axes, and squad crosses it with the next selector
 a←2 3 4ρι24ₓ ◇ [[[0 1] [1 2]] [3 0]]⌷a   ⍝ [7 4◇23 20]ₓ
@@ -7330,7 +7330,7 @@ x₀←0ₓ
 
 ⍝ — Rearranging or combining mixed storage keeps it mixed while its items need it
 m←1ₓ 0.5 2ₓ
-{(•storage ω).kind}¨[⌽m;2↑m;4↑m;1 0 1 1#⁻m;(⊂1 0)⌷m;2 1ρm;⍉2 1ρm;m,m;m⍪m;1⌽m;∪m;m~,2ₓ;↑⊂m;∊⊂m;↑↓2 2ρm;↑1 1 0⊆m;0⊃⊂m]
+{(•storage ω).kind}¨[⌽m;2↑m;4↑m;1 0 1 1#⁻m;1 0ˢ⌷m;2 1ρm;⍉2 1ρm;m,m;m⍪m;1⌽m;∪m;m~,2ₓ;↑⊂m;∊⊂m;↑↓2 2ρm;↑1 1 0⊆m;0⊃⊂m]
 ⍝ =>
 17ρ⊂"mixed"
 
@@ -7549,7 +7549,7 @@ u←•UcS ◇ u ["Aι"◇"λ😀"]   ⍝ [65 953◇955 128512]ₓ
 "UTF-16"•ucs 65 55357 56832   ⍝ "A😀"
 
 ⍝ — An enclosed encoding name is accepted; UTF-32 retains one unit per character
-(⊂"UTF-32")•ucs "A😀"   ⍝ [65 128512]ₓ
+"UTF-32"ˢ•ucs "A😀"   ⍝ [65 128512]ₓ
 
 ⍝ —
 "UTF-32"•ucs 65 128512   ⍝ "A😀"
@@ -8567,7 +8567,7 @@ op←{⍶ ω} ◇ {100⊃"abc"}op ¨⍬   ⍝ ""
 ⍬(⊃↢⊢)¨⊂"abc"   ⍝ ""
 
 ⍝ — Commute preserves prototype-mode Pick
-(⊂1 2 3)⊃⍨¨⍬   ⍝ ⍬
+1 2 3ˢ⊃⍨¨⍬   ⍝ ⍬
 
 ⍝ — Empty Pick-each retains the selected nested vector's shape
 ⍬⊃¨⊂[[1 2] [3 4 5]]   ⍝ 0ρ⊂0 0
@@ -8792,7 +8792,7 @@ en←["date":300 "ticker":4]ρι1200
 w←["ticker":4]ρ1 2 3 4
 u←["date":4]ρ5 6 7 8
 e←•explain "{+/ω×w}⍤1 en"
-[ρe.value ; 0ₓ=≢e.fallbacks.reason ; ~(⊂"batching")∊e.declined.route ; ρ{ω+u}⍤1 en ; (2↑e.value)≡["date":2]ρ(+/w×0 1 2 3),+/w×4 5 6 7]
+[ρe.value ; 0ₓ=≢e.fallbacks.reason ; ~"batching"ˢ∊e.declined.route ; ρ{ω+u}⍤1 en ; (2↑e.value)≡["date":2]ρ(+/w×0 1 2 3),+/w×4 5 6 7]
 ⍝ =>
 [["date":300]ₓ $t $t [300 "ticker":4 4]ₓ $t]
 
@@ -8820,8 +8820,8 @@ same¨"{ω +.{α×ω} ⍉ω}⍤2 s" "{ω {α+ω}.× m}⍤2 s" "{1 +.{α×ω} ω}
 ⍝ — Each and an outer product batch over a nested array whose items are arrays of one shape and kind, as Rank does over the array that holds them, and give every cell a scalar argument's item, as calls on each item do [batched]
 ⍝⍝⍝ route batching
 r←⊂¹[300 8]ρι2400ₓ ◇ unbatched←{•prefs ["batch":$f] ◇ x←⍎ω ◇ •prefs ["batch":$t] ◇ x}
-batches←{e←•explain ω ◇ ∧/[e.value≡unbatched ω ; 0ₓ=≢e.fallbacks.reason ; ~(⊂"batching")∊e.declined.route]}
-batches¨"{ω+1ₓ}¨r" "{+/ω}¨r" "{ωι5ₓ}¨r" "r {+/α×ω}⊗ 1 2" "(⊂1 2 3) {≢α}⊗ 10 20 30"   ⍝ $t $t $t $t $t
+batches←{e←•explain ω ◇ ∧/[e.value≡unbatched ω ; 0ₓ=≢e.fallbacks.reason ; ~"batching"ˢ∊e.declined.route]}
+batches¨"{ω+1ₓ}¨r" "{+/ω}¨r" "{ωι5ₓ}¨r" "r {+/α×ω}⊗ 1 2" "1 2 3ˢ {≢α}⊗ 10 20 30"   ⍝ $t $t $t $t $t
 
 ⍝ batch-nested-cell-geometry — A recorded Each keeps each item's own shape when equal-sized cells become ragged and equal-sized again
 f←{{+/ω}¨ω} ◇ [f [[1 2] [3 4]]; f [[1 2 3] [4 5]]; f [[1 2 3] [4 5 6]]]   ⍝ [3 7;6 9;6 15]
@@ -8871,7 +8871,7 @@ s←"ab" "cde" "" ◇ {ω (≢ω)}¨s   ⍝ ("ab" 2ₓ◇"cde" 3ₓ◇"" 0ₓ)
 r←(8+2 2 2ρι8ₓ){⊃[α ω]}⍤2(2 2 2ρι8ₓ) ◇ [ρr ; +/,r ; (•storage r).kind]   ⍝ [[2 2 2 2]ₓ 120 "float64"]
 
 ⍝ — A strand that a map's operand returns keeps an enclosed scalar as one item beside its batched atoms
-{[ω (⊂1)]}¨1 2 3   ⍝ (1 ⊂1◇2 ⊂1◇3 ⊂1)
+{[ω 1ˢ]}¨1 2 3   ⍝ (1 ⊂1◇2 ⊂1◇3 ⊂1)
 
 ⍝ map-ragged-held — A ragged batch held in a strand gives each cell its own items, so a pick from `[α,ω]` reads that cell's values
 "xy" {⊃[α,ω] [ω]}¨ ["ab" "cde"]   ⍝ (["xab"◇] ["ab"]◇["ycde"◇] ["cde"])
@@ -10215,7 +10215,7 @@ f←{∪ω} ◇ r←f⍤1⁝2 3ρι6ₓ
 ⍝ — A map inside a batched run widens the run: its operand runs once on the cells of both maps, and reads the outer operand's bindings at those cells [batched]
 s←2 3 4ρι24 ◇ img←3 6 6ρι108 ◇ w←3 3ρ1
 unbatched←{•prefs ["batch":$f] ◇ r←⍎ω ◇ •prefs ["batch":$t] ◇ r}
-widens←{e←•explain ω ◇ ∧/[e.value≡unbatched ω ; 0ₓ=≢e.fallbacks.reason ; ~(⊂"batching")∊e.declined.route]}
+widens←{e←•explain ω ◇ ∧/[e.value≡unbatched ω ; 0ₓ=≢e.fallbacks.reason ; ~"batching"ˢ∊e.declined.route]}
 widens¨"{{+/ω×ω}⍤1 ω}⍤2 s" "{{+/,ω×w}⌺[3 3] ω}⍤2 img" "{{{ω+1}¨ω}⍤1 ω}⍤2 s" "{{ω+1}¨[ω;ω+1]}¨1 2 3"   ⍝ $t $t $t $t
 
 ⍝ — A nested guard reads the outer row's captured sum after falling back to per-cell calls
@@ -10785,7 +10785,7 @@ outer←{inner←{ω} ◇ inner ω} ◇ outer1   ⍝ 1
 ⍬⍉3   ⍝ 3
 
 ⍝ —
-(⊂3)+4   ⍝ ⊂7
+3ˢ+4   ⍝ ⊂7
 
 ⍝ —
 ≢1 2 3   ⍝ 3ₓ
@@ -10800,7 +10800,7 @@ outer←{inner←{ω} ◇ inner ω} ◇ outer1   ⍝ 1
 {α+ω}/1 2 3   ⍝ 6
 
 ⍝ — A one-item reduction returns the item without calling its operand
-f←{1÷0} ◇ [f/3;f/⊂3;f/,3;f⌿⊂⊂3;f/⊂2 3]   ⍝ [3 3 3 (⊂3) [2 3]]
+f←{1÷0} ◇ [f/3;f/⊂3;f/,3;f⌿⊂⊂3;f/⊂2 3]   ⍝ [3 3 3 3ˢ [2 3]]
 
 ⍝ —
 1 2 3+.×4 5 6   ⍝ 32
@@ -10970,7 +10970,7 @@ m←["f":-] ◇ (m.f)ⱼ1
 [[1 3] [2 4]]ι⊂1 3   ⍝ 0ₓ
 
 ⍝ —
-v←10 20 30 ◇ [1⌷v [⊂1]⌷v [,1]⌷v]   ⍝ [20 (⊂20) (,20)]
+v←10 20 30 ◇ [1⌷v [⊂1]⌷v [,1]⌷v]   ⍝ [20 20ˢ (,20)]
 
 ⍝ —
 a←[[1 2] [3 4]]
@@ -11015,7 +11015,7 @@ f←fs₁
 2∊1 2 3   ⍝ $t
 
 ⍝ —
-(⊂2)∊1 2 3   ⍝ $t
+2ˢ∊1 2 3   ⍝ $t
 
 ⍝ —
 1 3 (1⍨=⍸) 0 1 2 3 4   ⍝ $f $t $t $f $f
@@ -11030,7 +11030,7 @@ f←fs₁
 1 3ι⍬   ⍝ ⍬ₓ
 
 ⍝ —
-[⌽2 ⍉⊂2 ⍬↑2 ⍬↓⊂2]   ⍝ [2 (⊂2) 2 (⊂2)]
+[⌽2 ⍉⊂2 ⍬↑2 ⍬↓⊂2]   ⍝ [2 2ˢ 2 2ˢ]
 
 ⍝ —
 2⍷2   ⍝ $t
@@ -11053,7 +11053,7 @@ f←fs₁
 tree←[[10 20] [30 [40 50]]] ◇ tree⊃/⌽1 1 0   ⍝ 40
 
 ⍝ — A scalar seed remains distinct from an atom
-(⊂10)+/1 2 3   ⍝ ⊂16
+10ˢ+/1 2 3   ⍝ ⊂16
 
 ⍝ — Whole-seed scan follows a path and retains its intermediate arrays
 [[10 20] [30 40]] ⊃⍨\ 0 1   ⍝ [[10 20] 20]

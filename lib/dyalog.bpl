@@ -451,7 +451,7 @@ quzzle←{  ⍝ Shortest sliding-tile paths to the three other corners.
   ∧/Fin=0ₓ?"There are no solutions";
   i←∨/{i#⁻n=⌊/n←(i←Fin=ω)#NPath}¨≥ι≢Target
   x←[[≤i#Fin]⌷Target]⌷"Top-right" "Bottom-left" "Bottom-right"
-  x←[x◇(⊂"in "),¨(0⍕¨i#NPath),¨⊂" moves"]
+  x←[x◇"in "ˢ,¨(0⍕¨i#NPath),¨⊂" moves"]
   x⍪i#Moves
 }
 
@@ -804,7 +804,7 @@ packH←{                      ⍝ Huffman packing.
          "quote"≡↑ω?ω₁;
          1↑ω ∊ ,¨'\' "lambda"?["closure" α],1↓ω;
          "cond"≡↑ω?α evcond 1↓ω;
-         α∇↑ω apply (⊂α)∇¨1↓ω
+         α∇↑ω apply αˢ∇¨1↓ω
      }
 
      apply←{ ⍝ α: procedure, ω: arguments
@@ -942,7 +942,7 @@ eis←{{⊂1#ω}⍣ 1ₓ=≡,ω ω}⊘{eisα , eisω}  ⍝ Enclose if simple; wi
      alph←dfnsLetters ⍝ primary alphabet: initial letters for names
      supp←$d                     ⍝ supplementary: 0-9
      α←[alph supp]               ⍝ default left argument
-     ∊(⊂repl)@[{                  ⍝ replace find with repl
+     ∊replˢ@[{                  ⍝ replace find with repl
          ω∊[find]                 ⍝ matches
      }] αwords⁝srce             ⍝ source into words.
  }
@@ -1049,7 +1049,7 @@ eis←{{⊂1#ω}⍣ 1ₓ=≡,ω ω}⊘{eisα , eisω}  ⍝ Enclose if simple; wi
          bftz←,/bonds,¨¨((,/)⍣2)¨lmat           ⍝ bond-from-to-rslt tuples
          [cats reps bkts blabs],⊂₀ ₁⊃{        ⍝ binding structure.
              [bond fm to rslt]←α                 ⍝ binding and resulting cats.
-             (⊂[bond rslt])@ ⊂≤[fm to] ω       ⍝ populate cell
+             [bond rslt]ˢ@ ⊂≤[fm to] ω       ⍝ populate cell
          }/bftz,⊂bmat                            ⍝ loaded binding matrix.
      }∘{                                         ⍝ pre-process alias=... lines.
          lines←↓' ',⊃ω                       ⍝ lines from char array.

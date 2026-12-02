@@ -32,7 +32,7 @@ fn reports_count_what_runs_did() {
         ("(10↑)∘⍋ v", "partial grade"), ("¯10↑< v", "partial sort"), ("↑> v", "partial sort"), ("(3⌷)∘⍒ v", "partial grade"),
         ("⍋⍋ v", "ranks"), ("⍋⍒ v", "ranks"), ("≢ᵘ⌸ k", "group counts"), ("k +/ᵘ⌸ v", "group folds"), ("k ⌈⌿ᵘ⌸ v", "group folds"),
         ("k ⌊/ᵘ⌸ b", "group folds"), ("k +/ᵘ⌸ k", "group folds"), ("-.× m", "determinant"), ("+.× m", "permanent"),
-    ] { report(&mut wrong, &session, &format!(r#"(⊂"{combination}")∊(•explain "{spelling}").routes.route"#), "$t"); }
+    ] { report(&mut wrong, &session, &format!(r#""{combination}"ˢ∊(•explain "{spelling}").routes.route"#), "$t"); }
     // Gradients through reversal, transpose, windows, a sum of windows, a broadcast, a maximum along an axis and windows that move by 2 make no accumulation. A selection that repeats positions makes one.
     for (code, scatters) in [
         ("{+/v×⌽ω}∂ v", 0), ("{+/,(10 10ρv)×⍉10 10ρω}∂ 100↑v", 0), ("{+/,(998 3ρv)×3↕ω}∂ v", 0), ("{+/+/3↕ω}∂ v", 0),

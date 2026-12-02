@@ -419,7 +419,7 @@ v←1 2 3 ◇ ⊂v ≡ ⊂1 2 3   ⍝ $t
 1ρ1 ∊ ,3 3ρι9ₓ   ⍝ [$t]
 
 ⍝ april:719 —
-∊(⊂⍬),⊂,3   ⍝ 1ρ3
+∊⍬ˢ,⊂,3   ⍝ 1ρ3
 
 ⍝ april:720 —
 1 2 3 4 8∊⍨3 3ρι9ₓ   ⍝ [$f $t $t◇$t $t $f◇$f $f $t]
@@ -501,11 +501,11 @@ v←1 2 3 ◇ ⊂v ≡ ⊂1 2 3   ⍝ $t
 ,₀ ₁ ₂(2 3 3ρι12ₓ)   ⍝ [0 1 2 3 4 5 6 7 8 9 10 11 0 1 2 3 4 5]ₓ
 
 ⍝ april:766 —
-,₀/(⊂3 3)ρ¨ι5ₓ
+,₀/3 3ˢρ¨ι5ₓ
 [0 0 0◇0 0 0◇0 0 0◇1 1 1◇1 1 1◇1 1 1◇2 2 2◇2 2 2◇2 2 2◇3 3 3◇3 3 3◇3 3 3◇4 4 4◇4 4 4◇4 4 4]ₓ
 
 ⍝ april:769 —
-,₁/(⊂3 3)ρ¨ι5ₓ
+,₁/3 3ˢρ¨ι5ₓ
 [0 0 0 1 1 1 2 2 2 3 3 3 4 4 4◇0 0 0 1 1 1 2 2 2 3 3 3 4 4 4◇0 0 0 1 1 1 2 2 2 3 3 3 4 4 4]ₓ
 
 ⍝ april:772 —
@@ -1122,7 +1122,7 @@ v←1 2 3 ◇ ⊂v ≡ ⊂1 2 3   ⍝ $t
 ↑⊂ι4ₓ   ⍝ [0 1 2 3]ₓ
 
 ⍝ april:1098 —
-↑(⊂"test"),3   ⍝ "test"
+↑"test"ˢ,3   ⍝ "test"
 
 ⍝ april:1099 —
 ↑⍬   ⍝ 0
@@ -1407,7 +1407,7 @@ v←1 2 3 ◇ ⊂v ≡ ⊂1 2 3   ⍝ $t
 +/2 2 1ρ'a'   ⍝ ["aa"◇"aa"]
 
 ⍝ april:1272 —
-,/(⊂1 1)#¨⊂2 3   ⍝ 2 3
+,/1 1ˢ#¨⊂2 3   ⍝ 2 3
 
 ⍝ april:1285 —
 3#2   ⍝ 2 2 2
@@ -1797,7 +1797,7 @@ g←÷ ◇ g/⍬   ⍝ 1
 [3 6 9 12 6 10 14◇21 15 9 3 21 16 11◇12 15 18 21 18 22 26]ₓ
 
 ⍝ april:1530 —
-,/[(⊂"abc") "def" "ghi"]   ⍝ "abc" 'd' 'e' 'f' 'g' 'h' 'i'
+,/["abc"ˢ "def" "ghi"]   ⍝ "abc" 'd' 'e' 'f' 'g' 'h' 'i'
 
 ⍝ april:1531 —
 ×⌿,+⌿ +⌿(ι2ₓ)×⊗⍬×⊗ι4ₓ   ⍝ 1 1 1 1 0 0 0 0
@@ -1897,7 +1897,7 @@ g←÷ ◇ g/⍬   ⍝ 1
 1 2 3+¨1ρ3   ⍝ 4 5 6
 
 ⍝ april:1584 —
-⍪/,/(⊂[2 3◇1 4]){α+ω××/ρα}¨3 3ρι9ₓ
+⍪/,/[2 3◇1 4]ˢ{α+ω××/ρα}¨3 3ρι9ₓ
 [2 3 6 7 10 11◇1 4 5 8 9 12◇14 15 18 19 22 23◇13 16 17 20 21 24◇26 27 30 31 34 35◇25 28 29 32 33 36]
 
 ⍝ april:1587 —
@@ -2275,11 +2275,11 @@ test←{0=3|ω}
 [[0 0 0] [0 0 0] [1 0 0] 1 ⍬]
 
 ⍝ april:1777 —
-55ₓ@(⊂1 4) 4ρ⊂ι9ₓ
+55ₓ@1 4ˢ 4ρ⊂ι9ₓ
 (0 1 2 3 4 5 6 7 8◇0 1 2 3 55 5 6 7 8◇0 1 2 3 4 5 6 7 8◇0 1 2 3 4 5 6 7 8)ₓ
 
 ⍝ april:1779 —
-3⌈@(⊂0 2) 3ρ⊂5ρ1   ⍝ [1 1 3 1 1;1 1 1 1 1;1 1 1 1 1]
+3⌈@0 2ˢ 3ρ⊂5ρ1   ⍝ [1 1 3 1 1;1 1 1 1 1;1 1 1 1 1]
 
 ⍝ april:1780 —
 5@[2 2;3 3] 6 6ρ0
@@ -2968,7 +2968,7 @@ filter←{⍶¨ω # ω} ◇ {2|ω} filter ι20ₓ   ⍝ [1 3 5 7 9 11 13 15 17 1
 (ι3ₓ) {q←{⍶+α×ω} ◇ ω(3 q)6¨α} 5   ⍝ 33 33 33
 
 ⍝ april:2168 — More complex lateral operator use within function; Dyalog operand names (April aliases)
-{ ee←{⊃⍪/(⊂α),⍶,⊂ω} ◇ ω⊃↑{⊂(α ee)⌿ω}/9ρ⊂ι9ₓ } 21   ⍝ 0ₓ
+{ ee←{⊃⍪/αˢ,⍶,⊂ω} ◇ ω⊃↑{⊂(α ee)⌿ω}/9ρ⊂ι9ₓ } 21   ⍝ 0ₓ
 
 ⍝ april:2170 — Simplification of above lateral operator mechanic
 {,/ω}/3ρ⊂ι3ₓ   ⍝ [0 1 2]ₓ
@@ -2988,10 +2988,10 @@ filter←{⍶¨ω # ω} ◇ {2|ω} filter ι20ₓ   ⍝ [1 3 5 7 9 11 13 15 17 1
 +{op←⍶ ◇ op{(⊂ α op ↑⍬ρω),ω}/1↓{ω,⊂⍬ρω}¯1⌽ω}ι4ₓ   ⍝ [6 6 5 3]ₓ
 
 ⍝ april:2180 — Array processing function applied over nested array
-{5=¯1↑ω ⊃ [¯1 (⊂ω)]}¨(⊂1 5),⍨3ρ⊂ι4ₓ   ⍝ [¯1 ¯1 ¯1 (⊂1 5)]
+{5=¯1↑ω ⊃ [¯1 ωˢ]}¨1 5ˢ,⍨3ρ⊂ι4ₓ   ⍝ [¯1 ¯1 ¯1 (⊂1 5)]
 
 ⍝ april:2182 — Indexed element of above array
-{ω,≡ω}3⌷{5=¯1↑ω ⊃ [¯1 (⊂ω)]}¨(⊂1 5),⍨3ρ⊂ι4ₓ   ⍝ [[1 5] 2ₓ]
+{ω,≡ω}3⌷{5=¯1↑ω ⊃ [¯1 ωˢ]}¨1 5ˢ,⍨3ρ⊂ι4ₓ   ⍝ [[1 5] 2ₓ]
 
 ⍝ april:2184 — Basic guard
 {ω=1?2;3}¨ 1 2 1 0 0 1 2 1   ⍝ 2 3 2 3 3 2 3 2
@@ -3245,7 +3245,7 @@ vr←3↣× ◇ vr⁻24   ⍝ 8
 ⍕⊂⊂"hijk"   ⍝ "  hijk  "
 
 ⍝ april:2359 — Nested string within vector; Monadic Format independently checked in Dyalog and through the Rust reference worker; Test monadic Format rather than April implicit display; capture shape and characters independently in Dyalog; Original April output is retained as provenance
-⍕[1 2 3 4 (⊂"lm") 5 6]   ⍝ "1 2 3 4   lm   5 6"
+⍕[1 2 3 4 "lm"ˢ 5 6]   ⍝ "1 2 3 4   lm   5 6"
 
 ⍝ april:2361 — Floating point number; Monadic Format independently checked in Dyalog and through the Rust reference worker; Test monadic Format rather than April implicit display; capture shape and characters independently in Dyalog; Original April output is retained as provenance
 ⍕25.006   ⍝ "25.006"
@@ -3578,7 +3578,7 @@ ditty←["Tea" (2 1ρ4 2)◇'&' [2 40]]
 
 ⍝ april/libraries/dfns/array/demo.lisp:73 — Embedded display helper uses existing glyphs: 0-origin offsets, character-prototype test instead of April ⎕TY, matrix ⍕ instead of ⎕FMT. Full example/setup retained; Capture uses the rank-2 format helper also for character scalars
 [display:]←•load "lib/array.bpl"
-↓display (⊂"ab"),¨1ρ⊂⊂,'c'
+↓display "ab"ˢ,¨1ρ⊂⊂,'c'
 ⍝ =>
 "┌→────────────┐" "│ ┌→────────┐ │" "│ │     ┌→┐ │ │" "│ │ a b │c│ │ │" "│ │ - - └─┘ │ │" "│ └∊────────┘ │" "└∊────────────┘"
 
@@ -4123,7 +4123,7 @@ vex←[["one" "two" "three"] ["alpha" "beta" "gamma"] ["red" "blue" "green"]]
 ⍝ april/libraries/dfns/array/demo.lisp:280 — Self-contained library example with full setup and glyph-only matrix display; original independent April expectation retained
 [disp: sam:]←•load "lib/array.bpl"
 vex←[["one" "two" "three"] ["alpha" "beta" "gamma"] ["red" "blue" "green"]]
-↓disp (⊂1 0 1) #sam{⊂"---"}¨ vex
+↓disp 1 0 1ˢ #sam{⊂"---"}¨ vex
 ⍝ =>
 "┌─────────────┬──────────────┬──────────────┐" "│┌───┬───┬───┐│┌───┬────┬───┐│┌───┬────┬───┐│" "││---│two│---│││---│beta│---│││---│blue│---││" "│└───┴───┴───┘│└───┴────┴───┘│└───┴────┴───┘│" "└─────────────┴──────────────┴──────────────┘"
 
@@ -4158,14 +4158,14 @@ vex←[["one" "two" "three"] ["alpha" "beta" "gamma"] ["red" "blue" "green"]]
 ⍝ april/libraries/dfns/array/demo.lisp:312 — Self-contained library example with full setup and glyph-only matrix display; original independent April expectation retained
 [disp: sam: ucase:]←•load "lib/array.bpl"
 vex←[["one" "two" "three"] ["alpha" "beta" "gamma"] ["red" "blue" "green"]]
-↓disp (⊂0 0) ⍉sam{ucase ω}¨ ⊃¨vex
+↓disp 0 0ˢ ⍉sam{ucase ω}¨ ⊃¨vex
 ⍝ =>
 "┌─────┬─────┬─────┐" "│One  │Alpha│Red  │" "│tWo  │bEta │bLue │" "│thRee│gaMma│grEen│" "└─────┴─────┴─────┘"
 
 ⍝ april/libraries/dfns/array/demo.lisp:317 — Self-contained library example with full setup and glyph-only matrix display; original independent April expectation retained
 [disp: sam:]←•load "lib/array.bpl"
 vex←[["one" "two" "three"] ["alpha" "beta" "gamma"] ["red" "blue" "green"]]
-↓disp (⊂0 0) ⍉sam{'·'}¨ ⊃¨vex
+↓disp 0 0ˢ ⍉sam{'·'}¨ ⊃¨vex
 ⍝ =>
 "┌─────┬─────┬─────┐" "│·ne  │·lpha│·ed  │" "│t·o  │b·ta │b·ue │" "│th·ee│ga·ma│gr·en│" "└─────┴─────┴─────┘"
 
@@ -6104,7 +6104,7 @@ newl←•ucs 13
 
 ⍝ april/libraries/dfns/string/demo.lisp:212 —
 [ltov: vtol:]←•load "lib/string.bpl"
-(⊂"and")vtol ["and"] ltov "red" "and" "yellow" ',' "pink" "and" "green"
+"and"ˢvtol ["and"] ltov "red" "and" "yellow" ',' "pink" "and" "green"
 ⍝ =>
 "red" "and" "yellow" ',' "pink" "and" "green" "and"
 
@@ -7060,7 +7060,7 @@ scc scg_3   ⍝ [0 0 0 0 0]ₓ
 [gperm: scc:]←•load "lib/graph.bpl"
 scg_3 ← [3;4;3 4;0 2 4;1 2 3]ₓ
 g←scg_3
-⊃∪scc¨(⊂g)gperm¨↓pmat≢g   ⍝ 1 5ρ[0 0 0 0 0]ₓ
+⊃∪scc¨gˢgperm¨↓pmat≢g   ⍝ 1 5ρ[0 0 0 0 0]ₓ
 
 ⍝ april:2311 — Namespace-as-data: empty keyed vector, dotted insertion and lookup
 myns←⍬:⍬

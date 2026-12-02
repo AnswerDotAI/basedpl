@@ -3974,7 +3974,7 @@ Mv *@0(⊢↢⊛⌹1,↢⍪⊣) Nv
 2 1.0986122886681098
 
 ⍝ aplcart/table.tsv:1433 — Enlist (∊Y) but keep leaf simple arrays intact
-{,/,¨⊆¨ω}⍣∞ [["aaa" "bbb"] [["ccc" "ccc" "ccc"] "ddd"] (⊂"eee")]
+{,/,¨⊆¨ω}⍣∞ [["aaa" "bbb"] [["ccc" "ccc" "ccc"] "ddd"] "eee"ˢ]
 "aaa" "bbb" "ccc" "ccc" "ccc" "ddd" "eee"
 
 ⍝ aplcart/table.tsv:1434 — Leftmost neighbouring elements (padding at edge)
@@ -6147,7 +6147,7 @@ D← ["a b "◇" cd "]
 
 ⍝ aplcart/table.tsv:2133 — ASCII frame a matrix
 Dm← ["abc"◇"def"]
-'+'@(⊂0 0)∘⌽∘⍉⍣4⊃(⍪↢⌽↢⍉)/"-|-|",⊂⍕Dm
+'+'@0 0ˢ∘⌽∘⍉⍣4⊃(⍪↢⌽↢⍉)/"-|-|",⊂⍕Dm
 ⍝ =>
 ["+---+"◇"|abc|"◇"|def|"◇"+---+"]
 
@@ -6157,7 +6157,7 @@ Dm← ["abc"◇"def"]
 
 ⍝ aplcart/table.tsv:2135 — Unicode frame a matrix
 Dm← ["abc"◇"def"]
-⊣@(⊂0 0)↢⌽↢⍉/"┌┐┘└",⊂⍪↢⌽↢⍉/"─│─│",⊂⍕Dm
+⊣@0 0ˢ↢⌽↢⍉/"┌┐┘└",⊂⍪↢⌽↢⍉/"─│─│",⊂⍕Dm
 ⍝ =>
 ["┌───┐"◇"│abc│"◇"│def│"◇"└───┘"]
 
@@ -6710,7 +6710,7 @@ X←10 20
 f←+
 ax←0
 Y←[1 2 3◇4 5 6]
-X f{⊃⍠⍹(⊂α)⍶⊂⍠⍹ω}ax Y
+X f{⊃⍠⍹αˢ⍶⊂⍠⍹ω}ax Y
 ⍝ =>
 [11 12 13◇24 25 26]
 
@@ -10171,7 +10171,7 @@ Iv#Y   ⍝ [1 2 3◇4 5 6◇4 5 6]ₓ
 
 ⍝ aplcart/table.tsv:318 — Return 1 if files exist, else 0; Ported with the filesystem functions on a `testpath` fixture; The expectation follows from the fixture
 testpath •nput "x"
-(⊂"none")≢¨(•metadata testpath (testpath,"y")).kind
+"none"ˢ≢¨(•metadata testpath (testpath,"y")).kind
 ⍝ =>
 $t $f
 
