@@ -10,7 +10,7 @@ configure(location.href, message => console.error(message));
 new Session().run('avg←+/÷≢ ◇ avg 2 4 9', output => console.log(output.data['text/plain']));   // logs 5
 ```
 
-[BPL on the web](https://answerdotai.github.io/basedpl/web.html) documents this package: loading it, its outputs, values and JavaScript functions, drawing, the language bar, and how the gallery is built. The [playground](https://answerdotai.github.io/basedpl/playground.html) and [gallery](https://answerdotai.github.io/basedpl/gallery.html) run BPL in your browser. The [BPL documentation](https://answerdotai.github.io/basedpl/) covers the language.
+[BPL on the web](https://bpl.fast.ai/web.html) documents this package: loading it, its outputs, values and JavaScript functions, drawing, the language bar, and how the gallery is built. The [playground](https://bpl.fast.ai/playground.html) and [gallery](https://bpl.fast.ai/gallery.html) run BPL in your browser. The [BPL documentation](https://bpl.fast.ai/) covers the language.
 
 The symbol bar and font need no interpreter or WebAssembly:
 

@@ -35,7 +35,7 @@ basedpl = "basedpl.doclinks:d"
 Homepage = "https://github.com/AnswerDotAI/basedpl"
 Repository = "https://github.com/AnswerDotAI/basedpl"
 Issues = "https://github.com/AnswerDotAI/basedpl/issues"
-Documentation = "https://answerdotai.github.io/basedpl"
+Documentation = "https://bpl.fast.ai"
 
 [tool.maturin]
 data = "wheel"
@@ -64,13 +64,14 @@ tst-flags = "dyalog"
 test-use-ipython = true
 title = "BasedPL"
 math = "dollars"
-site-url = "https://answerdotai.github.io/basedpl"
+site-url = "https://bpl.fast.ai"
 description = "BasedPL, the Based-array Programming Language, is an APL-derived array language, borrowing ideas from J and BQN, with an emphasis on simple, consistent notation."
 open-graph = true
 twitter-card = true
 toc = true
 css = ["fonts.css", "styles.css"]
 highlight = "basedpl.editors:HIGHLIGHT_RULES"
+draft-mode = "unlinked"
 
 [[tool.fastship.nav-links]]
 text = "Get started"
@@ -83,6 +84,10 @@ href = "glyphs.html"
 [[tool.fastship.nav-links]]
 text = "Python"
 href = "python.html"
+
+[[tool.fastship.nav-links]]
+text = "Blog"
+href = "blog/index.html"
 
 [[tool.fastship.tools]]
 icon = "github"
