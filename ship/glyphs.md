@@ -140,7 +140,7 @@ A dyadic operator takes an operand on each side, as in `f⍤1`. The columns are 
 | `∞` [infinity](glyphs/infinity.md) | Alt-8 | | Real infinity |
 | `$t` `$f` `$n` [constants](system/constants.md) | | | True, false and NaN |
 | `$e` [caught error](system/constants.md) | | | The error that an error guard's handler caught |
-| `²` `⁻` `ᵀ` `ˢ` [superscript](scripts.ipynb#superscripts) | Alt-6 | | `x²` is `x*2`; on a function, `f¹` is `f⍤1`, `f⁰ ¹` is `f⍤[0 1]`, and `f⁻¹` is rank ¯1. Bare `f⁻` is inverse; `mᵀ` is `⍉m`; `fˢ` is a scalar holding `f` |
+| `²` `⁻` `ᵀ` `ˢ` [superscript](scripts.ipynb#superscripts) | Alt-6 | | `x²` is `x*2`; on a function, `f¹` is `f⍤1`, `f⁰ ¹` is `f⍤[0 1]`, and `f⁻¹` is rank ¯1. Bare `f⁻` is inverse; `mᵀ` is `⍉m`; `xˢ` is a scalar holding `x` (subject or function) |
 | `₁` `₋₁` [subscript](scripts.ipynb#subscripts) | Alt-5 | | Array positions: `v₁` is `1⌷v`, `v₋₁` is the last major cell, `m₁ ₂` is `m.[1 2]`, and `v₁←5` assigns to that cell. Function axes: `+/₀` is `+/⍠0`, and `+/₁ ₂` is `+/⍠[1 2]` |
 
 [Numbers](numbers.md) covers numeric notation, such as `ₓ`, `r`, `j` and `e`.

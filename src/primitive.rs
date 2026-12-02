@@ -90,7 +90,7 @@ impl Operation {
         }
     }
 }
-/// A postfix monadic operator: inverse `⁻`, transpose `ᵀ`, function unit `ˢ`, or a number marker such as `ₓ` or `ₚ`.
+/// A postfix monadic operator: inverse `⁻`, transpose `ᵀ`, enclosure `ˢ`, or a number marker such as `ₓ` or `ₚ`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Superscript { Inverse, Transpose, Unit, Mark(crate::number::Mark) }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,7 +116,7 @@ pub(crate) enum OperatorKind {
     Agenda,
     Stencil,
     Fold(FoldKind),
-    /// A postfix mark: `⁻` inverts a function, `ᵀ` transposes an array, `ˢ` makes a scalar that holds a function, and a number marker makes an array's numbers, or a function's results, exact integers or floats of a width (`Superscript::Mark`). Numeric scripts bind the same way (`syntax::ScriptKind`).
+    /// A postfix mark: `⁻` inverts a function, `ᵀ` transposes an array, `ˢ` makes a scalar holding a function or subject, and a number marker makes an array's numbers, or a function's results, exact integers or floats of a width (`Superscript::Mark`). Numeric scripts bind the same way (`syntax::ScriptKind`).
     Super(Superscript),
 }
 impl FoldKind {

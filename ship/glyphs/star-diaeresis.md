@@ -36,7 +36,7 @@ A vector of counts gives one item for each count, holding the state after that m
 ,↢1⍣ ι3ₓ [2]           ⍝ [[2] [2 1] [2 1 1]]
 ρ {÷'a'}⍣(0 2ρ0) "ab"  ⍝ [0 2]ₓ
 ⊽⍣[2 [4 ¯2 1]] 1        ⍝ [4 [16 0.25 2]]
-⊽⍣(⊂3) 1               ⍝ ⊂8
+⊽⍣3ˢ 1               ⍝ ⊂8
 ```
 
 Power runs `f` for the positive counts first, then the inverse for the negative counts, also from `Y`. Repeated counts are not recomputed. Empty counts give an empty result with the counts' shape.
@@ -58,7 +58,7 @@ p←≥ᵘ⍣⊣ ◇ 2 p 3      ⍝ 5
 
 ## Until
 
-A [scalar holding a function](../scripts.ipynb#a-function-as-a-scalar) is a stopping predicate. `f⍣gˢ Y` applies `f` at least once, stopping when `new g old` is true and returning `new`. In a dyadic call, each step is `X f old`; the predicate still receives `new` and `old`.
+A [scalar holding a function](../scripts.ipynb#making-a-scalar) is a stopping predicate. `f⍣gˢ Y` applies `f` at least once, stopping when `new g old` is true and returning `new`. In a dyadic call, each step is `X f old`; the predicate still receives `new` and `old`.
 
 ```bpl
 ≥⍣{α>4}ˢ0          ⍝ 5

@@ -150,7 +150,7 @@ Compiling a loop takes less than a millisecond. `•explain` has a row in `compi
 
 ```bpl
 y←¿3145728ρ0
-(⊂"compiled")∊(•explain "+/ 2×y+1.5 - 1").routes.route    ⍝ $t
+"compiled"ˢ∊(•explain "+/ 2×y+1.5 - 1").routes.route    ⍝ $t
 ```
 
 The browser build compiles nothing at run time. Its fused groups run on kernels built into the module, as [BPL on the web](web.ipynb#differences-from-native-bpl) describes.

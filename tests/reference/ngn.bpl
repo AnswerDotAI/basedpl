@@ -1334,8 +1334,8 @@ $aι"NGN/"   ⍝ [13 6 13 26]ₓ
 ⍝ ngn:432 —
 "cat" "dog" "mouse"ι"dog" "bird"   ⍝ [1 3]ₓ
 
-⍝ ngn:433 —
-1ι1
+⍝ ngn:433 — An atom can be searched; a scalar still raises RANK
+1ˢι1
 ⍝ error: RANK ERROR
 
 ⍝ ngn:434 —
@@ -2277,7 +2277,7 @@ t←⌽r⊤⍨8ρ2
 ["        #        "◇"       ###       "◇"      ##  #      "◇"     ## ####     "◇"    ##  #   #    "◇"   ## #### ###   "◇"  ##  #    #  #  "◇" ## ####  ###### "◇"##  #   ###     #"]
 
 ⍝ ngn/examples/6-queens:1 — Rotate and reflect the accumulator in basedpl's left scan
-queens←{ search←{ (⊂⍬)∊ω?0ρ⊂⍬;0ₓ=ρω?rmdups α;[hd tl]←[↑ω 1↓ω] ◇ next←α↣,¨hd ◇ rems←hd free¨ ⊂tl ◇ ,/ next ∇¨ rems } ◇ cvex←↦ω × ⊂[¯1 0 1]ₓ ◇ free←{ω~¨α+(ρω)↑cvex} ◇ rmdups←{ rots←{{⍒α}\4#⊂ω} ◇ refs←{{⍋α}\2#⊂ω} ◇ best←{↑⍋⊃ω ⊃ ω} ◇ syms←, ⊃ refs¨ rots ω ◇ (ω≡best syms)⊃[⍬ ,⊂ω] } ◇ fmt←{ chars←[(⊃ω)=⊗ια]⌷"·⊛" ◇ expd←1↓,⊃αρ⊂0 1 ◇ ⊃¨↓↓expd#⁻₋₁chars } ◇ squares←⊂ι⌈ω÷2 , 1↓ωρ⊂ιω ◇ ω fmt ⍬ search squares }
+queens←{ search←{ ⍬ˢ∊ω?0ρ⊂⍬;0ₓ=ρω?rmdups α;[hd tl]←[↑ω 1↓ω] ◇ next←α↣,¨hd ◇ rems←hd free¨ ⊂tl ◇ ,/ next ∇¨ rems } ◇ cvex←↦ω × ⊂[¯1 0 1]ₓ ◇ free←{ω~¨α+(ρω)↑cvex} ◇ rmdups←{ rots←{{⍒α}\4#⊂ω} ◇ refs←{{⍋α}\2#⊂ω} ◇ best←{↑⍋⊃ω ⊃ ω} ◇ syms←, ⊃ refs¨ rots ω ◇ (ω≡best syms)⊃[⍬ ,⊂ω] } ◇ fmt←{ chars←[(⊃ω)=⊗ια]⌷"·⊛" ◇ expd←1↓,⊃αρ⊂0 1 ◇ ⊃¨↓↓expd#⁻₋₁chars } ◇ squares←⊂ι⌈ω÷2 , 1↓ωρ⊂ιω ◇ ω fmt ⍬ search squares }
 queens5
 ⍝ =>
 [["⊛ · · · ·"◇"· · ⊛ · ·"◇"· · · · ⊛"◇"· ⊛ · · ·"◇"· · · ⊛ ·"] ["· ⊛ · · ·"◇"· · · · ⊛"◇"· · ⊛ · ·"◇"⊛ · · · ·"◇"· · · ⊛ ·"]]

@@ -4,7 +4,7 @@ Function. Keys: `Alt-z`. Hanzi: `包`. Ranks: `∞` monadic, `1 ∞` dyadic
 
 `⊂Y` is a scalar holding `Y`.
 
-A one-item [bracket list](brackets.md), `[Y]`, is a vector, not a scalar. `⊂` cannot enclose a function, because `⊂` next to a function forms a train. To enclose a function, write [`ˢ`](../scripts.ipynb#superscripts) after it. `fˢ` is a scalar holding `f`.
+A one-item [bracket list](brackets.md), `[Y]`, is a vector, not a scalar. `⊂` cannot enclose a function, because `⊂` next to a function forms a train. To enclose a function, or a subject without parentheses on the left of a function, write [`ˢ`](../scripts.ipynb#making-a-scalar) after it (`+ˢ`, `1ˢι1`).
 
 ```bpl
 ρ⊂1 2 3            ⍝ ⍬ₓ

@@ -360,7 +360,7 @@ fn split_call(left: Entity, source: &Arc<Source>) -> Result<(Option<Value>, Func
     Ok(match left { Entity { term: Term::Left(x, f), .. } => (Some(x), f), left => (None, left.function(source)?) })
 }
 
-/// What the operator `operator` gives on the operand `operand` (`Rule::Derive`): a derived function, a scalar that holds the function for `ˢ`, or the call that a power, `ᵀ` or a number marker on an array stands for: of `*`, `⍉`, `⌊ₓ` or `•float`.
+/// What the operator `operator` gives on the operand `operand` (`Rule::Derive`): a derived function, a scalar that holds the function for `ˢ`, or the call that a power, `ᵀ`, `ˢ` or a number marker on an array stands for: of `*`, `⍉`, `⊂`, `⌊ₓ` or `•float`.
 pub(super) enum Derived { Term(Binding), Call(Function, Option<Value>, Value) }
 
 /// `operand` given to `operator` at `span`, as `Derived` describes.
@@ -386,11 +386,11 @@ pub(super) fn derived(operand: Binding, operator: Binding, span: &Span) -> Resul
     }
     if let self::OperatorNode::Primitive(OperatorKind::Super(s)) = &operator {
         match (*s, operand) {
-            // `ˢ` makes a scalar that holds a function. `⊂` encloses a subject.
+            // `ˢ` makes a scalar that holds a function or subject.
             (Superscript::Unit, Operand::Function(f)) => {
                 return Ok(Derived::Term(Binding::Value(crate::Value::Function(f).enclose().described("invalid scalar").at(span)?)));
             }
-            (Superscript::Unit, _) => return Err(Error::domain("ˢ makes a scalar that holds a function. Enclose a subject with ⊂").at(span)),
+            (Superscript::Unit, Operand::Value(a)) => return Ok(Derived::Call(function(Primitive::Enclose), None, a)),
             (Superscript::Transpose, Operand::Value(a)) => return Ok(Derived::Call(function(Primitive::Transpose), None, a)),
             (Superscript::Mark(mark), Operand::Value(a)) => return Ok(Derived::Term(Binding::Value(super::operators::converted_by(&a, mark, span)?))),
             (_, operand) => return Ok(Derived::Term(operator.derive(operand, span)?)),
