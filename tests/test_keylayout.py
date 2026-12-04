@@ -5,7 +5,7 @@ from basedpl.keyboards import (LAYOUT, PLAIN, SHIFT, OPTION, OPTION_SHIFT, CONTR
 
 layout = json.loads(LAYOUT.read_text())
 KEYS = {char: (int(code), i) for code, values in bases()['us']['keys'].items() if int(code) <= 50
-        for i, char in enumerate(values[:2]) if isinstance(char, str) and len(char) == 1 and char.isprintable()}
+    for i, char in enumerate(values[:2]) if isinstance(char, str) and len(char) == 1 and char.isprintable()}
 
 
 def parse(text):
@@ -23,7 +23,9 @@ def simulate(parsed, presses):
     state, out = 'none', ''
     for code, index in presses:
         key = maps[index][code]
-        if 'output' in key: out, state = out + terminators.get(state, '') * (state != 'none') + key['output'], 'none'; continue
+        if 'output' in key:
+            out, state = out + terminators.get(state, '') * (state != 'none') + key['output'], 'none'
+            continue
         entries = actions[key['action']]
         if state not in entries: out, state = out + terminators.get(state, ''), 'none'
         w = entries[state]
@@ -57,8 +59,8 @@ def codes(presses):
 
 
 def test_dead_key_table_hides_only_equivalent_shifted_keys():
-    sample = {'option': {'o': {'state': 'circle'}}, 'unshifted': {'*': '8', ':': ';'},
-              'states': {'circle': {'terminator': '○', 'keys': {'*': '⊛', '8': '⊛', ':': '⍠'}}}}
+    sample = dict(option={'o': {'state': 'circle'}}, unshifted={'*': '8', ':': ';'},
+        states={'circle': {'terminator': '○', 'keys': {'*': '⊛', '8': '⊛', ':': '⍠'}}})
     shown = dead_key_table(sample)
     assert '<code>8</code>' in shown and '<code>*</code>' not in shown
     assert '<code>:</code>' in shown
@@ -99,19 +101,11 @@ def test_regional_layouts_preserve_native_typing_and_bpl():
             wanted = layout['states'][value['state']]['terminator'] if isinstance(value, dict) else value
             assert simulate(parsed, presses) == wanted, (lang, char)
             if isinstance(value, dict): assert simulate(parsed, [chord, chord, (49, PLAIN)]) == wanted + ' ', (lang, char)
-    cases = [('uk', [(20, SHIFT)], '£'), ('uk', [(20, OPTION), (20, OPTION_SHIFT)], '#√'),
-             ('de', [(30, OPTION_SHIFT)], '≠'),
-             ('es', [(30, OPTION_SHIFT)], '≠'),
-             ('de', [(33, PLAIN), (39, SHIFT)], 'üÄ'),
-             ('de', [(23, OPTION), (22, OPTION)], '[]'), ('de', [(10, PLAIN), (0, PLAIN)], 'â'),
-             ('de', [(10, PLAIN), (24, PLAIN), (0, PLAIN)], '^á'),
-             ('de', [(23, OPTION_SHIFT), (18, PLAIN), (22, CONTROL_OPTION), (18, PLAIN)], '₁¹'),
-             ('de', [(50, OPTION_SHIFT)], '≥'),
-             ('de', [(35, CONTROL_OPTION), (5, CONTROL_OPTION)], '⍒'),
-             ('fr', [(23, CONTROL_OPTION_SHIFT), (7, CONTROL_OPTION)], 'ₓ'),
-             ('de', [(6, OPTION)], '•'), ('fr', [(12, OPTION)], 'α'),
-             ('fr', [(18, SHIFT), (20, PLAIN)], '1"'), ('fr', [(23, OPTION_SHIFT), (27, OPTION_SHIFT)], '[]'),
-             ('fr', [(33, PLAIN), (14, PLAIN)], 'ê'), ('es', [(41, SHIFT), (39, PLAIN), (0, PLAIN)], 'Ñá'),
-             ('us', [(1, OPTION_SHIFT)], 'σ'), ('es', [(14, OPTION_SHIFT)], 'ε'),
-             ('es', [(11, OPTION_SHIFT)], 'β')]
+    cases = [('uk', [(20, SHIFT)], '£'), ('uk', [(20, OPTION), (20, OPTION_SHIFT)], '#√'), ('de', [(30, OPTION_SHIFT)], '≠'),
+        ('es', [(30, OPTION_SHIFT)], '≠'), ('de', [(33, PLAIN), (39, SHIFT)], 'üÄ'), ('de', [(23, OPTION), (22, OPTION)], '[]'), ('de', [(10, PLAIN), (0, PLAIN)], 'â'),
+        ('de', [(10, PLAIN), (24, PLAIN), (0, PLAIN)], '^á'), ('de', [(23, OPTION_SHIFT), (18, PLAIN), (22, CONTROL_OPTION), (18, PLAIN)], '₁¹'),
+        ('de', [(50, OPTION_SHIFT)], '≥'), ('de', [(35, CONTROL_OPTION), (5, CONTROL_OPTION)], '⍒'), ('fr', [(23, CONTROL_OPTION_SHIFT), (7, CONTROL_OPTION)], 'ₓ'),
+        ('de', [(6, OPTION)], '•'), ('fr', [(12, OPTION)], 'α'), ('fr', [(18, SHIFT), (20, PLAIN)], '1"'), ('fr', [(23, OPTION_SHIFT), (27, OPTION_SHIFT)], '[]'),
+        ('fr', [(33, PLAIN), (14, PLAIN)], 'ê'), ('es', [(41, SHIFT), (39, PLAIN), (0, PLAIN)], 'Ñá'), ('us', [(1, OPTION_SHIFT)], 'σ'),
+        ('es', [(14, OPTION_SHIFT)], 'ε'), ('es', [(11, OPTION_SHIFT)], 'β')]
     for lang, presses, wanted in cases: assert simulate(parse(keylayout(layout, lang)), presses) == wanted, lang

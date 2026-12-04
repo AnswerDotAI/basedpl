@@ -5,7 +5,7 @@ from basedpl.editors import key
 
 GLYPHS = Path(__file__).resolve().parents[1]/'ship/glyphs.md'
 SECTIONS = {'Functions': {'function'}, 'Monadic operators': {'monadic-operator'}, 'Dyadic operators': {'dyadic-operator'},
-            'Syntax and literals': {'argument', 'literal', 'comment', 'system', 'syntax'}}
+    'Syntax and literals': {'argument', 'literal', 'comment', 'system', 'syntax'}}
 
 
 def check(path):

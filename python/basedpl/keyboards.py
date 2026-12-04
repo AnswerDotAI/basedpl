@@ -13,25 +13,25 @@ LAYOUT = Path(__file__).with_name('browser')/'layout.json'
 DATA = Path(__file__).with_name('keyboards.json')
 OUTPUT = Path('editors/macos')
 ICON = GENERATED/'macos/BasedPL-us.bundle/Contents/Resources/BasedPL-us.icns'
-SOURCES = {'us': 'US', 'uk': 'British', 'de': 'German', 'fr': 'French', 'es': 'Spanish-ISO'}
+SOURCES = dict(us='US', uk='British', de='German', fr='French', es='Spanish-ISO')
 MODIFIERS = [('', 0), ('anyShift', 2), ('caps', 4), ('anyShift caps', 6), ('anyOption caps?', 8), ('anyShift anyOption caps?', 10),
-             ('command anyOption? anyControl? caps?', 1), ('command anyShift anyOption? anyControl? caps?', 3),
-             ('anyControl caps?', 16), ('anyControl anyShift caps?', 18), ('anyControl anyOption caps?', 24), ('anyControl anyShift anyOption caps?', 26)]
+    ('command anyOption? anyControl? caps?', 1), ('command anyShift anyOption? anyControl? caps?', 3),
+    ('anyControl caps?', 16), ('anyControl anyShift caps?', 18), ('anyControl anyOption caps?', 24), ('anyControl anyShift anyOption caps?', 26)]
 PLAIN, SHIFT, CAPS, SHIFT_CAPS, OPTION, OPTION_SHIFT, COMMAND, COMMAND_SHIFT, CONTROL, CONTROL_SHIFT, CONTROL_OPTION, CONTROL_OPTION_SHIFT = range(12)
-OVERRIDES = {'de': {'7': ('d', CONTROL_OPTION), '\\': ('p', CONTROL_OPTION), '+': ('+', OPTION_SHIFT)},
-             'fr': {'\\': ('p', CONTROL_OPTION)}, 'es': {'+': ('+', OPTION_SHIFT)}}
+OVERRIDES = dict(de={'7': ('d', CONTROL_OPTION), '\\': ('p', CONTROL_OPTION), '+': ('+', OPTION_SHIFT)},
+    fr={'\\': ('p', CONTROL_OPTION)}, es={'+': ('+', OPTION_SHIFT)})
 OPTION_ACCENTS = {'us': False}
 SHIFT_KEYS = {'+': '=', ')': '0'}
 SPACE, DELETE, ESCAPE = 49, 51, 53
 KEYBOARD_PAGE = Path('ship/keyboard.md')
-GRID = [[50, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51],
+GRID = [[50, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51],  # chkstyle: ignore-node
         [48, 12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 42],
         [57, 0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 36],
         [56, 6, 7, 8, 9, 11, 45, 46, 43, 47, 44, 60],
         [59, 58, 55, 49, 54, 61, 62]]
 SPANS = {36: 2, 60: 3, 49: 8}
 LABELS = {48: 'Tab', 57: 'Caps', 56: 'Shift', 60: 'Shift', 59: 'Ctrl', 62: 'Ctrl', 58: 'Opt', 61: 'Opt',
-          55: 'Cmd', 54: 'Cmd', 49: 'Space', 51: 'Delete', 36: 'Enter'}
+    55: 'Cmd', 54: 'Cmd', 49: 'Space', 51: 'Delete', 36: 'Enter'}
 
 
 class MacLayouts:
@@ -48,7 +48,7 @@ class MacLayouts:
             (self.cf, 'CFDataGetBytePtr', [ct.c_void_p], ct.c_void_p),
             (self.cf, 'CFRelease', [ct.c_void_p], None),
             (self.carbon, 'UCKeyTranslate', [ct.c_void_p, ct.c_uint16, ct.c_uint16, ct.c_uint32, ct.c_uint32, ct.c_uint32,
-                                           ct.POINTER(ct.c_uint32), ct.c_uint32, ct.POINTER(ct.c_uint32), ct.POINTER(ct.c_uint16)], ct.c_int32)]:
+                ct.POINTER(ct.c_uint32), ct.c_uint32, ct.POINTER(ct.c_uint32), ct.POINTER(ct.c_uint16)], ct.c_int32)]:
             fn = getattr(lib, name)
             fn.argtypes, fn.restype = args, result
         id_key = ct.c_void_p.in_dll(self.carbon, 'kTISPropertyInputSourceID')
@@ -94,7 +94,7 @@ class MacLayouts:
                     transitions[f'{code}:{index}'] = value(text, nextstate)
                     if nextstate and f'native-{nextstate}' not in states and nextstate != number: pending.add(f'native-{nextstate}')
             states[name] = {'terminator': terminator, 'keys': transitions}
-        return {'source': source, 'keys': keys, 'states': states}
+        return dict(source=source, keys=keys, states=states)
 
 
 def data_json(data, indent=0):
@@ -127,12 +127,11 @@ def shortcuts(layout, lang, base):
     optional = layout['optional_shift']
     keys = {int(code): values for code, values in base['keys'].items() if int(code) <= 50}
     bindings = {char: (next(code for code, values in keys.items() if character(values[PLAIN], base) == label), index)
-                for char, (label, index) in OVERRIDES.get(lang, {}).items()}
+        for char, (label, index) in OVERRIDES.get(lang, {}).items()}
     used = set(bindings.values())
     shifted = {character(v[SHIFT], base) for v in keys.values()} - {character(v[PLAIN], base) for v in keys.values()}
-    fallbacks = {OPTION: (OPTION, OPTION_SHIFT, CONTROL_OPTION, CONTROL_OPTION_SHIFT),
-                 OPTION_SHIFT: (OPTION_SHIFT, CONTROL_OPTION_SHIFT), CONTROL_OPTION: (CONTROL_OPTION, CONTROL_OPTION_SHIFT),
-                 CONTROL_OPTION_SHIFT: (CONTROL_OPTION_SHIFT,)}
+    fallbacks = {OPTION: (OPTION, OPTION_SHIFT, CONTROL_OPTION, CONTROL_OPTION_SHIFT), OPTION_SHIFT: (OPTION_SHIFT, CONTROL_OPTION_SHIFT),
+        CONTROL_OPTION: (CONTROL_OPTION, CONTROL_OPTION_SHIFT), CONTROL_OPTION_SHIFT: (CONTROL_OPTION_SHIFT,)}
     # Assign shifted BPL shortcuts before another shortcut can claim their chords as a fallback.
     for char in sorted(layout['option'], key=lambda c: (c in optional, c not in SHIFT_KEYS, c not in shifted)):
         if char in bindings: continue
@@ -142,7 +141,8 @@ def shortcuts(layout, lang, base):
         sources.sort(key=lambda p: (p[1], p[0]))
         targets = []
         for code, index in sources:
-            start = OPTION_SHIFT if char in SHIFT_KEYS or char in optional else {PLAIN: OPTION, SHIFT: OPTION_SHIFT, OPTION: CONTROL_OPTION, OPTION_SHIFT: CONTROL_OPTION_SHIFT}[index]
+            start = (OPTION_SHIFT if char in SHIFT_KEYS or char in optional
+                else {PLAIN: OPTION, SHIFT: OPTION_SHIFT, OPTION: CONTROL_OPTION, OPTION_SHIFT: CONTROL_OPTION_SHIFT}[index])
             for dest in (OPTION_SHIFT,) if char in optional else fallbacks[start]:
                 native = keys[code][dest]
                 accent = isinstance(native, dict) and OPTION_ACCENTS.get(lang, True)
@@ -175,7 +175,7 @@ def keylayout(layout, lang='us'):
     bindings = {chord: layout['option'][char] for char, chord in shortcuts(layout, lang, base).items()}
     unmodified = {OPTION: PLAIN, OPTION_SHIFT: SHIFT, CONTROL_OPTION: PLAIN, CONTROL_OPTION_SHIFT: SHIFT}
     prefixes = {character(base['keys'][str(code)][unmodified[index]], base): value['state']
-                for (code, index), value in bindings.items() if isinstance(value, dict)}
+        for (code, index), value in bindings.items() if isinstance(value, dict)}
     actions, keymaps, texts = {}, [], []
     for index in range(len(MODIFIERS)):
         keys = []
@@ -195,8 +195,7 @@ def keylayout(layout, lang='us'):
             texts += [v.get('output', '') if isinstance(v, dict) else v for v in entries.values()]
             if len(entries) == 1 and isinstance(value, str): keys.append(f'<key code="{code}" output={attribute(value)}/>')
             else:
-                id = f'k{code}-m{index}'
-                actions[id] = entries
+                actions[id := f'k{code}-m{index}'] = entries
                 keys.append(f'<key code="{code}" action="{id}"/>')
         keymaps.append(f'  <keyMap index="{index}">\n' + ''.join(f'   {k}\n' for k in keys) + '  </keyMap>\n')
     texts += [s['terminator'] for s in states.values()]
@@ -205,16 +204,23 @@ def keylayout(layout, lang='us'):
     acts = ''.join(f'  <action id="{id}">\n' + ''.join(f'   {when(s, v)}\n' for s, v in entries.items()) + '  </action>\n' for id, entries in actions.items())
     terms = ''.join(f'  <when state={attribute(name)} output={attribute(s["terminator"])}/>\n' for name, s in states.items() if s['terminator'])
     keyboard_id = -24681 - list(SOURCES).index(lang)
-    return ('<?xml version="1.1" encoding="UTF-8"?>\n'
-            '<!DOCTYPE keyboard SYSTEM "file://localhost/System/Library/DTDs/KeyboardLayout.dtd">\n'
-            '<!-- Generated by basedpl.keyboards from layout.json and keyboards.json. Do not edit. -->\n'
-            f'<keyboard group="126" id="{keyboard_id}" name="BasedPL-{lang}" maxout="{maxout}">\n'
-            ' <layouts>\n  <layout first="0" last="255" mapSet="keys" modifiers="modifiers"/>\n </layouts>\n'
-            f' <modifierMap id="modifiers" defaultIndex="0">\n{selects} </modifierMap>\n'
-            f' <keyMapSet id="keys">\n{"".join(keymaps)} </keyMapSet>\n'
-            f' <actions>\n{acts} </actions>\n'
-            f' <terminators>\n{terms} </terminators>\n'
-            '</keyboard>\n')
+    return f'''<?xml version="1.1" encoding="UTF-8"?>
+<!DOCTYPE keyboard SYSTEM "file://localhost/System/Library/DTDs/KeyboardLayout.dtd">
+<!-- Generated by basedpl.keyboards from layout.json and keyboards.json. Do not edit. -->
+<keyboard group="126" id="{keyboard_id}" name="BasedPL-{lang}" maxout="{maxout}">
+ <layouts>
+  <layout first="0" last="255" mapSet="keys" modifiers="modifiers"/>
+ </layouts>
+ <modifierMap id="modifiers" defaultIndex="0">
+{selects} </modifierMap>
+ <keyMapSet id="keys">
+{"".join(keymaps)} </keyMapSet>
+ <actions>
+{acts} </actions>
+ <terminators>
+{terms} </terminators>
+</keyboard>
+'''
 
 
 def bundle(lang): return GENERATED/f'macos/BasedPL-{lang}.bundle/Contents'
@@ -225,8 +231,8 @@ def metadata(lang):
     from plistlib import dumps
     path, name = bundle(lang), f'BasedPL-{lang}'
     return {path/'Info.plist': dumps(dict(CFBundleIdentifier=f'org.basedpl.keyboardlayout.basedpl-{lang}', CFBundleName=name, CFBundleVersion='')),
-            path/'version.plist': dumps(dict(BuildVersion='', ProjectName=name, SourceVersion='')),
-            path/'Resources/en.lproj/InfoPlist.strings': f'"{name}" = "{name}";\n'.encode('utf-16')}
+        path/'version.plist': dumps(dict(BuildVersion='', ProjectName=name, SourceVersion='')),
+        path/'Resources/en.lproj/InfoPlist.strings': f'"{name}" = "{name}";\n'.encode('utf-16')}
 
 
 def keyboard_help(layout, lang):
@@ -234,7 +240,7 @@ def keyboard_help(layout, lang):
     base = bases()[lang]
     modifiers = {OPTION: 'Option', OPTION_SHIFT: 'Option-Shift', CONTROL_OPTION: 'Control-Option', CONTROL_OPTION_SHIFT: 'Control-Option-Shift'}
     rows = [f'BasedPL-{lang}: {base["source"]}', '', 'Chords use the unshifted key label.',
-            'Repeat a prefix chord to type its character, or release modifiers before its next key.', '', 'Chord\tOutput or prefix']
+        'Repeat a prefix chord to type its character, or release modifiers before its next key.', '', 'Chord\tOutput or prefix']
     for char, (code, index) in sorted(shortcuts(layout, lang, base).items(), key=lambda p: p[1]):
         label = character(base['keys'][str(code)][PLAIN], base)
         value = layout['option'][char]
@@ -284,8 +290,7 @@ def keyboard_page(layout):
             classes = 'dead' if isinstance(main, dict) else ''
             if code in LABELS: content = f'<span class="key-name">{label}</span>'
             else:
-                content = (f'<span class="key-shift">{glyph(shifted)}</span><span class="key-option">{glyph(main)}</span>'
-                           f'<span class="key-label">{label}</span>')
+                content = f'<span class="key-shift">{glyph(shifted)}</span><span class="key-option">{glyph(main)}</span><span class="key-label">{label}</span>'
             cells.append(f'<td class="{classes}" colspan="{SPANS.get(code, 1)}">{content}</td>')
         rows.append('<tr>' + ''.join(cells) + '</tr>')
     table = '\n'.join(rows)
@@ -331,5 +336,5 @@ def write():
         name = f'BasedPL-{lang}'
         resources = bundle(lang)/'Resources'
         outputs = {resources/f'{name}.keylayout': keylayout(layout, lang).encode(), resources/f'{name}.icns': image,
-                   OUTPUT/f'{name}.txt': keyboard_help(layout, lang).encode(), **metadata(lang)}
+            OUTPUT/f'{name}.txt': keyboard_help(layout, lang).encode(), **metadata(lang)}
         for path, data in outputs.items(): write_changed(path, data)

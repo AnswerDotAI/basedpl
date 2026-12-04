@@ -59,7 +59,8 @@ def linear(text):
         cells = n.children
         gaps = zip([n.span[0], *(c.span[1] for c in cells)], [*(c.span[0] for c in cells), n.span[1]])
         clear = [((a, b), text[a:b].translate(_unseparate)) for a,b in gaps if any(c in _separators for c in text[a:b])]
-        if n.kind == 'ArrayLiteral' and n.text.startswith('[') and any(len(c.children) > 1 for c in cells) and all(text[a.span[1]:b.span[0]].isspace() for a, b in zip(cells, cells[1:])):
+        if (n.kind == 'ArrayLiteral' and n.text.startswith('[') and any(len(c.children) > 1 for c in cells)
+            and all(text[a.span[1]:b.span[0]].isspace() for a, b in zip(cells, cells[1:]))):
             return n.edit([((cells[0].span[0], cells[-1].span[1]), ' ; '.join(map(form, cells))), *clear])
         own = n.edit([(c.span, form(c, b)) for b, c in zip([None, *cells], cells)] + clear)
         if n.kind == 'Strand': return f'[{own}]'

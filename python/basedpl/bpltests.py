@@ -55,8 +55,8 @@ def _escaped(text): return text.replace('\\', '\\\\').replace('\n', '\\n')
 def parse(text):
     "The records of `text`, as the shared native BPL parser reads them. Malformed files raise `ValueError`."
     return [Case(code=c['code'], expect=c.get('expected_code', ERROR+c['expected_error'] if 'expected_error' in c else None), id=c['id'], comment=c['comment'],
-                 rtol=c.get('relative_tolerance', 0), atol=c.get('absolute_tolerance', 0), **{key: c.get(key, False) for key in FLAGS}, line=c['line'],
-                 section=c['section'], output=c.get('expected_output'), input=c.get('input'), prefs=c.get('prefs'), budgets=tuple(c.get('budgets', ()))) for c in _reference_file(text)['cases']]
+        rtol=c.get('relative_tolerance', 0), atol=c.get('absolute_tolerance', 0), **{key: c.get(key, False) for key in FLAGS}, line=c['line'],
+        section=c['section'], output=c.get('expected_output'), input=c.get('input'), prefs=c.get('prefs'), budgets=tuple(c.get('budgets', ()))) for c in _reference_file(text)['cases']]
 
 
 def _reads_back(record, case):
@@ -276,9 +276,9 @@ class ReferenceSummary:
         failing = sum(self.statuses.values())
         compared = f' A run that passed in the baseline record and doesn\'t apply now is reported as "{_LOST}" and doesn\'t fail its case.' if self.compared else ' No baseline record compared.'
         lines = [f'{self.cases} cases; {self.obligations} hold release-2 obligations. Runs by mode (checked, failed, not run, not applicable, {_LOST}): '
-                 + '; '.join(f'{m} {c}, {f}, {u}, {n}, {l}' for m, (c, f, u, n, l) in self.modes.items()) + '.' + compared, '',
-                 f'{failing} value cases fail. ' + ' '.join(f'{n} of them pass {m}.' for m, n in self.passing.items())
-                 + ' By status and kind: ' + ', '.join(f'{k} {n}' for k, n in self.statuses.most_common()) + '.', '', '## Kinds', '']
+            + '; '.join(f'{m} {c}, {f}, {u}, {n}, {l}' for m, (c, f, u, n, l) in self.modes.items()) + '.' + compared, '',
+            f'{failing} value cases fail. ' + ' '.join(f'{n} of them pass {m}.' for m, n in self.passing.items())
+            + ' By status and kind: ' + ', '.join(f'{k} {n}' for k, n in self.statuses.most_common()) + '.', '', '## Kinds', '']
         lines += [f'- {kind} ({self.statuses[kind]}): ' + ', '.join(f"{r['id']} `{' ◇ '.join(r['code'].splitlines())}`" for r in rs) for kind, rs in self.kinds.items()]
         lines += ['', '## Messages, most common', ''] + [f'- {n}: {m}' for m, n in self.messages.most_common(15)]
         lines += ['', '## By file', '', ', '.join(f'{f} {n}' for f, n in self.files.most_common())]
@@ -304,8 +304,7 @@ def reference_summary(
     messages = Counter()
     for r in failing:
         messages.update({m['message'] for m in r.get('modes', ()) if m.get('message') and m['status'] not in ('pass', 'not applicable', 'unchecked')})
-    return ReferenceSummary(
-        cases=len(results), obligations=sum(counted['obliged']), modes=modes,
+    return ReferenceSummary(cases=len(results), obligations=sum(counted['obliged']), modes=modes,
         passing=Counter(m['mode'] for r in failing for m in r.get('modes', ()) if m['status'] == 'pass'), statuses=statuses, kinds=dict(kinds),
         messages=messages, files=Counter(r.get('file') for r in failing),
         lost=[r for r in results if any(m['status'] == _LOST for m in r.get('modes', ()))], compared=baseline is not None)
@@ -422,7 +421,8 @@ def thread_scaling(
     def timed(codes):
         one = time_cases(codes, setup, threads=1, build=build, timeout=timeout)
         # Warm the worker's Rayon pool before timing so pool creation and CPU ramp don't skew scaling.
-        many = time_cases(['*262144ρ1.0', *codes], setup, threads=threads, build=build, timeout=timeout)[1:] if threads > 1 else time_cases(codes, setup, threads=1, build=build, timeout=timeout)
+        many = (time_cases(['*262144ρ1.0', *codes], setup, threads=threads, build=build, timeout=timeout)[1:] if threads > 1
+            else time_cases(codes, setup, threads=1, build=build, timeout=timeout))
         return {code: (code, a, b, a / b, least(serial[code])) for (code, a, _), (_, b, _) in zip(one, many)}
     rows = timed(listify(cases) or list(serial))
     for pause in _retry_pauses:
@@ -471,7 +471,7 @@ _NAMES_N, _QUOTED = re.compile(r'(?<!\w)N(?!\w)'), re.compile(r'"(?:[^"]|"")*"|\
 def _command(case, n, setup, prefs, forever=False):
     "The `bpl --worker` arguments and standard input for one instruction-count or sampling process. A `steps` request runs `setup` with `N` set to `n`, then each step evaluates `case` at top level and forces its value. A case that doesn't name `N` runs `n` steps; one that names it runs once and makes its own repetition. With `forever`, one `profile` request prepares and forces two warm runs, signals readiness, then repeats in that same Session until the process is killed."
     named = _NAMES_N.search(_QUOTED.sub('', case))
-    spec = {'prefs': prefs, 'setup': f'{setup}\nN←{n}', 'cases': [case], 'steps': 10**12 if forever else 1 if named else n}
+    spec = dict(prefs=prefs, setup=f'{setup}\nN←{n}', cases=[case], steps=10**12 if forever else 1 if named else n)
     return ['--worker'], json.dumps({'profile' if forever else 'steps': spec})+'\n'
 
 def _raise_errors(text):
@@ -599,7 +599,8 @@ def _self_samples(command, bpl, seconds, within, settings, callers, annotate=Fal
             printed = b''
             try:
                 if out is not None:
-                    (directory/'command.json').write_text(json.dumps(dict(argv=p.args, pid=p.pid, stdin=requests, settings=settings, jit_disasm=env.get('BASEDPL_JIT_DISASM')), indent=2, default=str))
+                    (directory/'command.json').write_text(json.dumps(dict(argv=p.args, pid=p.pid, stdin=requests,
+                        settings=settings, jit_disasm=env.get('BASEDPL_JIT_DISASM')), indent=2, default=str))
                 p.stdin.write(requests)
                 p.stdin.close()
                 with selectors.DefaultSelector() as waiting:
@@ -612,7 +613,8 @@ def _self_samples(command, bpl, seconds, within, settings, callers, annotate=Fal
                 reply = printed.partition(b"\n")[0].decode()
                 _raise_errors(reply)
                 if not json.loads(reply)['result'].get('ready'): raise ValueError('profiling needs an updated worker that signals readiness')
-                if sys.platform == 'linux': sampled = (*_perf_samples(p.pid, seconds, limit.left(), directory, callers), _annotated(directory/'perf.data', limit.left()) if annotate else None)
+                if sys.platform == 'linux':
+                    sampled = (*_perf_samples(p.pid, seconds, limit.left(), directory, callers), _annotated(directory/'perf.data', limit.left()) if annotate else None)
                 else:
                     report = directory/'sample.txt'
                     try: s = subprocess.run(['sample', str(p.pid), str(seconds), '-file', report], capture_output=True, text=True, timeout=limit.left())
@@ -625,7 +627,9 @@ def _self_samples(command, bpl, seconds, within, settings, callers, annotate=Fal
                     raise ValueError(f'profiled process exited {p.returncode} during sampling:\n{errors.read_text()}')
                 if sys.platform == 'linux': return sampled
             finally:
-                p.kill(); p.wait(); p.stdout.close()
+                p.kill()
+                p.wait()
+                p.stdout.close()
                 (directory/'stdout.txt').write_bytes(printed)
                 if sys.platform == 'linux':
                     perf_map = Path(f'/tmp/perf-{p.pid}.map')
@@ -706,7 +710,7 @@ def profile_diff(
     "Where `case`'s instructions per step of `N` moved between two builds, by function, from `profile`'s estimates for each build. A function that only one build calls out of line, such as one that stopped being inlined, appears in that build alone. Both workers need the profiling request; use `time_cases` to compare older builds."
     setup, prefs = _section_setup(section, setup, prefs)
     limit = Limit.of(timeout)
-    (before, tb, _), (after, ta, _) = _estimates(case, setup, prefs, base, seconds, limit, kwargs, counts, runs, callers), _estimates(case, setup, prefs, build, seconds, limit, kwargs, counts, runs, callers)
+    (before, tb, _), (after, ta, _) = (_estimates(case, setup, prefs, b, seconds, limit, kwargs, counts, runs, callers) for b in (base, build))
     fs = sorted(before.keys() | after.keys(), key=lambda f: -abs(after.get(f, 0) - before.get(f, 0)))
     return FunctionCounts([(f, before.get(f, 0), after.get(f, 0)) for f in fs[:rows]], [('total', tb, ta)])
 
@@ -760,7 +764,8 @@ def _counted_call(command, pattern, skip, build, within, settings, limit=100_000
         steps, args, out = Path(d)/'steps.py', Path(d)/'args.json', Path(d)/'out.json'
         steps.write_text(_LLDB_STEPS)
         (requests := Path(d)/'requests.txt').write_text(command[1])
-        args.write_text(json.dumps(dict(bpl=bpl, command=command[0], input=str(requests), pattern=pattern, skip=skip, out=str(out), limit=limit, allocator=_ALLOCATOR.pattern)))
+        args.write_text(json.dumps(dict(bpl=bpl, command=command[0], input=str(requests), pattern=pattern,
+            skip=skip, out=str(out), limit=limit, allocator=_ALLOCATOR.pattern)))
         try:
             with within.running(): p = bounded(['lldb', '--batch', '--no-lldbinit', '-o', f'command script import {steps}', '-o', f'script steps.run({str(args)!r})'], within.left(), env=environment(**settings))
         except TimeoutError as e:
@@ -950,8 +955,7 @@ def speed_costs(
             raise ValueError(e['message'])
         rows = r['costs']
     else:
-        script = (f'import {{ costs }} from {json.dumps(_PKG.as_uri())}; import {{ readFileSync }} from "node:fs"; '
-                  f'process.stdout.write(JSON.stringify(costs(JSON.parse(readFileSync(0, "utf8")), {json.dumps(cases)}, {json.dumps(prefs)})))')
+        script = f'import {{ costs }} from {json.dumps(_PKG.as_uri())}; import {{ readFileSync }} from "node:fs"; process.stdout.write(JSON.stringify(costs(JSON.parse(readFileSync(0, "utf8")), {json.dumps(cases)}, {json.dumps(prefs)})))'
         with timing(), limit.running():
             p = bounded([_node(), '--no-liftoff', '--input-type=module', '-e', script], limit.left(), input=json.dumps(files), env=_wasm_env(wasm))
         if p.returncode: raise ValueError(p.stderr)
@@ -995,7 +999,9 @@ def table_costs(
 CHANGE = 0.2
 class CostChanges(list):
     "The cases that `compare_costs` reports, as `(section, code, before, after, budget, change)` rows. `before` and `after` are costs, or `None` for a case that `time_cases` found too quick to time. `change` is the fractional change in the case's time for each item where both runs give one, and in its cost otherwise, so it holds across a change to `rustymath_timing::COPIES`. Cases over their budget in `after` come first, then cases whose change is more than `CHANGE`, largest first, then cases that only one run timed, as when a case's code changed between the runs. `before` is `None` for a case that only the later run timed, and `after` for one that only the earlier run timed, and `change` is `None` for both. `budget` is `None` for a case with no budget."
-    def __repr__(self): return '\n'.join(f'{_or_dash(b, ".2f"):>9} {_or_dash(a, ".2f"):>9} {_or_dash(d, "+.0%"):>6} {_or_dash(budget, "g"):>9} {"over" if _over(a, budget) else "":4}  {s + " " if s else ""}{c}' for s, c, b, a, budget, d in self)
+    def __repr__(self):
+        return '\n'.join(f'{_or_dash(b, ".2f"):>9} {_or_dash(a, ".2f"):>9} {_or_dash(d, "+.0%"):>6} {_or_dash(budget, "g"):>9} {"over" if _over(a, budget) else "":4}  {s + " " if s else ""}{c}'
+            for s, c, b, a, budget, d in self)
 
 def _comparable(x, platform):
     "`x`, in any of `compare_costs`'s forms, as `SpeedCosts`. `time_cases`'s rows have no section or budget."
@@ -1012,7 +1018,9 @@ def compare_costs(
     old = {(s, c): (cost, ns) for s, c, cost, _, ns in before}
     rows, only = [], []
     for s, c, cost, budget, ns in after:
-        if (s, c) not in old: only.append((s, c, None, cost, budget, None)); continue
+        if (s, c) not in old:
+            only.append((s, c, None, cost, budget, None))
+            continue
         cost0, ns0 = old.pop((s, c))
         rows.append((s, c, cost0, cost, budget, ns/ns0 - 1 if ns and ns0 else cost/cost0 - 1 if cost0 else None))
     only += [(s, c, cost0, None, None, None) for (s, c), (cost0, _) in old.items()]
@@ -1078,7 +1086,8 @@ def _paired(old, new):
         for b in list(new):
             a = next((a for a in old if key(a) == key(b)), None)
             if a is None: continue
-            old.remove(a); new.remove(b)
+            old.remove(a)
+            new.remove(b)
             if moved := {k: (a[k], b[k]) for k in cols if k not in _VARIES and a[k] != b[k]}: out.append(('~', b, moved))
     return [('-', a, {}) for a in old] + [('+', b, {}) for b in new] + out
 
@@ -1149,7 +1158,8 @@ def run_pytest(
 ):
     "What `pytest -q` prints for `tests`, run in the package at `path`."
     limit = Limit.of(timeout)
-    with limit.running(): p = bounded([sys.executable, '-m', 'pytest', '-q', *listify(tests)], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
+    with limit.running():
+        p = bounded([sys.executable, '-m', 'pytest', '-q', *listify(tests)], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
     return Report(p.stdout + p.stderr)
 
 def run_nbtest(
@@ -1407,7 +1417,7 @@ def _steps(out, node, profile):
     develop_cmd = ['cargo', 'develop', '--profile', profile]
     kernels = ['-v', 'v+w', 'v×2']
     native = dict(file='arrays.bpl', codes=kernels, rows=[['arrays.bpl', 'copies', code] for code in kernels])
-    return [
+    return [  # chkstyle: ignore-node
         _Step(dev, develop_cmd, B, (rdev,), timeout=None),
         _Step(rdev, develop_cmd, R, timeout=None),
         *(_Step(f'{r.name}: checked tests', _cargo_test('checked', profile='untimed'), r, timeout=None) for r in (B, R)),
@@ -1448,9 +1458,19 @@ def _run(steps, logs, jobs, keep_going):
     def end(name, status):
         p, f, start, _ = running.pop(name)
         if owner: kill_group(p)
-        elif p.poll() is None: p.kill(); p.wait()
+        elif p.poll() is None:
+            p.kill()
+            p.wait()
         f.close()
         rows[name] = (name, status, time.monotonic()-start, f.name)
+    def start(s):
+        slug = re.sub(r'\W+', '-', s.name).strip('-')
+        f = open(logs/f'{slug}.log', 'w')
+        try: p = subprocess.Popen(s.cmd, cwd=s.cwd, env=os.environ | s.env | {JOB_ENV: '1'}, stdout=f, stderr=subprocess.STDOUT, start_new_session=owner)
+        except BaseException:
+            f.close()
+            raise
+        running[s.name] = (p, f, time.monotonic(), s)
     try:
         while pending or running:
             for name, (p, _, start, s) in list(running.items()):
@@ -1465,11 +1485,7 @@ def _run(steps, logs, jobs, keep_going):
             for s in list(pending):
                 if not all(a in rows for a in s.after) or (s.timing and (running or any(not t.timing for t in pending))): continue
                 if not s.timing and jobs and len(running) >= jobs: continue
-                slug = re.sub(r'\W+', '-', s.name).strip('-')
-                f = open(logs/f'{slug}.log', 'w')
-                try: p = subprocess.Popen(s.cmd, cwd=s.cwd, env=os.environ | s.env | {JOB_ENV: '1'}, stdout=f, stderr=subprocess.STDOUT, start_new_session=owner)
-                except BaseException: f.close(); raise
-                running[s.name] = (p, f, time.monotonic(), s)
+                start(s)
                 pending.remove(s)
             if not running: break
             time.sleep(0.5)
@@ -1500,7 +1516,7 @@ def prerelease(
     if dry_run:
         listed = lambda ss: [f'  {s.name}: {" ".join(s.cmd)}' + (f'  (after {", ".join(s.after)})' if s.after else '') for s in ss]
         return Report('\n'.join([*notes, *(f'Problem: {p}' for p in problems), 'In parallel, each after the steps it reads:', *listed(s for s in steps if not s.timing),
-                                 'Then one at a time, with nothing else running:', *listed(s for s in steps if s.timing), 'Then in both repositories, even after a failure:', *listed(cleans)]))
+            'Then one at a time, with nothing else running:', *listed(s for s in steps if s.timing), 'Then in both repositories, even after a failure:', *listed(cleans)]))
     if problems: raise ValueError('\n'.join(problems))
     out.mkdir(parents=True, exist_ok=True)
     try: rows = _run(steps, out, jobs, keep_going)
@@ -1556,9 +1572,12 @@ def module_edges(
     for m, text in texts.items(): lines[top(m)] += len(text.splitlines())
     index, low, stack, cycles = {}, {}, [], []
     def visit(v):
-        index[v] = low[v] = len(index); stack.append(v)
+        index[v] = low[v] = len(index)
+        stack.append(v)
         for w in graph[v]:
-            if w not in index: visit(w); low[v] = min(low[v], low[w])
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
             elif w in stack: low[v] = min(low[v], index[w])
         if low[v] == index[v]:
             cycle = [stack.pop()]
@@ -1601,7 +1620,10 @@ def _test_lines(lines):
     for n, line in enumerate(lines, 1):
         s, code = line.lstrip(), _code(line)
         if not inside:
-            if s.startswith('#[') and (marking or re.match(r'#\[(?:cfg\()?test\)?\]', s)): marked.add(n); marking = True; continue
+            if s.startswith('#[') and (marking or re.match(r'#\[(?:cfg\()?test\)?\]', s)):
+                marked.add(n)
+                marking = True
+                continue
             if not marking or not s: continue
             inside, depth, opened, marking = True, 0, False, False
         marked.add(n)
@@ -1613,6 +1635,24 @@ def _test_lines(lines):
 def _is_test(path):
     "Whether `path` is a test file: under a `tests` directory, or a Python file named `test_*.py`."
     return 'tests' in path.parts or path.name.startswith('test_')
+
+def _rs_defs(rel, lines, tests):
+    blocks, attrs, res = [], '', []
+    for n, line in enumerate(lines, 1):
+        if not line.strip() or n in tests: continue
+        indent = len(line) - len(line.lstrip())
+        while blocks and blocks[-1][0] >= indent and not line.lstrip().startswith(('#', 'where', '+', ')')): blocks.pop()
+        if line.lstrip().startswith('#['):
+            attrs += line
+            continue
+        if m := _IMPL.match(line):
+            header = ' '.join(lines[n-1:n+4]).split('{')[0]
+            reached = m[2] == 'impl' and (re.search(r'\sfor\s', header) or _REACHED.search(attrs))
+            blocks.append((indent, bool(reached)))
+        elif (m := _FN.match(line)) and m[2] != 'main' and not m[2].startswith('__') and not _REACHED.search(attrs) and not (blocks and blocks[-1][1]):
+            res.append((rel, n, m[2]))
+        attrs = ''
+    return res
 
 def dead_functions(
     root:Path=_ROOT, # basedpl's checkout, with rustymath's beside it
@@ -1629,19 +1669,7 @@ def dead_functions(
             counted = [_code(l) for n, l in enumerate(lines, 1) if not (tested and n in tests)] if path.suffix == '.rs' else lines
             for w in re.findall(r'\b[A-Za-z_]\w*\b', '\n'.join(counted)): words[w] += 1
             if path.suffix != '.rs' or path.relative_to(base).parts[0] not in _CRATES[repo]: continue
-            blocks, attrs = [], ''
-            for n, line in enumerate(lines, 1):
-                if not line.strip() or n in tests: continue
-                indent = len(line) - len(line.lstrip())
-                while blocks and blocks[-1][0] >= indent and not line.lstrip().startswith(('#', 'where', '+', ')')): blocks.pop()
-                if line.lstrip().startswith('#['): attrs += line; continue
-                if m := _IMPL.match(line):
-                    header = ' '.join(lines[n-1:n+4]).split('{')[0]
-                    reached = m[2] == 'impl' and (re.search(r'\sfor\s', header) or _REACHED.search(attrs))
-                    blocks.append((indent, bool(reached)))
-                elif (m := _FN.match(line)) and m[2] != 'main' and not m[2].startswith('__') and not _REACHED.search(attrs) and not (blocks and blocks[-1][1]):
-                    defs.append((path.relative_to(base.parent), n, m[2]))
-                attrs = ''
+            defs += _rs_defs(path.relative_to(base.parent), lines, tests)
     counts = defaultdict(int)
     for _, _, name in defs: counts[name] += 1
     dead = [(p, n, name) for p, n, name in defs if words[name] <= counts[name]]

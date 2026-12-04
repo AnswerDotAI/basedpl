@@ -206,6 +206,40 @@ def ngn_cases(root):
     return cases
 
 
+def _april_case(tokens, text, source, start, end):
+    head, first = tokens[start+1][0], start+2
+    line = text.count('\n', 0, tokens[start].start()) + 1
+    raw = text[tokens[start].start():tokens[end].end()]
+    if not tokens[first][0].startswith('"'):
+        return dict(id=f'{source}:{line}', upstream=raw, status='question', reason='host-wrapper assertion: extract its language behavior before excluding', code='')
+    if head == 'provision':
+        case = record(source, line, lisp_string(tokens[first][0]), upstream=raw, role='setup')
+        if case['status'] != 'excluded':
+            case.update(status='setup', reason='Upstream demo setup; retained as source material for self-contained cases.')
+        return case
+    if head == 'is-error':
+        case = record(source, line, lisp_string(tokens[first][0]), upstream=raw, expected_error='')
+        case['reason'] = 'upstream requires an error; classify its kind against Dyalog before enabling'
+        return case
+    description = lisp_string(tokens[first][0]) if head != 'is' else ''
+    if head != 'is': first += 1
+    if not tokens[first][0].startswith('"'): raise ValueError(f'non-string April program at {line}')
+    code = lisp_string(tokens[first][0])
+    expected = text[tokens[first+1].start():tokens[end].start()].strip()
+    case = record(source, line, code, description=description, upstream=raw, expected_lisp=expected)
+    if head == 'for-printed':
+        case['expected_output'] = lisp_string(expected)
+        if case['status'] == 'pending': case.update(status='question', reason='April display/exact-number policy differs; review presentation contract')
+    else:
+        try: case['expected'] = lisp_expected(expected)
+        except (ValueError, StopIteration, TypeError) as e: case['expectation_note'] = str(e)
+    if '⋆' in code:
+        case['code'] = re.sub(_dyalog_string+r"|⍝[^\n]*|⋆", lambda m: '*' if m[0] == '⋆' else m[0], code)
+        case['adaptation'] = 'April power alias ⋆ written with standard APL *'
+    return case
+
+
+
 def april_source(text, source):
     "Parse April Lisp test forms from `text` into reference case records."
     tokens, stack, forms = lisp_tokens(text), [], []
@@ -215,42 +249,7 @@ def april_source(text, source):
             start = stack.pop()
             if tokens[start+1][0] in ('is', 'is-error', 'for', 'for-printed', 'provision'): forms.append((start, i))
     assert not stack
-    cases = []
-    for start, end in sorted(forms):
-        head, first = tokens[start+1][0], start+2
-        line = text.count('\n', 0, tokens[start].start()) + 1
-        raw = text[tokens[start].start():tokens[end].end()]
-        if not tokens[first][0].startswith('"'):
-            cases.append(dict(id=f'{source}:{line}', upstream=raw, status='question', reason='host-wrapper assertion: extract its language behavior before excluding', code=''))
-            continue
-        if head == 'provision':
-            case = record(source, line, lisp_string(tokens[first][0]), upstream=raw, role='setup')
-            if case['status'] != 'excluded':
-                case.update(status='setup', reason='Upstream demo setup; retained as source material for self-contained cases.')
-            cases.append(case)
-            continue
-        if head == 'is-error':
-            case = record(source, line, lisp_string(tokens[first][0]), upstream=raw, expected_error='')
-            case['reason'] = 'upstream requires an error; classify its kind against Dyalog before enabling'
-            cases.append(case)
-            continue
-        description = lisp_string(tokens[first][0]) if head != 'is' else ''
-        if head != 'is': first += 1
-        if not tokens[first][0].startswith('"'): raise ValueError(f'non-string April program at {line}')
-        code = lisp_string(tokens[first][0])
-        expected = text[tokens[first+1].start():tokens[end].start()].strip()
-        case = record(source, line, code, description=description, upstream=raw, expected_lisp=expected)
-        if head == 'for-printed':
-            case['expected_output'] = lisp_string(expected)
-            if case['status'] == 'pending': case.update(status='question', reason='April display/exact-number policy differs; review presentation contract')
-        else:
-            try: case['expected'] = lisp_expected(expected)
-            except (ValueError, StopIteration, TypeError) as e: case['expectation_note'] = str(e)
-        if '⋆' in code:
-            case['code'] = re.sub(_dyalog_string+r"|⍝[^\n]*|⋆", lambda m: '*' if m[0] == '⋆' else m[0], code)
-            case['adaptation'] = 'April power alias ⋆ written with standard APL *'
-        cases.append(case)
-    return cases
+    return [_april_case(tokens, text, source, start, end) for start, end in sorted(forms)]
 
 
 def april_file(path, source):

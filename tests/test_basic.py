@@ -80,7 +80,7 @@ def test_bindings_functions_and_output(capsys):
 
 def test_numpy_inputs_and_copies():
     for values,dtype in (([np.float16(1.5), 2], np.float16), ([np.float32(.5), 2], np.float32), ([np.float32(1.5), .1, 2], np.float32),
-                         ([np.complex64(1+2j), np.complex64(3+4j)], np.complex64), ([np.complex64(1+2j), 2], np.complex64)):
+        ([np.complex64(1+2j), np.complex64(3+4j)], np.complex64), ([np.complex64(1+2j), 2], np.complex64)):
         native = Array(values)
         assert native.shape == (len(values),) and native.np.dtype == dtype
     original = np.arange(12).reshape(3, 4)[:, ::2]
@@ -93,7 +93,8 @@ def test_numpy_inputs_and_copies():
     np.testing.assert_array_equal(bpl('+/m'), [2, 10, 18])
     for a in [np.array(True), np.array(3, dtype=np.float32), np.array([1., 2j]), np.array([2**64-1], dtype=np.uint64),
         np.empty((0, 3), dtype=int), np.empty((2, 0)), np.array([np.inf, -np.inf]), np.array([['a', 'b'], ['c', 'd']]), np.array([[1, Fraction(2, 3)]], dtype=object),
-        np.arange(6, dtype=np.int8).reshape(2, 3).T, np.array([0.5, -0.], dtype=np.float32), np.array([2**63-1], dtype=np.uint64), np.array([1., np.nan]), np.array([0.1, -65504], dtype=np.float16)]:
+        np.arange(6, dtype=np.int8).reshape(2, 3).T, np.array([0.5, -0.], dtype=np.float32),
+        np.array([2**63-1], dtype=np.uint64), np.array([1., np.nan]), np.array([0.1, -65504], dtype=np.float16)]:
         result = bpl('x', x=a)
         np.testing.assert_array_equal(result, a)
         assert np.shape(result) == a.shape
@@ -199,8 +200,7 @@ def test_interrupts_and_threads(capsys):
 
 def test_cross_thread_array_lifetime():
     with ThreadPoolExecutor(max_workers=1) as pool:
-        def create():
-            return bpl('⊂1r3 2ₓ')
+        def create(): return bpl('⊂1r3 2ₓ')
         a = pool.submit(create).result()
         assert bpl('+/⊃x', x=a).py == Fraction(7, 3)
         held = [a]

@@ -1,4 +1,4 @@
-"""Fastship's documentation inventory for Python definitions and BPL glyphs."""
+"Fastship's documentation inventory for Python definitions and BPL glyphs."
 
 from . import symbols
 from ._modidx import d as _python

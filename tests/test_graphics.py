@@ -1,5 +1,4 @@
-import xml.etree.ElementTree as ET
-import pytest
+import pytest, xml.etree.ElementTree as ET
 from fastcore.test import test_eq as teq
 from basedpl import bpl, BplError
 from basedpl.worker import Worker

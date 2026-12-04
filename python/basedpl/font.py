@@ -1,4 +1,4 @@
-"""Build BPL fonts with script glyphs, arrows and the token separator. Requires fonttools and brotli."""
+"Build BPL fonts with script glyphs, arrows and the token separator. Requires fonttools and brotli."
 import io
 from copy import deepcopy
 from pathlib import Path
@@ -148,14 +148,18 @@ def build():
     web_dest = Path('ship/fonts')
     web_dest.mkdir(parents=True, exist_ok=True)
     (GENERATED/'fonts').mkdir(parents=True, exist_ok=True)
-    font = TTFont(io.BytesIO(urlread(SAX2_URL + 'SAX2.ttf', decode=False, timeout=30)), recalcTimestamp=False)
+    font = TTFont(
+        io.BytesIO(urlread(SAX2_URL + 'SAX2.ttf', decode=False, timeout=30)),
+        recalcTimestamp=False)
     add_scripts(font)
     add_arrows(font)
     thicken_slashes(font)
     add_separator(font)
     compact_subscripts(font)
     paths = write_font(font, 'SAX2B', '2.005', Path(__file__).with_name('browser'))
-    font = TTFont(io.BytesIO(urlread(BQN386_URL + 'BQN386.ttf', decode=False, timeout=30)), recalcTimestamp=False)
+    font = TTFont(
+        io.BytesIO(urlread(BQN386_URL + 'BQN386.ttf', decode=False, timeout=30)),
+        recalcTimestamp=False)
     add_scripts(font)
     add_separator(font)
     compact_subscripts(font)

@@ -70,8 +70,7 @@ def test_python_printer():
     teq(to_python(bpl.fn('unknown')), 'fn("unknown")')
     teq(to_python(bpl.fn('(⎕←1)+')), 'fn("(⎕←1)+")')
     teq(to_python(Array([add, multiply]).fn), 'bpl("[+ ×]").fn')
-    for name in ('exact', 'rational'):
-        assert to_python(getattr(add, name)).endswith('.'+name)
+    for name in ('exact', 'rational'): assert to_python(getattr(add, name)).endswith('.'+name)
 
 
 def test_load(tmp_path, monkeypatch):
@@ -490,8 +489,7 @@ def test_function_trains_and_binding():
     mean = plus.reduce.divide.tally
     teq(mean(values).py, 3.)
     assert sqrt(plus.reduce / tally)(values).py == pytest.approx(3.**.5)
-    for chain, source in ((mean.sqrt, '+/÷≢√'), (subtract.divide.left, '-÷⊣')):
-        teq(chain(2., 3.).py, bpl.fn(source)(2., 3.).py)
+    for chain, source in ((mean.sqrt, '+/÷≢√'), (subtract.divide.left, '-÷⊣')): teq(chain(2., 3.).py, bpl.fn(source)(2., 3.).py)
     teq(plus.reduce.divi.tall(values).py, 3.)
     teq(basedpl.conj(2).py, 2)
     teq((divide | 2)(6.).py, 3.)
@@ -603,8 +601,7 @@ def test_names():
     teq(reshape([4], v).names, (None,))
     teq(add.scan(v).names, ('city',))
     bpl(V=v)
-    for code, names in [('2#V', ('city',)), ('1↕V', (None, None)), ('⊢⌺1 V', (None, None)), ('V,V', ('city',))]:
-        teq(bpl(code).names, names)
+    for code, names in [('2#V', ('city',)), ('1↕V', (None, None)), ('⊢⌺1 V', (None, None)), ('V,V', ('city',))]: teq(bpl(code).names, names)
     with pytest.raises(ValueError): Array(data, names=('city', 'city'))
     with pytest.raises(ValueError): Array(data, names=('city',))
 

@@ -85,14 +85,14 @@ def _dataframe(raw):
     axes = [_axes(c) for c in columns if isinstance(c, _Array) or isinstance(c, dict) and 'shape' in c]
     if columns and len(axes) == len(columns) and all(len(s) == 1 and s[0] == axes[0][0][0] for s,_,_ in axes):
         _, (keys,), (name,) = _axes(raw)
-        frame = pd.DataFrame({label: pd.Series(_value(c, as_array=True), index=pd.Index(labelled(s[0], k[0]), name=n[0])) for label, c, (s, k, n) in zip(labelled(len(columns), keys), columns, axes)})
+        frame = pd.DataFrame({label: pd.Series(_value(c, as_array=True), index=pd.Index(labelled(s[0], k[0]), name=n[0]))
+            for label, c, (s, k, n) in zip(labelled(len(columns), keys), columns, axes)})
         frame.columns.name = name
         return frame
     data = _value(raw, as_array=True)
     shape, keys, names = _axes(raw)
     labels = [labelled(n, k) for n,k in zip(shape, keys)]
-    if len(shape) < 2:
-        return pd.DataFrame(data.reshape(-1, 1), index=pd.Index(labels[0], name=names[0]) if labels else [0], columns=[0])
+    if len(shape) < 2: return pd.DataFrame(data.reshape(-1, 1), index=pd.Index(labels[0], name=names[0]) if labels else [0], columns=[0])
     rows = pd.Index(labels[0], name=names[0]) if len(shape) == 2 else pd.MultiIndex.from_product(labels[:-1], names=names[:-1])
     return pd.DataFrame(data.reshape(math.prod(shape[:-1]), shape[-1]), index=rows, columns=pd.Index(labels[-1], name=names[-1]))
 
@@ -195,8 +195,7 @@ class Array(_Operators):
         self._classify()
     def _classify(self):
         "Classify built-in array wrappers without changing user-defined subclasses."
-        if type(self) in (Array, FunctionArray):
-            self.__class__ = FunctionArray if self._inner.holds_functions else Array
+        if type(self) in (Array, FunctionArray): self.__class__ = FunctionArray if self._inner.holds_functions else Array
     @property
     def shape(self): return tuple(self._inner.shape)
     @property

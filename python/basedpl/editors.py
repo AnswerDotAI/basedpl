@@ -17,25 +17,25 @@ KEY_NAMES = {char: f'Shift-{label}' for char, label in keyboards.SHIFT_KEYS.item
 FONT, MENLO_BOLD, PURPLE = '/System/Library/Fonts/Menlo.ttc', 1, (61, 31, 107)
 
 # Each highlight class: the Kate style that colours it in every highlighter, the BPL symbol kind it covers, and the script characters it adds.
-CLASSES = {'Function': ('dsFunction', 'function', ''), 'MonadicOperator': ('dsOperator', 'monadic-operator', _superscripts),
-           'DyadicOperator': ('dsExtension', 'dyadic-operator', ''), 'Argument': ('dsVariable', 'argument', ''), 'Keyword': ('dsKeyword', 'syntax', _subscripts)}
+CLASSES = dict(Function=('dsFunction', 'function', ''), MonadicOperator=('dsOperator', 'monadic-operator', _superscripts),
+    DyadicOperator=('dsExtension', 'dyadic-operator', ''), Argument=('dsVariable', 'argument', ''), Keyword=('dsKeyword', 'syntax', _subscripts))
 # The characters each class colours in each language. The Dyalog APL and BQN tables serve the comparison page.
 SPELLINGS = {s['glyph']: ''.join(dict.fromkeys(s['glyph'] + ''.join(s['hanzi']))) for s in symbols}
 DOLLARS = {name: ''.join(dict.fromkeys(''.join(hanzi))) for name, hanzi in _dollars}
 BPL = {cls: ''.join(s['glyph'] for s in symbols if s['kind'] == kind) + scripts for cls, (_, kind, scripts) in CLASSES.items()}
 HANZI = {cls: ''.join(SPELLINGS[s['glyph']][1:] for s in symbols if s['kind'] == kind) for cls, (_, kind, _) in CLASSES.items()}
-TOKEN_PATTERNS = {'System': r'•[A-Za-z_∆⍙][A-Za-z0-9_∆⍙]*', 'Empty': r'⍬{mark}?', 'Mark': r'{mark}',
-                  'Number': r'(?:¯?∞|¯?(\d+(\.\d+)?|\.\d+)([eEₑ]¯?\d+)?([jJⱼ]¯?(\d+(\.\d+)?|\.\d+)([eEₑ]¯?\d+)?|[rᵣ]¯?\d+)?){mark}?|[ₑⱼᵣ]'}
-DYALOG = {'Function': '+-×÷⌈⌊|*⍟○!?~∧∨⍲⍱<≤=≥>≠≡≢⍴,⍪⌽⊖⍉↑↓⊂⊃⊆⊇⌷⍋⍒⊤⊥⍳⍸∊⍷∪∩⊣⊢⍎⍕⌹', 'MonadicOperator': r'¨⍨/⌿\⍀⌸&⌶',
-          'DyadicOperator': '∘⍤⍥⍣⍠⌺@.⍛', 'Argument': '⍺⍵∇', 'Keyword': '←→⋄:⎕⍞'}
-BQN = {'Function': '+-×÷⋆√⌊⌈|¬∧∨<>≠=≤≥≡≢⊣⊢⥊∾≍⋈↑↓↕«»⌽⍉/⍋⍒⊏⊑⊐⊒∊⍷⊔!', 'MonadicOperator': '˙˜˘¨⌜⁼´˝`',
-       'DyadicOperator': '∘○⊸⟜⌾⊘◶⎉⚇⍟⎊', 'Argument': '𝕨𝕩𝕗𝕘𝕤𝕣𝕎𝕏𝔽𝔾𝕊', 'Keyword': '←↩⇐⋄,‿·?:;'}
+TOKEN_PATTERNS = dict(System=r'•[A-Za-z_∆⍙][A-Za-z0-9_∆⍙]*', Empty=r'⍬{mark}?', Mark=r'{mark}',
+    Number=r'(?:¯?∞|¯?(\d+(\.\d+)?|\.\d+)([eEₑ]¯?\d+)?([jJⱼ]¯?(\d+(\.\d+)?|\.\d+)([eEₑ]¯?\d+)?|[rᵣ]¯?\d+)?){mark}?|[ₑⱼᵣ]')
+DYALOG = dict(Function='+-×÷⌈⌊|*⍟○!?~∧∨⍲⍱<≤=≥>≠≡≢⍴,⍪⌽⊖⍉↑↓⊂⊃⊆⊇⌷⍋⍒⊤⊥⍳⍸∊⍷∪∩⊣⊢⍎⍕⌹', MonadicOperator=r'¨⍨/⌿\⍀⌸&⌶',
+    DyadicOperator='∘⍤⍥⍣⍠⌺@.⍛', Argument='⍺⍵∇', Keyword='←→⋄:⎕⍞')
+BQN = dict(Function='+-×÷⋆√⌊⌈|¬∧∨<>≠=≤≥≡≢⊣⊢⥊∾≍⋈↑↓↕«»⌽⍉/⍋⍒⊏⊑⊐⊒∊⍷⊔!', MonadicOperator='˙˜˘¨⌜⁼´˝`',
+    DyadicOperator='∘○⊸⟜⌾⊘◶⎉⚇⍟⎊', Argument='𝕨𝕩𝕗𝕘𝕤𝕣𝕎𝕏𝔽𝔾𝕊', Keyword='←↩⇐⋄,‿·?:;')
 HIGHLIGHTERS = {Path('ship/bpl.xml'): BPL, Path('ship/dyalog.xml'): DYALOG, Path('ship/bqn.xml'): BQN}
 TEXTMATE = GENERATED.parent
 SCOPES = {'Normal Text': 'source.bpl', 'Name': 'variable.other.bpl', 'Comment': 'comment.line.bpl', 'String': 'string.quoted.double.bpl',
-          'Char': 'string.quoted.single.bpl', 'Number': 'constant.numeric.bpl',
-          'Function': 'support.function.bpl', 'MonadicOperator': 'keyword.operator.monadic.bpl',
-          'DyadicOperator': 'keyword.operator.dyadic.bpl', 'Argument': 'variable.parameter.bpl', 'Keyword': 'keyword.control.bpl'}
+    'Char': 'string.quoted.single.bpl', 'Number': 'constant.numeric.bpl',
+    'Function': 'support.function.bpl', 'MonadicOperator': 'keyword.operator.monadic.bpl',
+    'DyadicOperator': 'keyword.operator.dyadic.bpl', 'Argument': 'variable.parameter.bpl', 'Keyword': 'keyword.control.bpl'}
 
 
 def _replace(text, pattern, line):
@@ -61,10 +61,9 @@ def token_patterns(spellings, hanzi=False):
         .replace(r'\.', '[' + spellings['.'] + ']').format(mark=marks) for cls, pattern in TOKEN_PATTERNS.items()}
     if hanzi:
         dollar_num = f"[{''.join(DOLLARS[k] for k in ('$t', '$f'))}]|[{''.join(DOLLARS[k] for k in ('$n', '$m'))}]{fmarks}?"
-        dollars = {'DollarNumber': dollar_num, 'DollarString': f"[{''.join(DOLLARS[k] for k in ('$a', '$d'))}]",
-            'DollarError': f"[{DOLLARS['$e']}]"}
-    else:
-        dollars = {'DollarNumber': rf'\$[tf]|\$[nm]{fmarks}?', 'DollarString': r'\$[ad]', 'DollarError': r'\$e'}
+        dollars = dict(DollarNumber=dollar_num, DollarString=f"[{''.join(DOLLARS[k] for k in ('$a', '$d'))}]",
+            DollarError=f"[{DOLLARS['$e']}]")
+    else: dollars = dict(DollarNumber=rf'\$[tf]|\$[nm]{fmarks}?', DollarString=r'\$[ad]', DollarError=r'\$e')
     extra = ''.join(DOLLARS.values()) if hanzi else ''
     name = r'[^\s\p{Cc}0-9' + re.escape(''.join(spellings.values()) + extra + _superscripts + _subscripts + ''.join(glyph for glyph, _ in _number_marks) + r'''()[]{}'";$_ₑⱼᵣ''') + ']'
     return patterns | dollars | {'Name': rf'(?:_\d+|_\S|_|{name})+'}
@@ -143,9 +142,9 @@ def textmate(xml, language='bpl', base=None):
         context = contexts[target]
         if context.get('lineEndContext') != '#pop': raise ValueError(f'{target} must end at the line boundary')
         pops = [r for r in context if r.get('context') == '#pop']
-        result = {'begin': pattern(rule), 'beginCaptures': {'0': {'name': scope}},
-                  'end': '|'.join([*(pattern(r) for r in pops), '$']), 'contentName': SCOPES[context.get('attribute')],
-                  'patterns': [convert(r) for r in context if r not in pops], 'applyEndPatternLast': True}
+        result = dict(begin=pattern(rule), beginCaptures={'0': {'name': scope}},
+            end='|'.join([*(pattern(r) for r in pops), '$']), contentName=SCOPES[context.get('attribute')],
+            patterns=[convert(r) for r in context if r not in pops], applyEndPatternLast=True)
         if pops: result['endCaptures'] = {'0': {'name': SCOPES[pops[0].get('attribute')]}}
         return result
     return dict(name=language, displayName='BPL (Hanzi)' if language == 'hpl' else 'BPL', scopeName='source.' + language,
@@ -199,8 +198,7 @@ def hanzi(s):
 
 def ranks(s):
     "The ranks of glyph row `s` from `basedpl.symbols`, such as ``Ranks: `1` monadic, `1 0` dyadic``. Only functions have ranks."
-    forms = [f"`{s['monad_rank']}` monadic" if s['monad_rank'] else '',
-             f"`{s['dyad_ranks']}` dyadic" if s['dyad_ranks'] else '']
+    forms = [f"`{s['monad_rank']}` monadic" if s['monad_rank'] else '', f"`{s['dyad_ranks']}` dyadic" if s['dyad_ranks'] else '']
     return 'Ranks: ' + ', '.join(filter(None, forms)) if any(forms) else ''
 
 
@@ -264,8 +262,7 @@ def write():
     keyboards.write_changed(Path('ship/hpl.xml'), hanzi)
     for lang, xml in [('bpl', base), ('hpl', hanzi)]:
         grammar = json.dumps(textmate(xml, lang, base), ensure_ascii=False, indent=2) + '\n'
-        for folder in [TEXTMATE, JETBRAINS/'BPL.tmbundle/Syntaxes']:
-            keyboards.write_changed(folder/f'{lang}.tmLanguage.json', grammar)
+        for folder in [TEXTMATE, JETBRAINS/'BPL.tmbundle/Syntaxes']: keyboards.write_changed(folder/f'{lang}.tmLanguage.json', grammar)
     browser()
     keyboards.write_changed(JETBRAINS/'BPL.xml', jetbrains())
     keyboards.write_changed(VIM, vim(VIM.read_text()))
@@ -283,20 +280,17 @@ def _bpl_rules(hanzi=False):
     dstr = f"{pats['DollarString']}|{bpl_pats['DollarString']}" if hanzi else pats['DollarString']
     derr = f"{pats['DollarError']}|{bpl_pats['DollarError']}" if hanzi else pats['DollarError']
     return [(r'[⍝注][^\n]*' if hanzi else r'⍝[^\n]*', 'hl-comment'), (r'"(?:""|[^"\n])*"?', 'hl-string'), (r"'.?'", 'hl-character'),
-        (pats['Name'], 'hl-name'), (pats['System'], 'hl-function'), (f"{pats['Number']}|{pats['Empty']}|{dnum}", 'hl-number'),
-        (dstr, 'hl-string'), (derr, 'hl-name'), (r'(?<=[\])])' + pats['Mark'], 'hl-number'),
-        (_char_pat(glyphs['Function']), 'hl-function'), (pats['Mark'] + '|' + _char_pat(glyphs['MonadicOperator']), 'hl-operator'),
-        (_char_pat(glyphs['DyadicOperator']), 'hl-operator'), (_char_pat(glyphs['Argument']), 'hl-variable'),
-        (_char_pat(glyphs['Keyword']), 'hl-keyword')]
+        (pats['Name'], 'hl-name'), (pats['System'], 'hl-function'), (f"{pats['Number']}|{pats['Empty']}|{dnum}", 'hl-number'), (dstr, 'hl-string'),
+        (derr, 'hl-name'), (r'(?<=[\])])' + pats['Mark'], 'hl-number'), (_char_pat(glyphs['Function']), 'hl-function'),
+        (pats['Mark'] + '|' + _char_pat(glyphs['MonadicOperator']), 'hl-operator'), (_char_pat(glyphs['DyadicOperator']), 'hl-operator'),
+        (_char_pat(glyphs['Argument']), 'hl-variable'), (_char_pat(glyphs['Keyword']), 'hl-keyword')]
 
-_DYALOG_RULES = [(r'⍝[^\n]*', 'hl-comment'), (r"'(?:''|[^'\n])*'?", 'hl-string'),
-    (r'[A-Za-z_∆⍙][A-Za-z0-9_∆⍙]*', None), (r'⎕[A-Za-z]+', 'hl-function-builtin'),
-    (r'¯?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE]¯?\d+)?(?:[jJ]¯?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE]¯?\d+)?)?|⍬', 'hl-number'),
+_DYALOG_RULES = [(r'⍝[^\n]*', 'hl-comment'), (r"'(?:''|[^'\n])*'?", 'hl-string'), (r'[A-Za-z_∆⍙][A-Za-z0-9_∆⍙]*', None),
+    (r'⎕[A-Za-z]+', 'hl-function-builtin'), (r'¯?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE]¯?\d+)?(?:[jJ]¯?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE]¯?\d+)?)?|⍬', 'hl-number'),
     (_char_pat(DYALOG['Function']), 'hl-function'), (_char_pat(DYALOG['MonadicOperator'] + DYALOG['DyadicOperator']), 'hl-operator'),
     (_char_pat(DYALOG['Argument']), 'hl-variable'), (_char_pat(DYALOG['Keyword']), 'hl-keyword')]
 _BQN_RULES = [(r'#[^\n]*', 'hl-comment'), (r'"(?:""|[^"\n])*"?', 'hl-string'), (r"'.'|@", 'hl-character'),
-    (r'[A-Za-z_][A-Za-z0-9_¯π∞]*(?:\.[A-Za-z_][A-Za-z0-9_¯π∞]*)*', None),
-    (r'•[A-Za-z_][A-Za-z0-9_¯π∞]*(?:\.[A-Za-z_][A-Za-z0-9_¯π∞]*)*', 'hl-function-builtin'),
+    (r'[A-Za-z_][A-Za-z0-9_¯π∞]*(?:\.[A-Za-z_][A-Za-z0-9_¯π∞]*)*', None), (r'•[A-Za-z_][A-Za-z0-9_¯π∞]*(?:\.[A-Za-z_][A-Za-z0-9_¯π∞]*)*', 'hl-function-builtin'),
     (r'¯?(?:∞|π|\d+(?:\.\d+)?(?:[eE]¯?\d+)?)(?:i¯?(?:∞|π|\d+(?:\.\d+)?(?:[eE]¯?\d+)?))?', 'hl-number'),
     (_char_pat(BQN['Function']), 'hl-function'), (_char_pat(BQN['MonadicOperator'] + BQN['DyadicOperator']), 'hl-operator'),
     (_char_pat(BQN['Argument']), 'hl-variable'), (_char_pat(BQN['Keyword']), 'hl-keyword')]

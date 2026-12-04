@@ -172,7 +172,9 @@ class Worker:
 
     def close(self):
         "Stop and reap the worker without waiting on pipes inherited by its descendants. Reader threads close their streams when their writers end."
-        if self.process.poll() is None: self.process.kill(); self.process.wait()
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
         self.process.stdin.close()
 
     def __enter__(self): return self

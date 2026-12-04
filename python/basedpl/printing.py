@@ -17,7 +17,7 @@ def _method(glyph, dyad):
     name, monad, dyadic = _operator_names[glyph]
     return (name if monad != dyadic else monad) if dyad is None else dyadic if dyad else monad
 _infix = {'+': ('+', 20), '-': ('-', 20), '×': ('*', 30), '÷': ('/', 30),
-          '=': ('==', 10), '≠': ('!=', 10), '<': ('<', 10), '≤': ('<=', 10), '>': ('>', 10), '≥': ('>=', 10)}
+    '=': ('==', 10), '≠': ('!=', 10), '<': ('<', 10), '≤': ('<=', 10), '>': ('>', 10), '≥': ('>=', 10)}
 
 def _apl(f): return f'fn({dumps(repr(f), ensure_ascii=False)})'
 
@@ -99,8 +99,7 @@ class _Printer:
         if kind == '↣' and not af: return f'{r(a, context=16)} | {r(b, True, 16)}', 15
         if kind == '↢' and not bf:
             operand = a.parts()
-            if operand and not operand[1] and _names.get(operand[0], ('', '', ''))[2]:
-                return f'{r(a, True, 100)}({r(b)})', 100
+            if operand and not operand[1] and _names.get(operand[0], ('', '', ''))[2]: return f'{r(a, True, 100)}({r(b)})', 100
             return f'{r(a, True, 100)}.after({r(b)})', 100
         if kind == '.': return f'{r(a, True, 31)} @ {r(b, True, 31)}', 30
         if kind == '⍣':
@@ -109,7 +108,7 @@ class _Printer:
             if raw.get('shape') == [1] and isinstance(raw['data'][0], _Function): return f'{r(a, dyad, 100)}.power([{r(raw["data"][0], True)}])', 100
             return f'{r(a, dyad, 41)} ** {r(b)}', 40
         valences = {'⍤': (dyad, dyad), '∘': (False, dyad), '⍥': (dyad, False), '↣': (False, True), '↢': (True, False),
- '⊘': (False, True), '@': (dyad, False), '⌺': (True, False), '⍚': (dyad, False)}
+            '⊘': (False, True), '@': (dyad, False), '⌺': (True, False), '⍚': (dyad, False)}
         if kind in valences and af:
             av, bv = valences[kind]
             return f'{r(a, av, 100)}.{_method(kind, dyad)}({r(b, bv)})', 100

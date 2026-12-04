@@ -13,7 +13,7 @@ def test_windows_layers_and_dead_keys():
         assert 'WCH_DEAD' in rows[vk]
         assert f'0x{terminator}' in main.split('{' + vk + ',')[1].splitlines()[1]
     transitions = {(int(k, 16), int(prefix, 16)): int(result, 16)
-                   for k, prefix, result in re.findall(r'DEADTRANS\(0x(\w+), 0x(\w+), 0x(\w+), 0\)', dead)}
+        for k, prefix, result in re.findall(r'DEADTRANS\(0x(\w+), 0x(\w+), 0x(\w+), 0\)', dead)}
     assert transitions[ord('g'), ord('⍭')] == ord('⍒')
     assert transitions[ord('⍭'), ord('⍭')] == ord('⍭')
     assert transitions[ord(' '), ord('○')] == ord('○')

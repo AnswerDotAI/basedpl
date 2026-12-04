@@ -14,8 +14,8 @@ def test_terminal_symbol_entry_and_exit(tmp_path):
     termios.tcsetwinsize(slave, (24, 100))
     # The pty is bpl's controlling terminal, as a shell's is, so Ctrl-C during an evaluation sends SIGINT.
     child = subprocess.Popen(['bpl'], stdin=slave, stdout=slave, stderr=slave,
-                             env={**os.environ, 'TERM': 'xterm-256color', 'HOME': str(tmp_path/'unused-home'), 'XDG_CONFIG_HOME': str(history.parent.parent)},
-                             start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        env={**os.environ, 'TERM': 'xterm-256color', 'HOME': str(tmp_path/'unused-home'), 'XDG_CONFIG_HOME': str(history.parent.parent)},
+        start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
     os.close(slave)
     pending = b''
 

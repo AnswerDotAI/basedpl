@@ -39,8 +39,8 @@ async def kernel_story():
             result = await complete(code)
             assert (result['cursor_start'], result['cursor_end'], result['matches']) == (start, len(code), matches)
         # Backtick names match by name or prefix, in any case, with every name ranked alike. Of tied names, one that prefixes all the others wins.
-        names = {'io': '⎕', 'iot': 'ι', 'RHO': 'ρ', 'exponent': '*', 'power': '⍣', 'scan': '\\', 'scanfirst': '⍀', 'alpha': 'α', 'alphaunderbar': '⍶',
-                 'omegaunderbar': '⍹', 'replicate': '#', 'om': 'ω', 'omu': '⍹', 'sca': '\\', 'larr': '←', 'leftarr': '←', 'grup': '⍋'}
+        names = dict(io='⎕', iot='ι', RHO='ρ', exponent='*', power='⍣', scan='\\', scanfirst='⍀', alpha='α', alphaunderbar='⍶',
+            omegaunderbar='⍹', replicate='#', om='ω', omu='⍹', sca='\\', larr='←', leftarr='←', grup='⍋')
         for name, glyph in names.items(): assert (await complete('`' + name))['matches'] == [glyph], name
         for s in symbols:
             for word in filter(None, [s['name'], s['monad'], s['dyad']]):

@@ -126,8 +126,7 @@ def _operator(name, glyph, dyadic, valence):
     if dyadic: return property(lambda self: _build(glyph, self, _HOLE, valence=self._valence if glyph == '⍠' else valence))
     return property(lambda self: _build(glyph, self, valence=valence))
 for _name, _spec in _operators.items(): setattr(_Combinators, _name, _operator(_name, *_spec))
-for _name in _marks.values():
-    setattr(Array, _name, property(lambda self, name=_name: getattr(bpl.same, name)(self)))
+for _name in _marks.values(): setattr(Array, _name, property(lambda self, name=_name: getattr(bpl.same, name)(self)))
 
 _builtins = {}
 for _spelling, _name, *_forms in _builtin_names:
