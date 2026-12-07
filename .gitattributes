@@ -1,1 +1,3 @@
 *.bpl linguist-language=APL
+catalogue.inc -diff
+language.js -diff

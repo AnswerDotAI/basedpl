@@ -52,13 +52,13 @@ macro_rules! detail_label {
     (label) => { true };
 }
 macro_rules! details {
-    ($($variant:ident, $table:ident, $name:literal { $($field:ident: $ty:ty => $kind:ident $(($value:expr))? $(@$label:ident)?),* };)+) => {
-        #[cfg_attr(web, expect(dead_code, reason = "shared report schema retains native-JIT compile rows"))]
-        pub(crate) enum Detail { $($variant { $($field: $ty),* }),+ }
+    ($($(#[$attr:meta])* $variant:ident, $table:ident, $name:literal { $($field:ident: $ty:ty => $kind:ident $(($value:expr))? $(@$label:ident)?),* };)+) => {
+        pub(crate) enum Detail { $($(#[$attr])* $variant { $($field: $ty),* }),+ }
+        // Reports have the same columns even on targets that cannot emit a row.
         $(const $table: Table = ($name, &[$((stringify!($field), Column::$kind)),*]);)+
         impl Detail {
             pub(crate) fn event(self) -> Event {
-                match self { $(Self::$variant { $($field),* } => Event::Row {
+                match self { $($(#[$attr])* Self::$variant { $($field),* } => Event::Row {
                     table: &$table,
                     fields: vec![$(Field::$kind(detail_value!($field $(, $value)?).into())),*],
                     label: [$(detail_label!($($label)?)),*].into_iter().position(|label| label),
@@ -76,6 +76,7 @@ details! {
     Fallback, FALLBACKS, "fallbacks" { reason: String => Text @label, items: usize => Count };
     Accumulation, ACCUMULATIONS, "accumulations" { items: usize => Count, size: usize => Count, path: &'static str => Text };
     Mixed, MIXED, "mixed" { code: String => Text @label, line: usize => Count, column: usize => Count, target: &'static str => Text, written: &'static str => Text, items: usize => Count };
+    #[cfg(native_jit)]
     Compile, COMPILES, "compiles" { glyphs: String => Text, microseconds: usize => Count };
     Itemwise, ITEMWISE, "itemwise" { function: String => Text, line: usize => Count, column: usize => Count, route: Route => Text(route.name()) @label, items: usize => Count };
 }

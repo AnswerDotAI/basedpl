@@ -31,3 +31,7 @@ Subtracting a number shifts a character by code point. Character differences are
 10-⁻3     ⍝ 7
 -↢3 ⁻ 7   ⍝ 10
 ```
+
+## See also
+
+[Add `+`](plus.md) undoes subtraction of a fixed number. [Decrement `≤`](less-than-or-equal.md) subtracts one.

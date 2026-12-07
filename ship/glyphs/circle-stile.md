@@ -30,3 +30,7 @@ A count array supplies counts for the unrotated axes: one count per column when 
 ```bpl
 1⌽⁻2 3 1   ⍝ 1 2 3
 ```
+
+## See also
+
+[Transpose `⍉`](circle-backslash.md) reverses the order of the axes rather than the items along an axis. [Axis `⍠`](quad-colon.md) selects the axis to reverse or rotate.

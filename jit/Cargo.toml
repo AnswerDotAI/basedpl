@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+description = "Cranelift compilation of BasedPL's typed numerical programs."
+repository = "https://github.com/AnswerDotAI/basedpl"
 
 [lib]
 test = false

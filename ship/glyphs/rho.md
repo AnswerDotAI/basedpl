@@ -47,3 +47,7 @@ The keys of `S` name the result's axes. An unkeyed item leaves its axis unnamed.
 
 - `DOMAIN`: an item of `S` isn't a nonnegative whole number, or, for `ρ⁻`, the shape of `Y` isn't `S`
 - `LIMIT`: the result has too many items
+
+## See also
+
+[Tally `≢`](equal-underbar-slash.md) counts major cells: for a matrix it gives just the number of rows. [Ravel `,`](comma.md) puts all the items in a single vector.

@@ -157,3 +157,7 @@ The search works in floats of the start's width. 32-bit and 16-bit floats comput
 - `LENGTH`: bounds of another shape or other keys, a `bracket` that isn't two numbers, a batched `f` that doesn't return one value for each point, or an `f` that returns another number of residuals at another point
 - `DOMAIN`: a left argument that isn't keyed options, an unknown option or method, an option for another task, such as `lower` with `solve` or `linear` without it, a method for another task, a start or bound that isn't real numbers, a lower bound above its upper bound, an `f` that doesn't return one real number when minimizing, `"brent"` with more than one variable or residual, `"l-bfgs"` with bounds or for an `f` that `∂` can't differentiate, `"differential-evolution"` without finite bounds or with a population below 4, `"levenberg-marquardt"` with a `bracket`, least squares on a linear system whose `f` `∂` can't differentiate, a `precondition` that isn't a function, a `tolerance` that isn't positive, or an `evaluations`, `population` or `seed` that isn't a whole number
 - `UNSUPPORTED`: a point where `f` reaches code that `∂` can't differentiate, during L-BFGS or least squares, as when a predicate picks another body. Option `method` chooses a method that uses only values
+
+## See also
+
+[Derivative `∂`](partial.md) gives the gradient at a point. For a linear system given as a matrix, [Matrix divide `⌹`](domino.md) solves directly from its coefficients.

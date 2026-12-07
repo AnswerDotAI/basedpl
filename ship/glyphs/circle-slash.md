@@ -28,3 +28,7 @@ APL difference: Dyalog has no Valences operator. BQN writes it as `⊘` too.
 ```bpl
 (÷⊘-)⁻4   ⍝ 0.25
 ```
+
+## See also
+
+[Unary `ᵘ`](superscript-u.md) uses the same monad even when given two arguments. [Agenda `⍚`](diamond-underbar.md) chooses the function by a selector rather than by the number of arguments.

@@ -7,7 +7,7 @@ use common::*;
 fn checks_that_change_settings() {
     let checks: [fn(); 11] = [
         mathish_arithmetic, boxed_display_and_function_trees, expression_dissection, threads_give_the_same_results, hanzi_spellings_and_language,
-        leading_prefs_set_how_their_code_reads, highlight_after_a_prefs_header, retained_selection_parameters_survive_data_reads,
+        leading_prefs_set_how_their_code_reads, inspecting_a_prefs_header, retained_selection_parameters_survive_data_reads,
         retained_programs_rebind_block_geometry, recorded_agreements_keep_source_maps, operator_bodies_reuse_consecutive_signatures,
     ];
     for check in checks {
@@ -233,9 +233,19 @@ fn leading_prefs_set_how_their_code_reads() {
     equiv_in(&s, r#"⍎"•prefs [""float"":32] ◇ (•storage 1.5).kind""#, r#""float32""#);
 }
 
-fn highlight_after_a_prefs_header() {
-    let code = "•prefs [\"hanzi_aliases\":$t]\n加1 注 comment";
+fn inspecting_a_prefs_header() {
+    use basedpl::{Source, buffer::FloatWidth, hooks::Numeric, settings};
+    let session = Session::new();
+    let code = "•prefs [\"float\":32 \"hanzi_aliases\":$t]\n1 加 2² 注 comment";
     assert_eq!(basedpl::highlight(code, false).last().map(|(range, class)| (&code[range.clone()], *class)), Some(("注 comment", "comment")));
+    let parsed = session.parse(Source::new("<test>", code)).complete().unwrap();
+    assert_eq!(settings::float_width(), FloatWidth::F64);
+    assert!(!settings::hanzi_aliases());
+    let result = session.eval_parsed(&parsed, EvalOptions::default());
+    assert_eq!(result.value.unwrap().storage_kind(Numeric::current()), "float32");
+    assert!(settings::hanzi_aliases());
+    assert!(session.eval("•prefs [\"float\":16]\n)").error.is_some());
+    assert_eq!(settings::float_width(), FloatWidth::F32);
 }
 
 fn retained_selection_parameters_survive_data_reads() {

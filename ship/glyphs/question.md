@@ -17,3 +17,7 @@ Statements before a predicate run first. After it, a body can run several statem
 ```
 
 `C` must be one truth value (`$t`, `$f`, 1 or 0), or an array holding one. A body that ends after its predicate returns no result. If every predicate fails, the call raises `DOMAIN`. See [Dfns](../dfns.ipynb).
+
+## See also
+
+[Braces `{ }`](braces.md) enclose the bodies of a dfn. An [error guard `::`](error-guard.md) handles an error instead of testing a condition.

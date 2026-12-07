@@ -36,3 +36,7 @@ Each row of `Y` holds the digits of one number, as [Encode](down-tack.md) writes
 ⊥⁻5         ⍝ 1 0 1
 24 60⊥⁻90   ⍝ 1 30
 ```
+
+## See also
+
+[Encode `⊤`](down-tack.md) converts numbers to digits. [Polyval `⌻`](quad-jot.md) evaluates a polynomial with its constant coefficient first.

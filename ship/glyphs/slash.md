@@ -87,3 +87,7 @@ Algebraic reductions such as `+/` can reassociate their operands, as [Accuracy](
 
 - `RANK`: higher-rank axis specification
 - `DOMAIN`: axis vector with repeated or invalid axes, or a subject operand. Replicate with [`#`](hash.md)
+
+## See also
+
+[Reduce first `⌿`](slash-bar.md) folds down the columns of a matrix. [Scan `\`](backslash.md) accumulates from left to right and keeps the running results.

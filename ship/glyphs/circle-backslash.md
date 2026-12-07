@@ -83,3 +83,7 @@ patches←["b":0 "h":["i":1 ∞;"y":3 16] "w":["j":2 ∞;"x":4 16] "c":5]⍉imag
 ```
 
 Splitting or merging drops the keys of the changed axes. A changed axis takes its name from a key in the left argument, and has none without one. Untouched axes keep their keys and names, unless a key renames them. A named `X⍉⁻` doesn't record the original axis order. Inverting it raises a `DOMAIN` error. For a numeric left argument, `⍉` and `⍉⁻` invert each other when each group is a list of pairs with sizes. Under writes back through every form of `⍉` and `⍉⁻`.
+
+## See also
+
+[Reshape `ρ`](rho.md) changes axis lengths while keeping items in ravel order. [Axis `⍠`](quad-colon.md) applies a function along chosen axes without first transposing the array.

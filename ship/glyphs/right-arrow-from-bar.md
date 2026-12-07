@@ -42,3 +42,7 @@ On a vector, `↦` applies to each item, as [Rank](jot-diaeresis.md) does. Resul
 
 - `DOMAIN`: a complex number, a character with a number, or an infinite end
 - `LIMIT`: more items than an array can hold
+
+## See also
+
+[Indices `ι`](iota.md) counts from zero and stops before a positive limit. `↦` includes the endpoint when a whole step reaches it.

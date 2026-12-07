@@ -18,3 +18,7 @@ Both arguments are evaluated.
 ```bpl
 3⊢⁻5   ⍝ 5
 ```
+
+## See also
+
+[Left `⊣`](left-tack.md) returns the other argument in a dyadic call. [Unary `ᵘ`](superscript-u.md) calls a function on the right argument alone.

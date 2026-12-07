@@ -25,8 +25,6 @@ Unit `B`: residues. Vector `B`: a new last axis of digits. The result's shape is
 2 2 2⊤3 5          ⍝ [0 1 1◇1 0 1]
 ```
 
-See [Decode](up-tack.md).
-
 ## Inverse
 
 `⊤⁻` is `⊥`.
@@ -35,3 +33,7 @@ See [Decode](up-tack.md).
 ⊤⁻1 0 1       ⍝ 5
 24 60⊤⁻1 30   ⍝ 90
 ```
+
+## See also
+
+[Binary decode / Decode `⊥`](up-tack.md) converts digits back to numbers. With a single base, Encode gives the [residue `|`](stile.md).

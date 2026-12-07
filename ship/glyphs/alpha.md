@@ -14,3 +14,7 @@ Argument. Keys: `Alt-a`. Hanzi: `甲`
 {α←2 ◇ α×ω}3       ⍝ 6
 4{α←2 ◇ α×ω}3      ⍝ 12
 ```
+
+## See also
+
+[Right argument `ω`](omega.md) is present in both monadic and dyadic calls. [Left operand `⍶`](alpha-underbar.md) is the function or subject to the left of a defined operator.

@@ -48,3 +48,7 @@ Derivative coefficients: `1↓C×ι≢C`. Integral: `K,C÷↦≢C`. See [Derivat
 
 - `LENGTH`: wrong coordinate count
 - `DOMAIN`: nonnumeric data, invalid conversion exponents or failed root solve
+
+## See also
+
+[Decode `⊥`](up-tack.md) evaluates coefficients in the opposite order, highest degree first. [Optimize `⇄`](right-left-arrows.md) can find a root of a function given a starting point.

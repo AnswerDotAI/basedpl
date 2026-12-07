@@ -22,3 +22,7 @@ Bounds are nonnegative whole numbers; `M≤N`. Exact arguments give exact intege
 ```bpl
 •prefs ["seed":42] ◇ a←¿6 6 6 ◇ •prefs ["seed":42] ◇ a≡¿6 6 6    ⍝ $t
 ```
+
+## See also
+
+[Indices `ι`](iota.md) lists the positions from which a positive integer roll or a deal draws. [Index `⌷`](squad.md) uses the drawn positions to sample actual items.

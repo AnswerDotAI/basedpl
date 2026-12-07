@@ -22,8 +22,6 @@ The [hook](../terms.md#term-hook) `f↢g Y` is `Y f(g Y)`. The left argument of 
 y←3 ◇ -↢10 y       ⍝ ¯7
 ```
 
-See [Before](right-tail-arrow.md), [Atop / Rank](jot-diaeresis.md) and [Over](circle-diaeresis.md).
-
 ## Inverse
 
 With an array operand, `(f↢X)⁻Y` inverts `f` with `X` fixed on the right. With two functions, `X(f↢g)⁻Y` inverts `f` with `X` fixed, then applies `g⁻`. The hook `(×↢*)⁻` gives the Lambert W function.
@@ -32,3 +30,7 @@ With an array operand, `(f↢X)⁻Y` inverts `f` with `X` fixed on the right. Wi
 -↢3 ⁻ 7   ⍝ 10
 ×↢* ⁻ 1   ⍝ 0.567143290409784
 ```
+
+## See also
+
+[Before `↣`](right-tail-arrow.md) transforms or binds the left argument. [Over `⍥`](circle-diaeresis.md) transforms both arguments. [Atop `∘`](jot.md) calls `f` on the result of `g`.

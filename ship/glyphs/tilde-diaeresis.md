@@ -28,3 +28,7 @@ A subject operand makes a constant function: `A⍨Y` and `X A⍨Y` return `A`.
 +⍨⁻10   ⍝ 5
 ×⍨⁻9    ⍝ 3
 ```
+
+## See also
+
+[Unary `ᵘ`](superscript-u.md) drops the left argument instead of swapping the arguments. [Before `↣`](right-tail-arrow.md) binds the left argument and [After `↢`](left-tail-arrow.md) the right.

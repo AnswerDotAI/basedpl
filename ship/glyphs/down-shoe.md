@@ -22,3 +22,7 @@ Function. Keys: `Alt-v`. Hanzi: `并/独` (`併/獨`). Ranks: `∞` monadic, `�
 
 - `RANK`: `X` is a scalar, or the set operation would compare cells of different ranks
 - `LENGTH`: the major cells of `X` and `Y` differ in shape
+
+## See also
+
+[Unique mask `≠`](not-equals.md) marks the first occurrence of each major cell. [Intersection `∩`](up-shoe.md) keeps the cells present in both arguments.

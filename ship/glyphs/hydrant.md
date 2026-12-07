@@ -36,3 +36,7 @@ T←["a":1] ◇ T⍎"a←5 ◇ a+1"      ⍝ 6
 ## Errors
 
 - `DOMAIN`: `T` has no keys on its first axis
+
+## See also
+
+Use [dot `.`](dot.md) to evaluate `T.(expr)` without putting the expression in a string. [Format `⍕`](thorn.md) gives display text rather than source to execute.

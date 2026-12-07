@@ -7,7 +7,6 @@ Dyadic operator. Keys: `Alt-t`. Hanzi: `承`
 ```bpl
 2 -∘+ 3            ⍝ ¯5
 ```
-See [Rank](jot-diaeresis.md) for applying a function to cells of a chosen rank.
 
 ## Inverse
 
@@ -16,3 +15,7 @@ See [Rank](jot-diaeresis.md) for applying a function to cells of a chosen rank.
 ```bpl
 (-∘÷)⁻¯0.5   ⍝ 2
 ```
+
+## See also
+
+A [two-function train `(f g)`](parentheses.md) also forms an atop. [Over `⍥`](circle-diaeresis.md) applies `g` to both arguments before `f`. Use [Rank `⍤`](jot-diaeresis.md) to apply a function to cells of a chosen rank.

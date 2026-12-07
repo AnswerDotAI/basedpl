@@ -7,3 +7,7 @@ Inside an operator [dfn](../dfns.ipynb), `⍢` is the operator itself. Apply `�
 ```bpl
 op←{ω=0?0;≥⍶⍢≤ω} ◇ +op 3 ⍝ 3
 ```
+
+## See also
+
+[Recursion `∇`](del.md) calls the derived function again with its current operands. Use `⍢` to supply different operands.

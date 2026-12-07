@@ -2,7 +2,7 @@
 //!
 //! RM's reads bind each operand's geometry and actual storage type; its kernels read at their computing type and write final slots through the shared output writer. A comparison writes Booleans when stored or folded, and may write 1 and 0 at a later float step's type when only such steps read it. Explicit language conversions use RM's floored/tolerant conversion, distinct from input preparation.
 //!
-//! A stage's steps fall into parts (`Part`): runs of steps whose formulas' recipes record as machine operations giving their kernels' results exactly (`recorded`), each at least two steps long or the whole stage, and the steps around them. A compiled part's kernel computes its steps for a run in one call, in registers. It reads the run's inputs where the driver places them, the stage's atoms as arguments and earlier parts' buffers, and writes each value that leaves the part: to its buffer, its output, the value's slots or the block that the fold reads. The steps around compiled parts run on their precompiled kernels, and so does every step where the stage doesn't compile. A stage compiles all its parts or none. The browser build compiles nothing.
+//! A stage's steps fall into parts (`Part`): runs of steps whose formulas' recipes record as machine operations giving their kernels' results exactly (`recorded`), each at least two steps long or the whole stage, and the steps around them. A compiled part's kernel computes its steps for a run in one call, in registers. It reads the run's inputs where the driver places them, the stage's atoms as arguments and earlier parts' buffers, and writes each value that leaves the part: to its buffer, its output, the value's slots or the block that the fold reads. The steps around compiled parts run on their precompiled kernels, and so does every step where the stage doesn't compile. A stage compiles all its parts or none. Targets without native JIT compile nothing.
 //!
 //! The stage reads each array made outside it through its saved mapping without making the copy. Compiled runs end at repeats of at least the sizes' `run` items, unless a compiled part reads each repeat's item from a table (`Reading::Tabled`). Native kernels split their own reads. A cycle shorter than a block reads from its period, written out once. A map that walks entries for each cycle, as a broadcast of a transposed read does, reads one cycle, which the stage gathers once each time it runs. A map whose reads copy most blocks (`Mapping::copies`) copies each run into a buffer. Ranges of whole blocks split across threads. A stage with a fold folds each block's items while they're in the cache, in the pieces that its kernel's fold takes (`Kernel::fold_pieces`).
 
@@ -17,7 +17,7 @@ use rustymath::{
     layout::strides, operation::{Kernel, Settings}, parallel::{self, Slots}, reduce, tolerant::Tolerance
 };
 use std::{borrow::Cow, ops::Range};
-#[cfg(not(web))] use {crate::jit, rustymath::buffer::View, std::sync::{Arc, OnceLock, atomic::Ordering::Relaxed}};
+#[cfg(native_jit)] use {crate::jit, rustymath::buffer::View, std::sync::{Arc, OnceLock, atomic::Ordering::Relaxed}};
 
 /// Runs `$body` with `$t` bound to the item type of `$dtype`, a type that a stage holds (`readable`).
 macro_rules! with_item {
@@ -37,42 +37,42 @@ macro_rules! with_item {
 
 mod grouping;
 mod items;
-#[cfg(not(web))] mod record;
+#[cfg(native_jit)] mod record;
 pub(crate) use grouping::*;
 use items::*;
-#[cfg(not(web))] use record::*;
+#[cfg(native_jit)] use record::*;
 
 /// The most arrays or stored values that a compiled part takes. A run passes them to the kernel in fixed arrays on its stack.
-#[cfg(not(web))] const MOST: usize = 16;
+#[cfg(native_jit)] const MOST: usize = 16;
 /// The most scalar slots that a compiled part takes: its scalars and strides, two for runs, then its constants (`jit::Kernel::constants`).
-#[cfg(not(web))] const SCALARS: usize = 64;
+#[cfg(native_jit)] const SCALARS: usize = 64;
 
 /// The fewest items of a run, and the largest stride in items, at which a compiled part reads an input run by run in place of a copy (`Reading::Tabled`). Starting each run costs the kernel a few instructions, and reads far apart miss the cache, where the copy reads the source in blocks. Where the stage's fold has a kernel that folds floats, a run must also hold one item for each of its running totals, 32 (`jit::Kernel::totals`). A shorter run never reaches the loop that steps them all, and its chain of steps of one vector of totals reads slower than the copy. On this Mac on 27 October 2026, `+/,2×a+⊗b`, where `a` repeats over `b`'s f64 items, cost 360 and 351 ps an item from the table for repeats of 16 and 24 against 342 and 305 through the copy, and 153 against 280 for repeats of 32, and rows of 16 and 24 items in `+/,2×[0 1]↓m` cost 319 and 317 against 214 and 210. Without the fold, the table is faster from 16 items: `2×a+⊗b` cost 228 and 203 against 351 and 297 through the copy, and rows of 16 and 32 bytes in `2ₓ₁×[0 1]↓u` cost 72 against 154 and 107. `2×⍉t` with rows of 64 f64 items cost 8.96 copies read at their stride against 3.81 through the copy.
-#[cfg(not(web))] const RUNS: usize = 16;
-#[cfg(not(web))] const STRIDE: usize = 16;
+#[cfg(native_jit)] const RUNS: usize = 16;
+#[cfg(native_jit)] const STRIDE: usize = 16;
 
 /// The items at which a block stage compiles its parts on its first run. A kernel that ran before compiles on any run (`Blocks::compiles`), so this size decides only a stage's first run. On this Mac on 27 October 2026, compiling a stage took about 0.24 ms for elementwise steps, 0.6 ms with a fold and 0.9 to 1.5 ms for a comparison, and a process's first compile took about 0.2 ms more. Compiled, a two-step stage of 2²⁰ f64 items saved about 0.08 to 0.1 ns an item, on one thread and on the default threads alike, so a stage of about 3 million items repays its compile. A longer chain repays sooner, a fold later, and a comparison much later or never (`meta/stage4-build.md`, choice 5).
-#[cfg(not(web))] const COMPILES_AT: usize = 3 << 20;
+#[cfg(native_jit)] const COMPILES_AT: usize = 3 << 20;
 
 /// Whether a stage of `n` items compiles its parts on its first run (`COMPILES_AT`). A compiled part converts an operand of another type in registers as it reads it.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 pub(crate) fn compiles_on_first_run(n: usize) -> bool { n >= COMPILES_AT }
-/// Whether a stage of `n` items compiles its parts on its first run. The browser build compiles nothing.
-#[cfg(web)]
+/// Whether a stage of `n` items compiles its parts on its first run. Targets without native JIT compile nothing.
+#[cfg(not(native_jit))]
 pub(crate) fn compiles_on_first_run(_: usize) -> bool { false }
 
 /// Actual calls of compiled kernels. The reference harness checks a case with no compiled parts only where a run with them used one.
-#[cfg(not(web))] static COMPILED_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(native_jit)] static COMPILED_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How many compiled kernel calls have run so far.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 pub fn compiled_runs() -> usize { COMPILED_RUNS.load(Relaxed) }
-/// How many compiled kernel calls have run so far. The browser build compiles nothing.
-#[cfg(web)]
+/// How many compiled kernel calls have run so far. Targets without native JIT compile nothing.
+#[cfg(not(native_jit))]
 pub fn compiled_runs() -> usize { 0 }
 
 /// Records an actual machine-code call, not merely a compiled kernel being available.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 fn ran_compiled(items: usize) {
     COMPILED_RUNS.fetch_add(1, Relaxed);
     crate::events::taken(crate::events::routes::Compiled, items);
@@ -100,7 +100,7 @@ impl Input {
 }
 
 /// Whether compiled runs read an input through `map` as one item each: a repeated item, or a repeat of at least `run` items (`Mapping::repeats`), at whose ends the runs split (`reading`). A repeat whose items compiled parts read from a table, as `read` says (`Reading::Tabled`), isn't one item.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 fn one_item(map: &Mapping, read: Reading, run: usize) -> bool {
     !matches!(read, Reading::Tabled) && (matches!(map, Mapping::Single) || map.repeats().is_some_and(|r| r >= run))
 }
@@ -109,8 +109,8 @@ fn one_item(map: &Mapping, read: Reading, run: usize) -> bool {
 pub(crate) struct Blocks {
     n: usize, inputs: Vec<Input>, constants: Vec<usize>, steps: Vec<BlockStep>, stores: Vec<usize>, extra: Vec<usize>, fold: Option<BlockFold>,
     slots: Vec<Option<usize>>, kinds: Vec<DType>, count: usize, size: usize, converted: Option<Vec<[Option<Number>; 3]>>, laid: Laid, direct: ReadPlan,
-    single: ReadPlan, plain: bool, parts: Vec<Part>, glyphs: String, pub(crate) nodes: Vec<usize>, #[cfg(not(web))] folding: Option<Compiling>, #[cfg(not(web))]
-    declines: Vec<&'static str>, #[cfg(not(web))] tables: Vec<Option<(usize, isize, Vec<usize>)>>
+    single: ReadPlan, plain: bool, parts: Vec<Part>, glyphs: String, pub(crate) nodes: Vec<usize>, #[cfg(native_jit)] folding: Option<Compiling>, #[cfg(native_jit)]
+    declines: Vec<&'static str>, #[cfg(native_jit)] tables: Vec<Option<(usize, isize, Vec<usize>)>>
 }
 
 impl std::fmt::Debug for Blocks {
@@ -118,7 +118,7 @@ impl std::fmt::Debug for Blocks {
 }
 
 /// One block-stage step. `op` and `tolerance` feed native JIT lowering; `map` executes precompiled work with its resolved settings. `desc` preserves the published atom, kind and layout independently of the temporary computing dtype (`made`).
-#[cfg_attr(web, expect(dead_code, reason = "op and tolerance are shared-construction metadata for native JIT lowering"))]
+#[cfg_attr(not(native_jit), expect(dead_code, reason = "op and tolerance are shared-construction metadata for native JIT lowering"))]
 struct BlockStep {
     j: usize, op: Op, operands: [Option<Operand>; 3], at: DType, tolerance: Tolerance, booleans: bool, desc: Desc, map: rustymath::operation::Map
 }
@@ -145,12 +145,12 @@ impl BlockStep {
 }
 
 /// What a step computes: a pervasive primitive as its plan plans it, its operand converted to the step's type, or its first operand where its third, a mask, is true and its second where it's false.
-#[cfg_attr(web, expect(dead_code, reason = "Map’s plan is native JIT lowering metadata"))]
+#[cfg_attr(not(native_jit), expect(dead_code, reason = "Map’s plan is native JIT lowering metadata"))]
 enum Op { Map(Pervasive), Convert, Select }
 
 impl Op {
     /// The step's name in `•explain`'s `declined` rows: the name of its primitive's form in the facts table, such as `exponent`.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn name(&self) -> &'static str { match self { Op::Map(plan) => plan.p.facts(plan.dyadic).name, Op::Convert => "conversion", Op::Select => "select" } }
 }
 
@@ -162,10 +162,10 @@ enum Operand { Input(usize), Constant(usize), Identity(Reduce), Step(usize) }
 struct BlockFold { j: usize, p: Primitive, dims: [usize; 3], desc: Desc, seed: Option<usize>, numeric: Numeric, settings: Settings, kernel: Option<Kernel> }
 
 /// A kernel and its code, compiled once, the first time a stage asks for it (`Blocks::compiles`). A kernel that fails to compile keeps its failure, and isn't tried again.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 struct Compiling { kernel: jit::Kernel, code: OnceLock<Option<Arc<jit::Compiled>>> }
 
-#[cfg(not(web))]
+#[cfg(native_jit)]
 impl Compiling {
     fn new(kernel: jit::Kernel) -> Self { Compiling { kernel, code: OnceLock::new() } }
 
@@ -183,19 +183,19 @@ impl Compiling {
 }
 
 /// A run of a stage's steps, `steps`, which the kernel in `lowered` computes in one call where the stage runs compiled. Otherwise each step runs on its precompiled kernel. A stage's parts cover its steps in order.
-struct Part { steps: Range<usize>, #[cfg(not(web))] lowered: Option<Lowered> }
+struct Part { steps: Range<usize>, #[cfg(native_jit)] lowered: Option<Lowered> }
 
 /// A compiled part: its kernel, what the kernel reads as arrays and as scalars, among them each strided array's stride, in the kernel's order, and where it stores each value that leaves the part, in the kernel's order.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 struct Lowered { code: Compiling, arrays: Vec<Operand>, scalars: Vec<Scalar>, stores: Vec<Store> }
 
 /// Where a compiled part stores a step's items for a run: the step's buffer, which a later part reads and from which a stored step goes to its output; the step's output in `outs`; or the stage's last step's slots or the block that the fold reads, which come last.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 #[derive(Clone, Copy)]
 enum Store { Buffer(usize), Out(usize), Last }
 
 /// Where a compiled part reads a scalar: input `k`, which each run reads as one item, step `s`'s constant operand `o`, at the step's type, or the stride of strided input `k`'s run.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 #[derive(Clone, Copy)]
 enum Scalar { Input(usize), Constant(usize, usize), Stride(usize) }
 
@@ -206,7 +206,7 @@ impl Blocks {
             slots: Vec::new(), kinds: Vec::new(), count: 0, size: 0, converted: None, direct: ReadPlan::input(0, n),
             single: ReadPlan::copy(0, 1, Mapping::Single, n, Missing::Default),
             laid: Laid { sizes: crate::settings::Sizes::DEFAULT, block: 0, reads: Vec::new(), plans: Vec::new() }, glyphs: String::new(),
-            nodes: members.to_vec(), plain: false, parts: Vec::new(), #[cfg(not(web))] folding: None, #[cfg(not(web))] declines: Vec::new(), #[cfg(not(web))]
+            nodes: members.to_vec(), plain: false, parts: Vec::new(), #[cfg(native_jit)] folding: None, #[cfg(native_jit)] declines: Vec::new(), #[cfg(native_jit)]
             tables: Vec::new() };
         for &j in members {
             let node = &program.nodes[j];
@@ -283,12 +283,12 @@ impl Blocks {
         }).collect();
         b.glyphs = members.iter().filter_map(|&j| match &program.nodes[j].origin { Origin::Step(step) => Some(step.glyph()), _ => None }).collect();
         b.plain = b.inputs.iter().all(|x| matches!(*x.map, Mapping::Single | Mapping::Linear(1)));
-        #[cfg(not(web))]
+        #[cfg(native_jit)]
         {
             (b.parts, b.folding, b.declines) = b.parted(program);
             if b.tabled() { (b.parts, b.folding, b.declines) = b.parted(program); }
         }
-        #[cfg(web)]
+        #[cfg(not(native_jit))]
         { b.parts = vec![Part { steps: 0..b.steps.len() }]; }
         Some(b)
     }
@@ -398,8 +398,8 @@ impl Blocks {
                     Cow::Owned(self.steps.iter().map(|s| s.constants(|k| Some(numbers[k].clone()))).collect::<Option<_>>()?)
                 }
             };
-            #[cfg(not(web))] let compiled = self.compiles(sizes);
-            #[cfg(web)] let compiled = false;
+            #[cfg(native_jit)] let compiled = self.compiles(sizes);
+            #[cfg(not(native_jit))] let compiled = false;
             let run = Run { inputs, plans: &laid.plans, direct: &self.direct, single: &self.single, constants, reads: &laid.reads, block: laid.block,
                 tally: &tally, compiled };
             let mut outs: Vec<Buffer> = self.extra.iter().map(|&s| Buffer::with_capacity(self.steps[s].made(), self.n)).collect();
@@ -436,11 +436,11 @@ impl Blocks {
     fn one_operation(&self) -> bool { self.steps.len() == 1 && self.fold.is_none() }
 
     /// The kernels of the stage's compiled parts.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn kernels(&self) -> impl Iterator<Item = &Compiling> { self.parts.iter().filter_map(|p| p.lowered.as_ref()).map(|l| &l.code) }
 
     /// Whether compiled parts serve this run. Policy compiles stages with intermediate work to fuse immediately for large stages, otherwise once cumulative processed items reach `2 * max(n, min_items)`; one-operation stages stay on whole-array native kernels. Always still requests compilation for either category. A part serves only the run sizes and input dtypes it was lowered for. Asked-for unsupported parts record their existing decline reasons.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn compiles(&self, sizes: crate::settings::Sizes) -> bool {
         use crate::events::declined;
         use crate::settings::Compiles;
@@ -465,7 +465,7 @@ impl Blocks {
     }
 
     /// The stage's parts, and for a stage of one compiled part whose fold a kernel takes (`jit::Kernel::check`), a second kernel that folds the last step itself instead of storing it (`over`), with the reasons that `compiles` reports for the steps that compile in no part. A compiled part is a run of steps that each lower on their own (`lowered`): at least two, or all of the stage's, whose kernel takes at most `MOST` arrays, scalars and stores. The steps around compiled parts form parts that run on their precompiled kernels. A reason is the name of a step that doesn't lower (`Op::name`), or that a run's kernel would take more than `MOST` arrays, scalars and stores. A lone step after a compiled part runs on its precompiled kernel and has no reason.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn parted(&self, program: &Program) -> (Vec<Part>, Option<Compiling>, Vec<&'static str>) {
         let (len, mut parts, mut s, mut declines) = (self.steps.len(), Vec::<Part>::new(), 0, Vec::new());
         let mut decline = |reason: &'static str| { if !declines.contains(&reason) { declines.push(reason) } };
@@ -498,7 +498,7 @@ impl Blocks {
     }
 
     /// Reads run by run, in place, each input that only compiled parts read and whose map reads runs of at least `RUNS` items, and, where the stage's fold has a kernel that folds floats, of one item for each running total it keeps (`jit::Kernel::totals`), at a stride of at most `STRIDE` items (`Mapping::runs`): adjacent items, backward, strided, or one item repeated, which runs would otherwise read as one item, each ending at a repeat. A kernel's runs share one length, so an input whose runs differ from the first such input's keeps its reading. Whether any input now reads so, which the parts then lower again to take.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn tabled(&mut self) -> bool {
         self.tables = vec![None; self.inputs.len()];
         let least = self.folding.as_ref().and_then(|f| f.kernel.totals()).map_or(RUNS, |r| r.max(RUNS));
@@ -518,7 +518,7 @@ impl Blocks {
     }
 
     /// How a compiled part reads operand `o` as an array: a tabled input run by run, each run forward, backward, at its stride or as one repeated item, as its map steps, and everything else forward.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn read(&self, o: Operand) -> jit::Read {
         let Operand::Input(k) = o else { return jit::Read::Forward };
         match (self.laid.reads[k], self.tables.get(k).and_then(Option::as_ref)) {
@@ -530,14 +530,14 @@ impl Blocks {
     }
 
     /// Constant operand `o` where the program holds it and its value is exactly representable as f64, for recipe specialization.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn held(&self, o: Option<Operand>, program: &Program) -> Option<f64> {
         let Some(Operand::Constant(k)) = o else { return None };
         match &program.nodes[self.constants[k]].origin { Origin::Held(v) => v.as_number()?.lossless_float(), _ => None }
     }
 
     /// The kernel of the part of steps `steps`, or why there's none: `Err(Some(s))` where step `s` is the first that doesn't lower, and `Err(None)` where every step lowers but the kernel would take more than `MOST` arrays, scalars or stores. A step lowers where `lowered_op` gives its operation, where it raises to a held whole exponent that `Pow` squares and multiplies, or where it's a select or a conversion, and the kernel's steps for it check (`jit::Kernel::check_step`). A step of the part reads another as a value in registers. An input that each run reads as one item becomes a scalar, as each constant does at each type that reads it, and any other input, or a step of an earlier part, an array, each at its own type. A step reads an operand of another type by converting it, where `converts` admits the conversion, and a float comparison that writes floats converts its Booleans. The kernel stores each step that a later part reads, that the stage stores, or that is the stage's last (`Store`).
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn lowered(&self, steps: Range<usize>, program: &Program) -> Result<Lowered, Option<usize>> {
         let (run, last) = (self.laid.sizes.run, self.steps.len() - 1);
         let mut kernel = jit::Kernel { inputs: Vec::new(), steps: Vec::new(), stores: Vec::new(), folds: Vec::new() };
@@ -660,13 +660,13 @@ impl Blocks {
         }
         let mut bufs: Vec<Buffer> = Vec::new();
         let mut held = matches!(last, Last::Fold(_)).then(|| Buffer::with_capacity(self.steps[self.steps.len() - 1].made(), capacity));
-        #[cfg(not(web))]
+        #[cfg(native_jit)]
         let mut copies: Vec<Buffer> = if run.compiled { run.inputs.iter().map(|d| Buffer::with_capacity(d.view.dtype(), 0)).collect() } else { Vec::new() };
         let mut ok = true;
         let mut start = range.start;
         while start < range.end {
             tally.block();
-            #[cfg(not(web))]
+            #[cfg(native_jit)]
             if let Some(to) = self.over(start..range.end, run, &mut copies, outs, last) {
                 tally.run();
                 start = to;
@@ -678,10 +678,10 @@ impl Blocks {
                 let to = run.reads.iter().fold(end, |to, r| r.ends(run.compiled).map_or(to, |r| to.min((from / r + 1) * r)));
                 let n = to - from;
                 tally.run();
-                #[cfg(not(web))] let got = if run.compiled { self.prepared(run, &mut copies, from, n) } else { None };
+                #[cfg(native_jit)] let got = if run.compiled { self.prepared(run, &mut copies, from, n) } else { None };
                 if bufs.len() < self.kinds.len() { bufs = self.kinds.iter().map(|&k| Buffer::with_capacity(k, capacity)).collect(); }
                 for part in &self.parts {
-                    #[cfg(not(web))]
+                    #[cfg(native_jit)]
                     if part.lowered.as_ref()
                         .is_some_and(|lowered| got.as_ref().is_some_and(|got| self.called(lowered, run, got, &mut bufs, from, n, outs, last, held.as_mut()))) {
                             continue;
@@ -723,7 +723,7 @@ impl Blocks {
     }
 
     /// Runs a stage of one compiled part over a stretch of whole blocks from the start of `range` in one call, and gives where the stretch ends. Its steps keep their values in registers, which need no blocks that fit in the cache. A stage with no fold whose inputs read in place (`plain`) computes the whole range. A stage with a fold runs its folding kernel on the blocks that come in one run and lie in one lane along the last axis, and `last`'s fold gets each block's total with the block's position. It takes one block where an input doesn't read in place, so that it copies no more than a block of each input. `None`, having written nothing, where the stage has other parts or doesn't run compiled, the first block doesn't qualify, or the folding kernel doesn't take blocks of the stage's size (`jit::Compiled::takes`).
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn over(&self, range: Range<usize>, run: &Run<'_>, copies: &mut [Buffer], outs: &[Option<Shared>], last: &mut Last<'_, '_>) -> Option<usize> {
         let [Part { lowered: Some(lowered), .. }] = &self.parts[..] else { return None };
         if !run.compiled { return None; }
@@ -761,7 +761,7 @@ impl Blocks {
     }
 
     /// Runs compiled part `lowered` on the run of `n` items from item `from`, and gives true. Its kernel reads its inputs' items in `got`, the run's constants and earlier parts' buffers in `bufs`. It writes each value that leaves the part (`Store`): to its buffer, whose stored step then goes to its output in `outs`, to its output, or as the stage's last step to `last`'s slots or to `held`, the block that the fold reads. Gives false, having written nothing, where an input's items don't come as the kernel reads them.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn called(
         &self, lowered: &Lowered, run: &Run<'_>, got: &[View<'_>], bufs: &mut [Buffer], from: usize, n: usize, outs: &[Option<Shared>], last: &mut Last<'_, '_>,
         held: Option<&mut Buffer>) -> bool {
@@ -807,7 +807,7 @@ impl Blocks {
     }
 
     /// A compiled part's arguments for the run of items from item `from`: each array, from an input's items in `got`, a tabled input's item 0 and table, or an earlier part's buffer in `bufs`, then each scalar, from an input's one item in `got`, a tabled input's stride or the run's constants, in its 8-byte slot (`Item::slot`), with the runs' length and the items left in the first run after them where the part reads runs, then the place of each value that leaves the part, emptying each buffer that it writes, and the counts of array and scalar slots. The stage's last step's place is left for the caller. `None` where an input's items don't come as the kernel reads them.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn arguments(
         &self, lowered: &Lowered, run: &Run<'_>, got: &[View<'_>], bufs: &mut [Buffer], from: usize, n: usize, outs: &[Option<Shared>]
     ) -> Option<([*const u8; MOST], [u64; SCALARS], [*mut u8; MOST], usize, usize)> {
@@ -872,7 +872,7 @@ impl Blocks {
     }
 
     /// Geometry-normalized spans for the compiled ABI, at their actual storage dtype. Native steps use the same reads directly.
-    #[cfg(not(web))]
+    #[cfg(native_jit)]
     fn prepared<'a>(&self, run: &'a Run<'_>, copies: &'a mut [Buffer], from: usize, n: usize) -> Option<Vec<View<'a>>> {
         run.inputs.iter().zip(run.plans).zip(copies).enumerate().map(|(k, ((source, plan), copy))| {
                 if matches!(run.reads[k], Reading::Tabled) { return Some(source.view); }
@@ -952,7 +952,7 @@ enum Reading {
     /// Copied into a buffer, run by run.
     Copied,
     /// In place, run by run, where compiled parts read each run from a table of its first items, in one call for each block (`Mapping::runs`). Native kernels read through their maps.
-    #[cfg_attr(web, expect(dead_code, reason = "the browser build compiles nothing"))] Tabled,
+    #[cfg_attr(not(native_jit), expect(dead_code, reason = "this target compiles no JIT kernels"))] Tabled,
 }
 
 impl Reading {

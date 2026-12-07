@@ -23,3 +23,7 @@ Literal. Keys: `Alt-8`. Hanzi: `永`
 ## Errors
 
 - `DOMAIN`: an infinite index or count
+
+## See also
+
+[Power `⍣`](star-diaeresis.md) takes `∞` for iteration to a fixed point. In [Index `⌷`](squad.md), `∞` keeps all remaining axes and `¯∞` inserts a new one.

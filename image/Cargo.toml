@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+description = "Image decoding and encoding for BasedPL, using ImageIO on Apple platforms and Rust codecs elsewhere."
+repository = "https://github.com/AnswerDotAI/basedpl"
 
 [lib]
 test = false

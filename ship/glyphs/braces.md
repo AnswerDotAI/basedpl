@@ -7,3 +7,7 @@
 2{α+ω}3            ⍝ 5
 {ω<0?-ω;ω}¯3       ⍝ 3
 ```
+
+## See also
+
+A [predicate `?`](question.md) chooses whether to evaluate a body. [Recursion `∇`](del.md) calls the function being defined.

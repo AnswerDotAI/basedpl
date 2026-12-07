@@ -30,3 +30,7 @@ Function. Keys: `Alt-3`. Hanzi: `根`. Ranks: `0` monadic, `0 0` dyadic
 ## Errors
 
 - `DOMAIN`: zero or infinite degree
+
+## See also
+
+[Square `⊼`](wedge-bar.md) is the inverse of square root. For the roots of a polynomial given its coefficients, use [Roots `⌻`](quad-jot.md).

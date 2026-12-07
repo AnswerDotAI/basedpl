@@ -33,3 +33,7 @@ Factor applies to each unit, and pads the results with fill to a common length. 
 ## Errors
 
 - `DOMAIN`: an `N` that isn't positive and whole; a finite `K` that isn't whole
+
+## See also
+
+[Prime `⍭`](stile-tilde.md) looks up and tests primes. Reduce the factors with [Multiply `×`](times.md) to recover the original number.

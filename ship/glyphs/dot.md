@@ -127,3 +127,7 @@ m←[2 1 0◇1 3 1◇0 1 4]
 (•explain "-.× m").fast.rule         ⍝ ["determinant"]
 (•explain "+.× m").fast.rule         ⍝ ["permanent"]
 ```
+
+## See also
+
+[Outer product `⊗`](circle-times.md) keeps every pair instead of reducing a contracted axis. [Index `⌷`](squad.md) takes the cross product of position lists where dot indexing pairs them.

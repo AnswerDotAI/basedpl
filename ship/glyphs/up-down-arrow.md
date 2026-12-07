@@ -86,3 +86,7 @@ k←¿3 4ρ0
 - `RANK`: sizes not a unit, vector or two-row matrix, or too many axes
 - `LENGTH`: a matrix without two rows
 - `DOMAIN`: a size that isn't whole, nonpositive movement, a padded size of 0 or of at least twice the length of an axis that isn't empty, an options record with no size, an unknown option or edge mode, or a fill that doesn't keep its value as `Y`'s type
+
+## See also
+
+[Stencil `⌺`](quad-diamond.md) applies a function to each centred window. [Partition `⊆`](left-shoe-underbar.md) cuts an array into nonoverlapping blocks whose lengths can differ.

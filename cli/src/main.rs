@@ -1,6 +1,6 @@
 mod cli;
 mod editor;
-mod kernel;
+use basedpl::kernel;
 mod worker;
 
 #[global_allocator] static GUARD: rustymath::memory::Guard = rustymath::memory::Guard::new();

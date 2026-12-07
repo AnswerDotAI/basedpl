@@ -23,3 +23,7 @@ Inside [parentheses](parentheses.md), `◇` separates rows, and the result is a 
 ```
 
 [Types of brackets](../bracket-types.ipynb) compares `◇` in brackets, parentheses and braces.
+
+## See also
+
+The [token separator `⁝`](tricolon.md) separates tokens within one expression. With `◇` between rows, [brackets](brackets.md) stack the rows and [parentheses](parentheses.md) keep them as separate vectors.

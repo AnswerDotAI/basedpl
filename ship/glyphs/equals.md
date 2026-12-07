@@ -16,7 +16,7 @@ Function. Hanzi: `等`. Ranks: `∞` monadic, `0 0` dyadic
 "abc"='b'          ⍝ $f $t $f
 ```
 
-See [tolerance](../evaluation.md#equality-and-ordering) and whole-array [Match `≡`](equal-underbar.md).
+See [tolerance](../evaluation.md#equality-and-ordering) for numeric comparisons.
 
 ## Inverse
 
@@ -25,3 +25,7 @@ On Booleans, `=` is its own inverse with either argument fixed.
 ```bpl
 1 0=⁻1 1   ⍝ $t $f
 ```
+
+## See also
+
+[Groups `⍷`](epsilon-underbar.md) lists positions in each class instead of giving a row of Booleans. [Match `≡`](equal-underbar.md) compares two whole arrays and returns one Boolean.

@@ -23,3 +23,7 @@ Function. Keys: `Alt-Minus ,`. Hanzi: `接/矩`. Ranks: `∞` monadic, `∞ ∞`
 ⍪⁻⍪1 2 3             ⍝ 1 2 3
 [1 2]⍪⁻[1 2◇3 4]   ⍝ [3 4◇]
 ```
+
+## See also
+
+[Ravel / Catenate `,`](comma.md) makes a vector or joins along the last axis. [Mix `⊃`](right-shoe.md) assembles nested rows into a matrix.

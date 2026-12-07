@@ -21,3 +21,7 @@ Other empty arrays retain their [prototypes](../terms.md#term-prototype).
 ```
 
 [Numbers](../numbers.md) covers exact and approximate numbers.
+
+## See also
+
+Empty [brackets](brackets.md), `[]`, give the same empty vector. [Reshape `ρ`](rho.md) makes empty arrays of other shapes and types.

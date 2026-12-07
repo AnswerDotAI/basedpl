@@ -47,3 +47,7 @@ As an assignment target, `[a b]←Y` [destructures](left-arrow.md) by position, 
 ## Errors
 
 - `SYNTAX`: a trailing `;`, or both `;` and `◇` in one pair of brackets
+
+## See also
+
+[Parentheses `( )`](parentheses.md) group an expression without making it a vector. [Index `⌷`](squad.md) selects from an existing array.

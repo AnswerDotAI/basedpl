@@ -26,3 +26,7 @@ Like [Index Of](iota.md), an atom on the left acts as a one-item vector, and a s
 ```bpl
 ⍸⁻0 2 2   ⍝ [1 0 2]ₓ
 ```
+
+## See also
+
+[Replicate `#`](hash.md) repeats values instead of their positions. [Index of `ι`](iota.md) searches for a matching cell rather than an interval.

@@ -45,3 +45,7 @@ Rational arguments (`ᵣ`) give rational results, through row reduction. Integer
 - `DOMAIN`: an item that isn't a number
 
 A matrix that holds an infinity or NaN gives NaN results.
+
+## See also
+
+[Inner product `.`](dot.md) gives matrix multiplication as `+.×`. [Reciprocal / Divide `÷`](obelus.md) works item by item.

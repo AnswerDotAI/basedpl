@@ -80,3 +80,7 @@ mι[30 40◇10 20]  ⍝ [1 0]ₓ
 ι⁻ι5         ⍝ [5]ₓ
 "abc"ι⁻2 0   ⍝ "ca"
 ```
+
+## See also
+
+[Range `↦`](right-arrow-from-bar.md) counts between two endpoints. [Member `∊`](epsilon.md) tests whether a cell occurs without returning its position.

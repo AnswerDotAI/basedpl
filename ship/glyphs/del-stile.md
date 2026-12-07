@@ -15,8 +15,6 @@ Function. Keys: `Alt-Backslash g`. Hanzi: `降`. Ranks: `∞` monadic, `∞ ∞`
 "cba"⍒"abc"        ⍝ [0 1 2]ₓ
 ```
 
-See [`>`](greater-than.md) to sort.
-
 ## Fast combinations
 
 BPL computes each of these combinations with a dedicated algorithm. [Trains](../evaluation.md#trains) says which spellings BPL recognises.
@@ -41,3 +39,7 @@ v←30 10 20 50 40 60 70 80 90 0
 ```bpl
 ⍒⁻2 0 1   ⍝ [1 0 2]ₓ
 ```
+
+## See also
+
+[Sort down `>`](greater-than.md) gives the cells in descending order. [Grade up `⍋`](delta-stile.md) gives positions in ascending order.

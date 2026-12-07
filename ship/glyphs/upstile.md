@@ -20,3 +20,7 @@ Complex ceiling is `-⌊-Y`, using [complex floor's](downstile.md) Gaussian-inte
 "abc"⌈"bab"       ⍝ "bbc"
 3⌈'a'             ⍝ 'a'
 ```
+
+## See also
+
+[Floor / Minimum `⌊`](downstile.md) rounds real numbers down. With two arguments it takes the smaller value.

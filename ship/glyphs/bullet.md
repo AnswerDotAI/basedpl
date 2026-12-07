@@ -7,3 +7,7 @@ System. Keys: `Alt-y`. Hanzi: `系`
 ```bpl
 •c "AbC"           ⍝ "abc"
 ```
+
+## See also
+
+Use [IO `⎕`](quad.md) for line input and explicit output.

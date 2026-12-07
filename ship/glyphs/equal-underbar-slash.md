@@ -15,3 +15,7 @@ Function. Keys: `Alt-?`. Hanzi: `数/异` (`數/異`). Ranks: `∞` monadic, `�
 ```bpl
 1≢,1               ⍝ $t
 ```
+
+## See also
+
+[Shape `ρ`](rho.md) gives every axis length rather than just the first. [Match `≡`](equal-underbar.md) reverses the whole-array test. [Not equal `≠`](not-equals.md) compares item by item.

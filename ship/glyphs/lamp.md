@@ -14,3 +14,7 @@ Inside character and string literals it is an ordinary character.
 ```bpl
 ≢"a⍝b"             ⍝ 3ₓ
 ```
+
+## See also
+
+A [token in quotes](quote.md) can contain `⍝` as text. A [separator `◇`](diamond.md) cannot restart code after `⍝` on the same line.

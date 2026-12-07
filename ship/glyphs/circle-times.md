@@ -23,3 +23,7 @@ Where it can, `⊗` calls `g` once on all the pairs together, in a [batched call
 ```bpl
 1 2+⊗⁻1 2+⊗10 20   ⍝ 10 20
 ```
+
+## See also
+
+[Each `¨`](diaeresis.md) pairs corresponding items rather than every left item with every right item. [Inner product `.`](dot.md) reduces pairs along the contracted axis.

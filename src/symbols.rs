@@ -116,8 +116,13 @@ pub fn symbols() -> &'static [Symbol] {
 #[derive(PartialEq)]
 pub enum Action { Text(String), State(String) }
 
-/// A dead-key state: what each listed key does next, and the terminator an unlisted key types first.
-pub struct DeadState { pub terminator: String, pub keys: Vec<(char, Action)> }
+/// Listed follow-ups come first; the remaining entries handle repeat, space and cancellation.
+pub struct DeadState { pub terminator: String, keys: Vec<(char, Action)>, listed: usize }
+
+impl DeadState {
+    pub fn choices(&self) -> &[(char, Action)] { &self.keys[..self.listed] }
+    pub fn action(&self, key: char) -> Option<&Action> { find(&self.keys, key) }
+}
 
 /// The shared key mapping in `python/basedpl/browser/layout.json`, which the macOS layout and the browser also read. Keys are US characters after Shift. `option` holds unshifted keys typed with Option.
 pub struct KeyLayout {
@@ -132,7 +137,7 @@ impl KeyLayout {
     }
 }
 
-pub fn find(keys: &[(char, Action)], key: char) -> Option<&Action> { keys.iter().find(|(k, _)| *k == key).map(|(_, a)| a) }
+fn find(keys: &[(char, Action)], key: char) -> Option<&Action> { keys.iter().find(|(k, _)| *k == key).map(|(_, a)| a) }
 
 pub fn layout() -> &'static KeyLayout {
     static LAYOUT: OnceLock<KeyLayout> = OnceLock::new();
@@ -143,11 +148,20 @@ pub fn layout() -> &'static KeyLayout {
         };
         let keys =
             |m: &serde_json::Value| m.as_object().expect("a key map").iter().map(|(k, a)| (k.chars().next().expect("a key"), action(a))).collect::<Vec<_>>();
-        let states = json["states"].as_object().expect("states").iter()
-            .map(|(name, s)| (name.clone(), DeadState { terminator: s["terminator"].as_str().expect("a terminator").into(), keys: keys(&s["keys"]) }));
+        let option = keys(&json["option"]);
+        let states = json["states"].as_object().expect("states").iter().map(|(name, s)| {
+            let terminator = s["terminator"].as_str().expect("a terminator");
+            let mut actions = keys(&s["keys"]);
+            let listed = actions.len();
+            let repeat = option.iter().filter_map(|(key, action)| matches!(action, Action::State(next) if next == name).then_some(*key));
+            for key in repeat.chain([' ', '\x08', '\x1b']) {
+                if find(&actions, key).is_none() { actions.push((key, Action::Text(if key.is_control() { "" } else { terminator }.into()))); }
+            }
+            (name.clone(), DeadState { terminator: terminator.into(), keys: actions, listed })
+        }).collect();
         let unshifted = json["unshifted"].as_object().expect("unshifted keys").iter()
             .map(|(shifted, plain)| (shifted.chars().next().unwrap(), plain.as_str().unwrap().chars().next().unwrap())).collect();
-        KeyLayout { option: keys(&json["option"]), alt_aliases: keys(&json["alt_aliases"]), states: states.collect(), unshifted }
+        KeyLayout { option, alt_aliases: keys(&json["alt_aliases"]), states, unshifted }
     })
 }
 
@@ -161,7 +175,7 @@ pub fn chord(glyph: &str) -> String {
             let sequence = format!("{typed} {key}");
             match action {
                 Action::Text(text) if text == glyph => return sequence, Action::State(name) if layout.state(name).terminator == glyph => return sequence,
-                Action::State(name) => queue.push_back((sequence, &layout.state(name).keys)), Action::Text(_) => {}
+                Action::State(name) => queue.push_back((sequence, layout.state(name).choices())), Action::Text(_) => {}
             }
         }
     }
@@ -183,17 +197,50 @@ pub fn rows() -> serde_json::Value {
     symbols().iter().map(row).collect()
 }
 
-// Every name ranks alike at each level: exact, prefix, then prefixes of hyphen-separated parts. Each match carries the name it matched by, the glyph name where several of a glyph's names match equally.
-pub fn matches(query: &str) -> Vec<(&'static str, &'static str)> {
-    let query = query.to_ascii_lowercase();
-    let mut found = Vec::new();
-    let mut best = usize::MAX;
-    for &Symbol { glyph, name, monad, dyad, .. } in symbols() {
-        let ranked = [name, monad, dyad].into_iter().filter(|word| !word.is_empty()).filter_map(|word| {
+/// Language-bar buttons in display order. One insertion is a direct key; several form a menu whose label is the first insertion.
+pub fn language_bar() -> serde_json::Value {
+    const ORDER: &str = "¯¨○⎕⍭₅⁶⇄≡∨∧αω∆∇◇∊ι⊂⊃∩∪⊥⊤⊣⊢×÷⌊⌈≤≥≠√π";
+    fn choices(state: &'static DeadState, out: &mut Vec<&'static str>) {
+        fn push(out: &mut Vec<&'static str>, s: &'static str) { if !out.contains(&s) { out.push(s); } }
+        push(out, &state.terminator);
+        let mut keys: Vec<_> = state.choices().iter().collect();
+        keys.sort_by_key(|(key, _)| key.to_digit(10).unwrap_or(10));
+        for (_, action) in keys {
+            match action { Action::Text(text) => push(out, text), Action::State(name) => choices(layout().state(name), out) }
+        }
+    }
+    let mut buttons = vec![("⇄", vec!["←", "↑", "↓", "↕", "↦", "↢", "↣", "⇄"])];
+    for (_, action) in &layout().option {
+        if let Action::State(name) = action {
+            let mut group = Vec::new();
+            choices(layout().state(name), &mut group);
+            buttons.push((group[0], group));
+        }
+    }
+    let mut used: std::collections::HashSet<_> = buttons.iter().flat_map(|(_, group)| group.iter().copied()).collect();
+    let preferred = ORDER.char_indices().map(|(i, c)| &ORDER[i..i + c.len_utf8()]);
+    for glyph in preferred.chain(symbols().iter().map(|s| s.glyph)) {
+        if !glyph.is_ascii() && used.insert(glyph) { buttons.push((glyph, Vec::new())); }
+    }
+    buttons.sort_by_key(|(glyph, group)| (group.is_empty(), ORDER.find(*glyph).unwrap_or(usize::MAX)));
+    buttons.into_iter().map(|(glyph, choices)| serde_json::json!({"glyph": glyph, "choices": choices})).collect()
+}
+
+pub(crate) fn catalogue(_: Option<&crate::Value>, right: &crate::Value, _: &crate::Span) -> Result<crate::Value, crate::Error> {
+    if !right.is_empty() { return Err(crate::Error::domain("•glyphs expects an empty argument")); }
+    crate::json::from_value(serde_json::json!({"symbols": rows(), "bar": language_bar()}))
+}
+
+type NameMatch = (&'static str, &'static str);
+
+// Exact names precede prefixes, then abbreviations of successive hyphen-separated parts. Keep every viable symbol for a longer query, even when it lost at this prefix.
+fn ranked(query: &str, candidates: impl IntoIterator<Item = &'static Symbol>, mut viable: impl FnMut(&'static Symbol)) -> Vec<NameMatch> {
+    let (mut found, mut best) = (Vec::new(), usize::MAX);
+    for s in candidates {
+        let ranked = [s.name, s.monad, s.dyad].into_iter().filter(|word| !word.is_empty()).filter_map(|word| {
             let letters = word.replace('-', "");
-            let rank = if letters == query { 0 }
-            else if letters.starts_with(&query) { 1 } else {
-                let mut rest = query.as_str();
+            let rank = if letters == query { 0 } else if letters.starts_with(query) { 1 } else {
+                let mut rest = query;
                 for part in word.split('-') {
                     let n = part.bytes().zip(rest.bytes()).take_while(|(a, b)| a == b).count();
                     if n == 0 { break; }
@@ -206,17 +253,52 @@ pub fn matches(query: &str) -> Vec<(&'static str, &'static str)> {
             Some((rank, word))
         }).min_by_key(|&(rank, _)| rank);
         if let Some((rank, word)) = ranked {
-            if rank < best {
-                found.clear();
-                best = rank;
-            }
-            if rank == best { found.push((glyph, word)); }
+            viable(s);
+            if rank < best { found.clear(); best = rank; }
+            if rank == best { found.push((s.glyph, word)); }
         }
     }
     // A name that is a prefix of every other match wins: `om gives omega, `omu gives omega-underbar.
-    let letters = |name: &str| name.replace('-', "");
-    let shortest = found.iter().copied().find(|a| found.iter().all(|b| letters(b.1).starts_with(&letters(a.1))));
-    match shortest { Some(shortest) if found.len() > 1 => vec![shortest], _ => found }
+    if found.len() > 1 {
+        let letters = |name: &str| name.replace('-', "");
+        if let Some(&shortest) = found.iter().find(|a| found.iter().all(|b| letters(b.1).starts_with(&letters(a.1)))) { found = vec![shortest]; }
+    }
+    found
+}
+
+pub fn matches(query: &str) -> Vec<NameMatch> { ranked(&query.to_ascii_lowercase(), symbols(), |_| {}) }
+
+/// Sorted spellings for browser input. The first spelling starting with the query has the same matches as the REPL.
+fn spellings() -> Vec<(String, Vec<NameMatch>)> {
+    fn visit(query: &mut String, candidates: &[&'static Symbol], rows: &mut Vec<(String, Vec<NameMatch>)>) {
+        let mut viable = Vec::new();
+        let found = ranked(query, candidates.iter().copied(), |s| viable.push(s));
+        if viable.is_empty() { return; }
+        for c in (b'a'..=b'z').rev() {
+            query.push(c as char);
+            visit(query, &viable, rows);
+            query.pop();
+        }
+        if !rows.last().is_some_and(|(longer, answers)| longer.starts_with(query.as_str()) && answers == &found) { rows.push((query.clone(), found)); }
+    }
+    let mut rows = Vec::new();
+    visit(&mut String::new(), &symbols().iter().collect::<Vec<_>>(), &mut rows);
+    rows.reverse();
+    rows
+}
+
+/// Precomputed input for browser editors, generated alongside the syntax grammar.
+pub fn editor_input() -> serde_json::Value {
+    fn keys(actions: &[(char, Action)]) -> serde_json::Value {
+        serde_json::Value::Object(actions.iter().map(|(c, action)| (c.to_string(), match action {
+            Action::Text(text) => text.clone().into(), Action::State(next) => serde_json::json!({"state": next})
+        })).collect())
+    }
+    let kb = layout();
+    let states: std::collections::BTreeMap<_, _> = kb.states.iter().map(|(name, s)| (name,
+        serde_json::json!({"terminator": s.terminator, "keys": keys(&s.keys)}))).collect();
+    serde_json::json!({"bar": language_bar(), "spellings": spellings(),
+        "keyboard": {"option": keys(&kb.option), "alt_aliases": keys(&kb.alt_aliases), "states": states}})
 }
 
 pub fn entry(line: &str, pos: usize, aliases: bool) -> Option<(usize, &str)> {

@@ -1428,6 +1428,7 @@ def _steps(out, node, profile):
         _Step('basedpl: browser tests', ['bpl-tests', 'wasm_test', wasm], B, ('target builds',), timeout=900),
         _Step('basedpl: BPL notebooks', ['bpl-nb', '--save'], B, (dev,)),
         _Step('basedpl: fastship', ['ship-prepare'], B, (dev, 'basedpl: BPL notebooks')),
+        _Step('basedpl: offline help', [sys.executable, '-m', 'basedpl.help_bundle'], B, ('basedpl: fastship',)),
         _Step('rustymath: fastship', ['ship-prepare'], R, (rdev,)),
         *(_Step(f'{r.name}: tests', _cargo_test(profile), r, (d,), timeout=None, timing=True) for r, d in ((B, dev), (R, rdev))),
         _Step('basedpl: uncompiled kernels', _cargo_test(profile, '--test', 'speed'), B, (dev,),

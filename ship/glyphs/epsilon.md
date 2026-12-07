@@ -30,3 +30,7 @@ m←[10 20◇30 40]
 
 - `RANK`: `Y` is a scalar, or `X` has lower rank than a major cell of `Y`
 - `LENGTH`: the trailing axes of `X` differ from the shape of a major cell of `Y`
+
+## See also
+
+[Ravel `,`](comma.md) flattens the outer array but leaves nested items intact. [Index of `ι`](iota.md) gives the position of the first match instead of a membership mask.

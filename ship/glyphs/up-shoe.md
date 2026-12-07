@@ -21,3 +21,7 @@ Function. Keys: `Alt-c`. Hanzi: `交/重`. Ranks: `∞` monadic, `∞ ∞` dyadi
 
 - `RANK`: `Y` is a scalar, or the set operation would compare cells of different ranks
 - `LENGTH`: the major cells of `X` and `Y` differ in shape
+
+## See also
+
+[Unique `∪`](down-shoe.md) keeps one copy of every distinct cell, including those that occur only once. [Without `~`](tilde.md) keeps the cells missing from the right argument.

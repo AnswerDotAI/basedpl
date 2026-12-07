@@ -96,6 +96,7 @@ In Python, the workspace object `bpl` has each system function under its name wi
 
 | Name | Description |
 |---|---|
+| [`•glyphs`](system/glyphs.md) | Glyphs and language-bar keys |
 | [`•nc`](system/nc.md) | Name class |
 | [`•nl`](system/nl.md) | Name list |
 | [`•src`](system/src.md) | Source |

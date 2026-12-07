@@ -25,8 +25,6 @@ Other powers use principal complex branches where needed.
 ¯1*0.5            ⍝ 0j1
 ```
 
-See also [Power `⍣`](star-diaeresis.md).
-
 ## Inverse
 
 `*⁻` is `⊛`. With the right argument fixed, `(*↢X)⁻Y` is `Y*÷X`.
@@ -49,3 +47,7 @@ On complex numbers, `¯1+*Y` computes `*Y`, then subtracts 1.
 ```bpl
 f←¯1+* ◇ f 1E¯17         ⍝ 1ₑ¯17
 ```
+
+## See also
+
+[Natural log `⊛`](circle-star.md) inverts the exponential. [Root `√`](radical.md) finds a number with a given power. [Power `⍣`](star-diaeresis.md) repeats a function.

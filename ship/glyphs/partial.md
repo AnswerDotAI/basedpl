@@ -62,3 +62,7 @@ s←{+/ω×ω} ◇ s∂←{+/α×2×ω} ◇ s∂ 1 2 3   ⍝ 2 4 6
 - `DOMAIN`: an argument or a result that isn't numeric, a nested result for an array argument, or a call with two arguments of a function that has an attached derivative
 - `UNSUPPORTED`: a glyph or system function that `∂` can't differentiate, such as cis, a derivative of `⌹` or `-.×` with respect to a matrix that [`⌹`](domino.md) counts as singular, in a stack or alone, or a complex argument
 - `SYNTAX`: a left argument for a function that takes only one argument, such as `C↣⌻`
+
+## See also
+
+The gradient methods in [Optimize `⇄`](right-left-arrows.md) use `∂` to find a minimum. [Rank `⍤`](jot-diaeresis.md) applies a derivative separately to each cell.

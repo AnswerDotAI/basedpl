@@ -45,3 +45,7 @@ APL difference: every scan left-accumulates, including dfns.
 ## Errors
 
 - `DOMAIN`: a subject operand. Expand with [`#⁻`](hash.md#expand)
+
+## See also
+
+[Scan first `⍀`](backslash-bar.md) runs down the first axis. [Reduce `/`](slash.md) folds each row of a matrix from the right and returns one result per row.

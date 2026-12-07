@@ -23,3 +23,7 @@ Function. Keys: `Alt->`. Hanzi: `达/进` (`達/進`). Ranks: `0` monadic, `0 0`
 ```bpl
 ≥⁻5   ⍝ 4
 ```
+
+## See also
+
+[Decrement `≤`](less-than-or-equal.md) undoes Increment. [Greater `>`](greater-than.md) excludes equality.

@@ -28,8 +28,6 @@ Vector counts apply to successive leading axes. Overdrop gives an empty axis.
 5↓1 2              ⍝ ⍬
 ```
 
-See [Mix / Take](up-arrow.md).
-
 ## Inverse
 
 `↓⁻Y` mixes the items of `Y` into one array.
@@ -37,3 +35,7 @@ See [Mix / Take](up-arrow.md).
 ```bpl
 ↓⁻[1 2;3 4]   ⍝ [1 2◇3 4]
 ```
+
+## See also
+
+[Mix `⊃`](right-shoe.md) assembles the vectors that Split produces. [Take `↑`](up-arrow.md) keeps a prefix or suffix instead of dropping it.

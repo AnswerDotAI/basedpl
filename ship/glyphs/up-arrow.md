@@ -31,3 +31,7 @@ Vector counts apply to successive leading axes. `N↑⍠K Y` applies the counts 
 ```bpl
 ↑⁻5   ⍝ ⊂5
 ```
+
+## See also
+
+[Pick `⊃`](right-shoe.md) takes a cell at any position. [Drop `↓`](down-arrow.md) discards a prefix or suffix. [Index `⌷`](squad.md) takes cells at a list of positions.

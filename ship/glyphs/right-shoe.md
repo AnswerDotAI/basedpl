@@ -51,3 +51,7 @@ With axes, `⊃⍠A Y` places the cell axes of Mix among the frame axes. See [Ax
 - `LENGTH`: Mix axis count not the cell rank
 - `INDEX`: a Mix axis outside the result
 - `DOMAIN`: repeated or fractional Mix axes, a level that holds an array of positions
+
+## See also
+
+[Split `↓`](down-arrow.md) makes a nested array of vectors from the last axis. [Index `⌷`](squad.md) can select several positions at once, where Pick follows one path.

@@ -23,8 +23,6 @@ x.[(⍋⍠"i" x)]      ⍝ ["i":3 "j":4]ρ[3 1 2 1◇5 3 4 6◇5 9 5 8]
 "cba"⍋"abc"        ⍝ [2 1 0]ₓ
 ```
 
-See [`⍒`](del-stile.md), and [`<`](less-than.md) to sort.
-
 ## Fast combinations
 
 BPL computes each of these combinations with a dedicated algorithm. [Trains](../evaluation.md#trains) says which spellings BPL recognises.
@@ -49,3 +47,7 @@ v←30 10 20 50 40 60 70 80 90 0
 ```bpl
 ⍋⁻2 0 1   ⍝ [1 2 0]ₓ
 ```
+
+## See also
+
+[Sort up `<`](less-than.md) gives the cells in ascending order. [Grade down `⍒`](del-stile.md) gives positions in descending order.

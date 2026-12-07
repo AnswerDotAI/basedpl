@@ -21,3 +21,7 @@ The minus is bare: no superscript digit follows it. `f⁻¹` means [Rank](jot-di
 An inverse applies to the whole derived function on its left. A space groups a function that ends in a number: `+↢3 ⁻ 10`. Parentheses also work: `(+↢3)⁻10`. [Scripts](../scripts.ipynb) gives the binding rules.
 
 Errors: `DOMAIN` for an unknown inverse or an array operand.
+
+## See also
+
+[Power `⍣`](star-diaeresis.md) repeats the inverse for a negative count. [Under `@`](at.md) uses an inverse to undo a transformation after applying a function.

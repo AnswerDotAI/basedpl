@@ -24,12 +24,15 @@ v←"aa" "bb":1 2 ◇ ,v              ⍝ ["aa":1 "bb":2]
 1 2,3 4            ⍝ 1 2 3 4
 ```
 
-There is no laminate. `[x◇y]` has `x` and `y` as its major cells, along a new leading axis. `x,⁰y` pairs the items of `x` and `y` along a new last axis.
+There is no laminate. `[x◇y]` puts `x` and `y` along a new leading axis. `x,⁰y`, or `,⍠K` at the array's rank (`x,₁y` for vectors), pairs items along a new last axis. To stack along an axis at any other position, insert a length-1 axis with `¯∞` in [`.`](dot.md) or [`⌷`](squad.md) and join along it with `,⍠K`:
 
 ```bpl
 x←1 2 ◇ y←3 4
-[x◇y]            ⍝ [1 2◇3 4]
-x,⁰y             ⍝ [1 3◇2 4]
+[x◇y]                      ⍝ [1 2◇3 4]
+x,₁y                       ⍝ [1 3◇2 4]
+x,⁰y                       ⍝ [1 3◇2 4]
+a←[1 2◇3 4] ◇ b←[5 6◇7 8]
+a.[: ¯∞ :] ,₁ b.[: ¯∞ :]   ⍝ 2 2 2ρ1 2 5 6 3 4 7 8
 ```
 
 ## Inverse
@@ -41,3 +44,7 @@ x,⁰y             ⍝ [1 3◇2 4]
 1 2,⁻1 2 3 4      ⍝ 3 4
 ,↢3 4 ⁻ 1 2 3 4   ⍝ 1 2
 ```
+
+## See also
+
+[Table / Catenate first `⍪`](comma-bar.md) makes a matrix or joins along the first axis. [Enlist `∊`](epsilon.md) flattens nested items as well as the outer array.

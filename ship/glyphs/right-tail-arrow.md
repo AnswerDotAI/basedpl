@@ -23,8 +23,6 @@ Dyadic operator. Keys: `Alt-.`. Hanzi: `先`
 32+1.8↣× 100       ⍝ 212
 ```
 
-See [After](left-tail-arrow.md), [Atop / Rank](jot-diaeresis.md) and [Over](circle-diaeresis.md).
-
 ## Inverse
 
 With a subject operand, `(X↣f)⁻Y` is `X f⁻ Y`. `X(f↣g)⁻Y` is `(f X)g⁻ Y`.
@@ -33,3 +31,7 @@ With a subject operand, `(X↣f)⁻Y` is `X f⁻ Y`. `X(f↣g)⁻Y` is `(f X)g�
 2↣× ⁻ 6    ⍝ 3
 3(-↣+)⁻7   ⍝ 10
 ```
+
+## See also
+
+[After `↢`](left-tail-arrow.md) transforms the right argument or binds a value on the right. [Over `⍥`](circle-diaeresis.md) transforms both arguments. [Atop `∘`](jot.md) transforms the result.

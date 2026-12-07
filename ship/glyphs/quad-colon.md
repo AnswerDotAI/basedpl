@@ -123,3 +123,7 @@ The fill is checked when the call starts, even if no position is filled, against
 
 - `RANK`: an axis operand that is not a unit or vector
 - `DOMAIN`: axes that aren't whole, repeated axes, negative axes outside the higher-rank argument, an options record with a key other than `fill`, a function that fills no position, Windows or Stencil, or a fill that doesn't keep its value as the data's type
+
+## See also
+
+[Rank `⍤`](jot-diaeresis.md) selects cells by their number of trailing axes. [Reorder axes `⍉`](circle-backslash.md) moves axes into a new order.

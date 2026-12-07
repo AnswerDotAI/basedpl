@@ -17,8 +17,6 @@ Function. Hanzi: `大`. Ranks: `∞` monadic, `0 0` dyadic
 'a'>3              ⍝ $t
 ```
 
-See [`<`](less-than.md) to sort up, and [`⍒`](del-stile.md) for the positions that sort.
-
 ## Fast combinations
 
 BPL computes each of these combinations with a dedicated algorithm. [Trains](../evaluation.md#trains) says which spellings BPL recognises.
@@ -34,3 +32,7 @@ v←30 10 20 50 40 60 70 80 90 0
 ↑> v                                ⍝ 90
 (•explain "↑> v").fast.rule         ⍝ ["partial sort"]
 ```
+
+## See also
+
+[Sort up `<`](less-than.md) orders the cells in the opposite direction. [Grade down `⍒`](del-stile.md) gives their positions. [Greater equal `≥`](greater-than-or-equal.md) includes equality in the comparison.

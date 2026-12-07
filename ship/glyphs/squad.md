@@ -125,3 +125,7 @@ m←["r":3 "c":3]ρι9ₓ ◇ p←["r":3]ρ2 0 1
 - `LENGTH`: selectors that share a name but differ in length, coordinates that end at cells of different shapes, or suffixes that select different shapes in them
 - `INDEX`: selectors consuming more axes than the array has, two selectors for one axis, a named selector with no axis to select
 - `DOMAIN`: coordinates of differing lengths beside another selector
+
+## See also
+
+[Pick `⊃`](right-shoe.md) follows one path into nested arrays. [Where `⍸`](iota-underbar.md) gives the positions of true items in a mask.

@@ -23,3 +23,7 @@ Function. Keys: `Alt-m`. Hanzi: `乘/号` (`乘/號`). Ranks: `0` monadic, `0 0`
 ×⁻¯1    ⍝ ¯1
 4×⁻12   ⍝ 3
 ```
+
+## See also
+
+[Magnitude `|`](stile.md) gives the absolute value without the sign. [Divide `÷`](obelus.md) undoes multiplication by a nonzero factor when the product is exact.

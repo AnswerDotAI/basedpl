@@ -169,6 +169,7 @@ const BUILTINS: &[SystemFunction] = &[
     row("•remove", Call::Effect(crate::files::remove), Ambivalent, Items(Text), Some(text), None), #[cfg(not(web))]
     row("•mkdir", Call::Effect(crate::files::mkdir), Ambivalent, Items(Text), Some(text), None),
     row("•prefs", Call::Prefs, Monadic, Whole, Some(record), None),
+    row("•glyphs", Call::Value(crate::symbols::catalogue), Monadic, Whole, Some(record), None),
     row("•nc", Call::Session(crate::Session::system_nc), Monadic, Items(Text), Some(number), None),
     row("•nl", Call::Session(crate::Session::system_nl), Ambivalent, Whole, Some(texts), None),
     row("•src", Call::Session(crate::Session::system_src), Monadic, Items(Text), Some(text), None),

@@ -12,3 +12,7 @@ Literal. Keys: `Alt-Minus`. Hanzi: `负` (`負`)
 ```
 
 [Numbers](../numbers.md) covers how numbers are written.
+
+## See also
+
+[Negate `-`](minus.md) changes the sign of an expression. Use `¯` to write a negative number directly.

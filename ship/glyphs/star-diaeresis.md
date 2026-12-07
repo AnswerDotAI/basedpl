@@ -101,3 +101,7 @@ Inverses propagate through Atop, dyadic After and Before, bound arguments, Each,
 ## Errors
 
 - `DOMAIN`: a count that is neither whole nor infinite, non-Boolean predicate, unknown inverse
+
+## See also
+
+[Inverse `⁻`](superscript-minus.md) applies a function once in reverse. [Exponent `*`](star.md) raises a number to a power rather than repeating a function.

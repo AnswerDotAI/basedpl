@@ -20,3 +20,7 @@ Literals separated by spaces form one vector: `'a' 'b'` is `"ab"`, and `"aa" "bb
 ## Errors
 
 - `SYNTAX`: single quotes around more than one character, an unclosed literal
+
+## See also
+
+[Catenate `,`](comma.md) joins strings. [Format `⍕`](thorn.md) produces character text from other values.

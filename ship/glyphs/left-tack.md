@@ -14,8 +14,6 @@ Function. Keys: `Alt-;`. Hanzi: `左`. Ranks: `∞` monadic, `∞ ∞` dyadic
 1 2⊣3 4            ⍝ 1 2
 ```
 
-See [trains](parentheses.md).
-
 ## Inverse
 
 `⊣⁻` is `⊣`. `X⊣⁻Y` is `Y`, which must match `X`.
@@ -23,3 +21,7 @@ See [trains](parentheses.md).
 ```bpl
 3⊣⁻3   ⍝ 3
 ```
+
+## See also
+
+In a [train](parentheses.md), `⊣` selects the left argument and [Right `⊢`](right-tack.md) selects the right. Both return their argument on a monadic call.

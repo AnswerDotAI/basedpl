@@ -16,3 +16,7 @@ Function. Keys: `Alt-Minus e`. Hanzi: `寻/群` (`尋/群`). Ranks: `∞` monadi
 ```
 
 Works with multidimensional patterns, and compares items with [tolerance](../evaluation.md#equality-and-ordering).
+
+## See also
+
+[Key `⌸`](quad-equal.md) applies a function to each group. [Where `⍸`](iota-underbar.md) converts Find’s mask to the starting positions of the matches.

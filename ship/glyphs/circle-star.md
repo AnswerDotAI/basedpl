@@ -41,3 +41,7 @@ At an item below ¯1 under dynamic kinds, and on complex numbers, `⊛1+Y` compu
 f←⊛1+ ◇ f 1E¯17          ⍝ 1ₑ¯17
 softplus←⊛1+* ◇ softplus ¯40   ⍝ 4.248354255ₑ¯18
 ```
+
+## See also
+
+[Exponential / Exponent `*`](star.md) inverts the natural log or the logarithm to a fixed base: `2⊛8` is 3 because `2*3` is 8.

@@ -28,3 +28,7 @@ BPL computes each of these combinations with a dedicated algorithm. [Trains](../
 1 1 2 +/ᵘ⌸ 10 20 30                        ⍝ 30 30
 (•explain "1 1 2 +/ᵘ⌸ 10 20 30").fast.rule  ⍝ ["group folds"]
 ```
+
+## See also
+
+[Classify `=`](equals.md) gives a Boolean mask for each group. [Partition `⊆`](left-shoe-underbar.md) groups runs of adjacent cells.

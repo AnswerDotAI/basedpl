@@ -88,18 +88,20 @@ Inside brackets and parentheses, a line break means `◇`, so each line of a bra
 
 ## Help
 
-`]help` lists the topics available offline. Open a topic by name, as in `]help indexing`, or enter part of its name or title to find matching topics. Names and glyphs work too:
+`]help` lists the offline guides in website sidebar order. Open a section such as `]help Explanations`, a page such as `]help indexing`, or a glyph by its spelling, character name, monadic name or dyadic name.
 
 | Command | Effect |
 |---|---|
-| `]help indexing` | The indexing guide |
-| `]help +` | Help for a name or glyph |
-| `]help mean -source` | Definition source |
+| `]help ↑`, `]help up-arrow`, `]help first`, `]help take` | First / Take |
+| `]help index`, `]help keyed` | The glyphs `⌷` and `:` |
+| `]help keyedarrays`, `]help basedpl` | The axis keys guide and the home page |
+| `]help mean`, `]help mean -source` | Help for your definition, or its source |
 | `]help llms` | The concise language reference |
-| `]help ?` | Help for the predicate glyph |
-| `]help? index(?!ing)` | Regex search over all help text |
+| `]help ?` | The predicate glyph, not a search |
+| `]help ^grade` | Names or titles starting with “grade” |
+| `]help? index(?!ing)` | Matches in names, titles, headings or body text |
 
-Everything after `]help?` is the pattern, without quotes. Search ignores case by default. Results list name and title matches first, then heading matches, then body text matches, and show the command to open each topic. Search uses the same platform-specific regex syntax as [`•r`](system/r.md). For example, `]help? index|select` finds both terms. Outside the browser, `(?-i)` makes the pattern case-sensitive.
+An exact name opens its page. Otherwise `]help` treats the query as a case-insensitive regex on names and titles. Use `]help?` to search the text of every page, even when the pattern is also a name. Enter the pattern without quotes. Results show name matches first, then headings, then other text. Regex syntax is the same as [`•r`](system/r.md) on each platform.
 
 ## Array and function display
 

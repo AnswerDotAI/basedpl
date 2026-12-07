@@ -36,3 +36,7 @@ Where it can, Stencil calls `f` once on all the windows together, in a [batched 
 - `RANK`: specification not a unit, vector or two-row matrix, or more axes than `Y`
 - `LENGTH`: a matrix without two rows
 - `DOMAIN`: no axes, nonpositive sizes or movements, a size of at least twice the length of an axis that isn't empty, an unknown option or edge mode, or a fill that doesn't keep its value as `Y`'s type
+
+## See also
+
+[Windows `↕`](up-down-arrow.md) returns the windows themselves. [Rank `⍤`](jot-diaeresis.md) applies a function to cells without overlapping them.

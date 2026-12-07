@@ -329,6 +329,12 @@ enum TokenKind {
 
 struct Token { kind: TokenKind, span: Span }
 
+#[derive(Clone, Copy)]
+struct ParseContext { numeric: Numeric, float_set: bool, aliases: bool }
+impl ParseContext {
+    fn current(aliases: bool) -> Self { Self { numeric: Numeric::current(), float_set: crate::settings::float_set(), aliases } }
+}
+
 #[derive(Clone)]
 struct Characters<'a> { chars: Peekable<CharIndices<'a>>, aliases: bool }
 impl<'a> Characters<'a> {
@@ -553,6 +559,15 @@ pub fn superscripts() -> String { [SUPERSCRIPT_DIGITS, "⁻ᵀˢₓ"].concat() }
 /// The characters that write a subscript, for the editors' glyph lists.
 pub fn subscripts() -> String { [SUBSCRIPT_DIGITS, "₋"].concat() }
 
+/// A script token, or the subscript minus that starts a negative index.
+pub(crate) fn is_script(text: &str) -> bool {
+    if text == "₋" { return true; }
+    if !text.starts_with(|c: char| !c.is_ascii()) || text.chars().any(char::is_whitespace) { return false; }
+    let mut chars = Characters::new(text, false);
+    matches!(token(&Source::new("<script>", text), &mut chars),
+        Ok(Some(TokenKind::Script(..) | TokenKind::Joiner(_) | TokenKind::Operator(OperatorKind::Super(_))))) && chars.peek().is_none()
+}
+
 /// Number markers and their word names, for Python properties and editor generation.
 pub fn number_marks() -> Vec<(&'static str, &'static str)> {
     MARKS.iter().map(|&(text, mark)| {
@@ -635,20 +650,20 @@ pub(crate) fn prefs_record(nodes: &[Node]) -> Option<&Node> {
     }
 }
 
-/// Whether `tokens` hold a `•prefs` statement on a literal record. If so, its `hanzi_aliases` setting goes into `aliases`, and its numeric settings come into force, for the tokens after it to read under. A setting with an invalid value is left as it was, for the statement's evaluation to report.
-fn header(tokens: &[Token], aliases: &mut bool) -> bool {
+/// Applies a leading literal `•prefs` header only to this parse. Evaluation executes the statement normally. Invalid settings are left for evaluation to report.
+fn header(tokens: &[Token], context: &mut ParseContext) -> bool {
     let Some(start) = tokens.iter().position(|t| !matches!(t.kind, TokenKind::Separator)) else { return false };
     let tokens = &tokens[start..];
     if !matches!(tokens.first().map(|t| &t.kind), Some(TokenKind::System(name)) if crate::system::Entry::find(name) == Some(crate::system::Entry::PREFS)) {
         return false;
     }
-    let Ok(statements) = (Parser { tokens, pos: 0, embedded: false }).pieces(None).and_then(statements) else { return false };
+    let parsed = crate::settings::under(context.numeric, || (Parser { tokens, pos: 0, embedded: false }).pieces(None).and_then(statements));
+    let Ok(statements) = parsed else { return false };
     let [nodes] = statements.as_slice() else { return false };
     let Some(record) = prefs_record(nodes) else { return false };
     let NodeKind::ArrayLiteral(literal) = &record.kind else { unreachable!() };
     let cells = &literal.cells;
-    let (mut numeric, mut float_set) = (Numeric::current(), crate::settings::float_set());
-    for nodes in cells {
+    crate::settings::under(context.numeric, || for nodes in cells {
         let [
             Node { kind: NodeKind::Literal(key), .. },
             Node { kind: NodeKind::Function(Builtin::Primitive(Primitive::Keys)), .. },
@@ -656,21 +671,18 @@ fn header(tokens: &[Token], aliases: &mut bool) -> bool {
         ] = nodes.as_slice()
         else { continue; };
         let Some(key) = crate::keyed::name(key) else { continue };
-        if &*key == "hanzi_aliases" { if let Ok(on) = value.boolean() { *aliases = on; } } else { let _ = numeric.set(&key, value, &mut float_set); }
-    }
-    crate::settings::set_numeric(numeric);
-    crate::settings::set_float_set(float_set);
+        if &*key == "hanzi_aliases" { if let Ok(on) = value.boolean() { context.aliases = on; } }
+        else { let _ = context.numeric.set(&key, value, &mut context.float_set); }
+    });
     true
 }
 
 type Highlights = Vec<(std::ops::Range<usize>, &'static str)>;
 
-/// The tokens of `source`. Each leading `•prefs` statement on a literal record sets the hanzi aliases and the numeric settings that the tokens after it read under, as `header` applies them.
-fn lex(source: &Arc<Source>, aliases: bool, highlights: Option<&mut Highlights>) -> Result<Vec<Token>, ParseFailure> { lexed(source, aliases, highlights) }
-
-fn lexed(source: &Arc<Source>, aliases: bool, mut highlights: Option<&mut Highlights>) -> Result<Vec<Token>, ParseFailure> {
+/// Header preferences live in `context`; numeric construction uses its thread-local scope, never the process's settings store.
+fn lexed(source: &Arc<Source>, context: &mut ParseContext, mut highlights: Option<&mut Highlights>) -> Result<Vec<Token>, ParseFailure> {
     let len = source.text.len();
-    let mut chars = Characters::new(&source.text, aliases);
+    let mut chars = Characters::new(&source.text, context.aliases);
     // A script's first line can name its interpreter.
     if source.text.starts_with("#!") { while chars.next_if(|&(_, c)| c != '\n').is_some() {} }
     let (mut tokens, mut line_break) = (Vec::new(), None);
@@ -679,7 +691,8 @@ fn lexed(source: &Arc<Source>, aliases: bool, mut highlights: Option<&mut Highli
         let span = |end| Span { source: source.clone(), range: start..end };
         if c == '\n' {
             if leading && depth == 0 && tokens.len() > prefix_start {
-                leading = header(&tokens[prefix_start..], &mut chars.aliases);
+                leading = header(&tokens[prefix_start..], context);
+                chars.aliases = context.aliases;
                 prefix_start = tokens.len();
             }
             chars.next();
@@ -687,7 +700,7 @@ fn lexed(source: &Arc<Source>, aliases: bool, mut highlights: Option<&mut Highli
             continue;
         }
         let canonical = chars.spelling();
-        let kind = match token(source, &mut chars) {
+        let kind = match crate::settings::under(context.numeric, || token(source, &mut chars)) {
             Ok(kind) => kind,
             Err(failure) => {
                 let Some(classes) = highlights.as_deref_mut() else { return Err(failure); };
@@ -716,12 +729,13 @@ fn lexed(source: &Arc<Source>, aliases: bool, mut highlights: Option<&mut Highli
             TokenKind::Close(_) | TokenKind::BracketClose(_) | TokenKind::BraceClose => depth = depth.saturating_sub(1), _ => ()
         }
         if leading && depth == 0 && matches!(kind, TokenKind::Separator) {
-            leading = header(&tokens[prefix_start..], &mut chars.aliases);
+            leading = header(&tokens[prefix_start..], context);
+            chars.aliases = context.aliases;
             prefix_start = tokens.len() + 1;
         }
         tokens.push(Token { kind, span: span(position(&mut chars, len)) });
     }
-    let floored = mark_literals(&mut tokens)?;
+    let floored = crate::settings::under(context.numeric, || mark_literals(&mut tokens))?;
     if let Some(classes) = highlights { for (range, class) in classes.iter_mut() { if floored.contains(range) { *class = "monadic-operator"; } } }
     Ok(tokens)
 }
@@ -861,7 +875,7 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
 /// Each token and comment of `text` with its highlight class, as byte ranges in order. The class is the kind that `symbols` gives a glyph, or `"literal"` for a number or a joiner, `"string"` for a character or string literal, `"name"` for a name, `"function"` for a system name, as for a glyph function, `"monadic-operator"` for a superscript operator, `"syntax"` for a subscript or an error guard, and `"comment"` for a comment. Brackets have no class. Text that fails to lex has none either, except an unclosed literal, which is a `"string"` up to where lexing stopped.
 pub fn highlight(text: &str, aliases: bool) -> Vec<(std::ops::Range<usize>, &'static str)> {
     let mut classes = Vec::new();
-    let _ = lex(&Source::new("<highlight>", text), aliases, Some(&mut classes));
+    let _ = lexed(&Source::new("<highlight>", text), &mut ParseContext::current(aliases), Some(&mut classes));
     classes
 }
 
@@ -882,7 +896,7 @@ fn class(kind: &TokenKind, text: &str, canonical: fn(char) -> char) -> Option<&'
 pub fn in_code(text: &str, aliases: bool) -> bool {
     match highlight(text, aliases).pop() {
         Some((range, "comment")) => range.end < text.len(),
-        Some((range, "string")) if range.end == text.len() => lex(&Source::new("<literal>", &text[range]), aliases, None).is_ok(), _ => true
+        Some((range, "string")) if range.end == text.len() => lexed(&Source::new("<literal>", &text[range]), &mut ParseContext::current(aliases), None).is_ok(), _ => true
     }
 }
 
@@ -1281,17 +1295,24 @@ pub(crate) fn key_node(n: &Node) -> bool {
     matches!(n.kind, NodeKind::Literal(_) | NodeKind::Embedded(_) | NodeKind::Name(..) | NodeKind::Group(_) | NodeKind::ArrayLiteral(_))
 }
 
-/// The program in `source`, with numbers that have no marker read as floats of the current settings' default width. The current settings also give literals their kinds. They're the session's within an evaluation or `Session::parse`, and the defaults elsewhere, as in a check of structure without evaluation. A complete input can still have a binding or domain error.
+/// The program in `source`, using a snapshot of the current numeric settings. Leading preference headers affect later literals in this parse without changing the session. A complete input can still have a binding or domain error.
 pub fn parse(source: Arc<Source>) -> ParseStatus { parse_with_aliases(source, false) }
 
 pub(crate) fn parse_with_aliases(source: Arc<Source>, aliases: bool) -> ParseStatus {
-    let tokens = match lex(&source, aliases, None) { Ok(tokens) => tokens, Err(failure) => return failure.into() };
-    parsed_tokens(&tokens, false)
+    match parse_in(source, &mut ParseContext::current(aliases)) {
+        Ok(parsed) => ParseStatus::Complete(parsed), Err(failure) => failure.into()
+    }
+}
+
+fn parse_in(source: Arc<Source>, context: &mut ParseContext) -> Result<Parsed, ParseFailure> {
+    let tokens = lexed(&source, context, None)?;
+    crate::settings::under(context.numeric, || parsed_tokens(&tokens, false))
 }
 
 /// Replace complete placeholder ranges before structural parsing. The final flag makes imported literal data participate in literal stranding, preserving weak kinds without serialization.
 pub(crate) fn parse_embedded(source: Arc<Source>, parts: Vec<(std::ops::Range<usize>, Value, bool)>, aliases: bool) -> ParseStatus {
-    let tokens = match lex(&source, aliases, None) { Ok(tokens) => tokens, Err(failure) => return failure.into() };
+    let mut context = ParseContext::current(aliases);
+    let tokens = match lexed(&source, &mut context, None) { Ok(tokens) => tokens, Err(failure) => return failure.into() };
     let mut tokens = tokens.into_iter().peekable();
     let mut replaced = Vec::new();
     let invalid = || {
@@ -1310,19 +1331,17 @@ pub(crate) fn parse_embedded(source: Arc<Source>, parts: Vec<(std::ops::Range<us
             .push(Token { kind: if literal { TokenKind::Literal(value) } else { TokenKind::Embedded(value) }, span: Span { source: source.clone(), range } });
     }
     replaced.extend(tokens);
-    parsed_tokens(&replaced, true)
-}
-
-fn parsed_tokens(tokens: &[Token], embedded: bool) -> ParseStatus {
-    match (Parser { tokens, pos: 0, embedded }).pieces(None).and_then(statements) {
-        Ok(statements) => {
-            ParseStatus::Complete(Parsed { statements: statements.into_iter().map(|nodes| Statement { nodes, kind: StatementKind::Expression }).collect() })
-        }
-        Err(failure) => failure.into(),
+    match crate::settings::under(context.numeric, || parsed_tokens(&replaced, true)) {
+        Ok(parsed) => ParseStatus::Complete(parsed), Err(failure) => failure.into(),
     }
 }
 
-/// A parse tree node for source tools: its kind, its byte range in the source, its children, and the syntax error of an `Error` node.
+fn parsed_tokens(tokens: &[Token], embedded: bool) -> Result<Parsed, ParseFailure> {
+    let statements = (Parser { tokens, pos: 0, embedded }).pieces(None).and_then(statements)?;
+    Ok(Parsed { statements: statements.into_iter().map(|nodes| Statement { nodes, kind: StatementKind::Expression }).collect() })
+}
+
+/// A parse tree node for source tools: its kind, byte range, children and, for an `Error` node, its diagnostic.
 pub struct SyntaxNode { pub kind: &'static str, pub range: std::ops::Range<usize>, pub children: Vec<SyntaxNode>, pub error: Option<Error> }
 
 impl SyntaxNode {
@@ -1347,8 +1366,10 @@ impl SyntaxNode {
 /// The parse tree of `text`. Kinds are `NodeKind` variant names, plus `Program`, `Statement`, `Body` for each dfn body, `Cell` for each array-literal cell, `Strand` for each strand of literals, `Comment`, and `Error` for lines that don't parse. A `Strand` has a `Literal` child for each item. Separators have no nodes.
 pub fn syntax_tree(text: &str) -> SyntaxNode {
     let source = Source::new("<syntax>", text);
-    let children = match parse(source.clone()) {
-        ParseStatus::Complete(parsed) => parsed.statements.iter().map(statement_node).collect(), _ => recovered(&source)
+    let initial = ParseContext::current(false);
+    let mut context = initial;
+    let children = match parse_in(source.clone(), &mut context) {
+        Ok(parsed) => context.statement_nodes(&parsed.statements), Err(_) => recovered(&source, initial),
     };
     let mut tree = SyntaxNode::new("Program", 0..text.len(), children);
     for (range, class) in highlight(text, false) { if class == "comment" { tree.insert(SyntaxNode::new("Comment", range, Vec::new())) } }
@@ -1356,7 +1377,7 @@ pub fn syntax_tree(text: &str) -> SyntaxNode {
 }
 
 /// The statements of `source`, parsed in chunks of whole lines. A chunk grows a line at a time while it's incomplete. A chunk that is invalid, or incomplete at the end of the text, becomes an `Error` node, whose error span is a range of the whole text.
-fn recovered(source: &Arc<Source>) -> Vec<SyntaxNode> {
+fn recovered(source: &Arc<Source>, mut context: ParseContext) -> Vec<SyntaxNode> {
     let text = source.text.as_str();
     let mut ends: Vec<usize> = text.match_indices('\n').map(|(i, _)| i + 1).chain([text.len()]).collect();
     ends.dedup();
@@ -1365,13 +1386,15 @@ fn recovered(source: &Arc<Source>) -> Vec<SyntaxNode> {
         let mut lines = ends.iter().copied().filter(|&end| end > start).peekable();
         let (end, status) = loop {
             let end = lines.next().expect("a line ends after `start`");
-            match parse(Source::new("<syntax>", &text[start..end])) {
-                ParseStatus::Incomplete(_) if lines.peek().is_some() => continue, status => break (end, status)
+            let mut next = context;
+            match parse_in(Source::new("<syntax>", &text[start..end]), &mut next) {
+                Err(ParseFailure::Incomplete(_)) if lines.peek().is_some() => continue,
+                status => { context = next; break (end, status); }
             }
         };
         match status {
-            ParseStatus::Complete(parsed) => nodes.extend(parsed.statements.iter().map(|s| statement_node(s).shifted(start))),
-            ParseStatus::Incomplete(mut error) | ParseStatus::Invalid(mut error) => {
+            Ok(parsed) => nodes.extend(context.statement_nodes(&parsed.statements).into_iter().map(|node| node.shifted(start))),
+            Err(ParseFailure::Incomplete(mut error) | ParseFailure::Invalid(mut error)) => {
                 if let Some(span) = &mut error.span { *span = Span { source: source.clone(), range: span.range.start + start..span.range.end + start }; }
                 let stop = if text[..end].ends_with('\n') { end - 1 } else { end };
                 nodes.push(SyntaxNode { error: Some(error), ..SyntaxNode::new("Error", start..stop, Vec::new()) });
@@ -1382,41 +1405,48 @@ fn recovered(source: &Arc<Source>) -> Vec<SyntaxNode> {
     nodes
 }
 
-fn list_node(kind: &'static str, nodes: &[Node]) -> SyntaxNode { SyntaxNode::new(kind, cover(nodes).range, nodes.iter().map(syntax_node).collect()) }
-
-fn statement_node(statement: &Statement) -> SyntaxNode { list_node("Statement", &statement.nodes) }
-
-fn syntax_node(node: &Node) -> SyntaxNode {
-    if let Some(strand) = strand_node(node) { return strand; }
-    let children = match &node.kind {
-        NodeKind::Group(nodes) | NodeKind::Run(nodes) => nodes.iter().map(syntax_node).collect(),
-        NodeKind::Scope(target, body) => vec![syntax_node(target), syntax_node(body)],
-        NodeKind::ArrayLiteral(literal) => literal.cells.iter().map(|c| list_node("Cell", c)).collect(),
-        NodeKind::Dfn(definition) => definition.bodies.iter().map(|body| body_node(body, &definition.span)).collect(), _ => Vec::new()
-    };
-    SyntaxNode::new(node.kind.name(), node.span.range.clone(), children)
-}
-
-/// The `Strand` node of a literal that joins several items, with a `Literal` child for each item, or `None` for any other node. The parser keeps no item spans, so this lexes the literal's own text. A superscript there belongs to the item before it, as `Parser::pieces` folds it in.
-fn strand_node(node: &Node) -> Option<SyntaxNode> {
-    let (NodeKind::Literal(_), Span { source, range }) = (&node.kind, &node.span) else { return None };
-    let mut items: Vec<SyntaxNode> = Vec::new();
-    for token in lex(&Source::new("<syntax>", &source.text[range.clone()]), false, None).ok()? {
-        let item = range.start + token.span.range.start..range.start + token.span.range.end;
-        match token.kind {
-            TokenKind::Literal(_) => items.push(SyntaxNode::new("Literal", item, Vec::new())),
-            TokenKind::Script(ScriptKind::Super, _) | TokenKind::Operator(OperatorKind::Super(_)) => items.last_mut()?.range.end = item.end, _ => return None
-        }
+impl ParseContext {
+    fn statement_nodes(self, statements: &[Statement]) -> Vec<SyntaxNode> {
+        statements.iter().map(|s| self.list_node("Statement", &s.nodes)).collect()
     }
-    (items.len() > 1).then(|| SyntaxNode::new("Strand", range.clone(), items))
-}
 
-/// A dfn body. Only `{}` has an empty body, which spans the text between its braces.
-fn body_node(body: &[Statement], dfn: &Span) -> SyntaxNode {
-    let range = match (body.first(), body.last()) {
-        (Some(first), Some(last)) => cover(&first.nodes).range.start..cover(&last.nodes).range.end, _ => dfn.range.start + 1..dfn.range.end - 1
-    };
-    SyntaxNode::new("Body", range, body.iter().map(statement_node).collect())
+    fn list_node(self, kind: &'static str, nodes: &[Node]) -> SyntaxNode {
+        SyntaxNode::new(kind, cover(nodes).range, nodes.iter().map(|n| self.syntax_node(n)).collect())
+    }
+
+    fn syntax_node(self, node: &Node) -> SyntaxNode {
+        if let Some(strand) = self.strand_node(node) { return strand; }
+        let children = match &node.kind {
+            NodeKind::Group(nodes) | NodeKind::Run(nodes) => nodes.iter().map(|n| self.syntax_node(n)).collect(),
+            NodeKind::Scope(target, body) => vec![self.syntax_node(target), self.syntax_node(body)],
+            NodeKind::ArrayLiteral(literal) => literal.cells.iter().map(|c| self.list_node("Cell", c)).collect(),
+            NodeKind::Dfn(definition) => definition.bodies.iter().map(|body| self.body_node(body, &definition.span)).collect(), _ => Vec::new()
+        };
+        SyntaxNode::new(node.kind.name(), node.span.range.clone(), children)
+    }
+
+    /// Re-lexes a strand because its combined value no longer holds each item's source range.
+    fn strand_node(mut self, node: &Node) -> Option<SyntaxNode> {
+        let (NodeKind::Literal(_), Span { source, range }) = (&node.kind, &node.span) else { return None };
+        let mut items: Vec<SyntaxNode> = Vec::new();
+        let tokens = lexed(&Source::new("<syntax>", &source.text[range.clone()]), &mut self, None).ok()?;
+        for token in tokens {
+            let item = range.start + token.span.range.start..range.start + token.span.range.end;
+            match token.kind {
+                TokenKind::Literal(_) => items.push(SyntaxNode::new("Literal", item, Vec::new())),
+                TokenKind::Script(ScriptKind::Super, _) | TokenKind::Operator(OperatorKind::Super(_)) => items.last_mut()?.range.end = item.end,
+                _ => return None,
+            }
+        }
+        (items.len() > 1).then(|| SyntaxNode::new("Strand", range.clone(), items))
+    }
+
+    fn body_node(self, body: &[Statement], dfn: &Span) -> SyntaxNode {
+        let range = match (body.first(), body.last()) {
+            (Some(first), Some(last)) => cover(&first.nodes).range.start..cover(&last.nodes).range.end, _ => dfn.range.start + 1..dfn.range.end - 1
+        };
+        SyntaxNode::new("Body", range, self.statement_nodes(body))
+    }
 }
 
 impl NodeKind {

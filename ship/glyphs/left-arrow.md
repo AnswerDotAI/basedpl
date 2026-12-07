@@ -49,3 +49,7 @@ a←1 2 3 ◇ a.[0]←7 8 9 ◇ a   ⍝ [[7 8 9] 2 3]
 ```
 
 A write stops a trace under `∂`, which then runs the call without a program. See [differentiating writes](../autodiff.md#writes) for the updates that `∂` supports.
+
+## See also
+
+[Under `@`](at.md) changes a selection without assigning to a name. Use a [bracket pattern](brackets.md) such as `[a b]←v` to assign several names at once.

@@ -104,7 +104,7 @@ Entry: Dyalog diff, example, defining page. Index, not reference: read a feature
 - [Random](system-functions.md#random-numbers-and-distributions): `•rand` `•distribution`.
 - [Positions](system-functions.md#positions): `•index` `•edge`.
 - [Programs](system-functions.md#programs): `•load` `•signal` `•storage` `•detach` `•float` `•time` `•host` `•delay`; browser: `•js`.
-- [Introspection](system-functions.md#introspection): `•nc` `•nl` `•src` `•ex` `•explain` `•memory`.
+- [Introspection](system-functions.md#introspection): `•glyphs` `•nc` `•nl` `•src` `•ex` `•explain` `•memory`.
 
 ## Optional
 

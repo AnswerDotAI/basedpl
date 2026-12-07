@@ -23,3 +23,7 @@ Seeds, `⍠K` and errors follow [`\`](backslash.md).
 ```bpl
 ×⍀⁻[1 2◇3 8]   ⍝ [1 2◇3 4]
 ```
+
+## See also
+
+[Scan `\`](backslash.md) runs along the last axis. [Reduce first `⌿`](slash-bar.md) folds the first axis to one result per column of a matrix.

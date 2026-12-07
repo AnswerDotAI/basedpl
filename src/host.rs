@@ -1,7 +1,7 @@
 //! What the native build takes from its operating system and crates: the clock, files, the environment, Unicode normalization, `•fetch`'s transport and `•r`'s regular expressions. `host_web.rs` gives the browser's versions of the same functions. Each passes straight through to its host, and keeps the host's own behaviour and syntax.
 use crate::cancel::check;
 use crate::{Error, array::generated_len, data::{Request, Response}, regex::Match};
-use std::{collections::HashMap, io, path::{Path, PathBuf}, sync::{OnceLock, RwLock}, time::Duration};
+use std::{collections::HashMap, io, path::{Path, PathBuf}, sync::{OnceLock, RwLock}};
 
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> { std::fs::read(path) }
 /// The name that identifies the file at `path`, for `•load`'s cycle check.
@@ -65,8 +65,9 @@ pub(crate) fn fetch(request: Request) -> Result<Response, Error> {
 }
 
 /// What the system's `curl` writes when run with `args`, given `body` as its input. An interrupt stops it.
+#[cfg(not(target_os = "ios"))]
 fn curl(args: &[String], body: Option<Vec<u8>>, url: &str) -> Result<Vec<u8>, Error> {
-    use std::{io::{Read, Write}, process::{Command, Stdio}};
+    use std::{io::{Read, Write}, process::{Command, Stdio}, time::Duration};
     let mut child = Command::new("curl").args(args).stdin(if body.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped())
         .stderr(Stdio::piped()).spawn().map_err(|e| Error::io("•fetch needs curl", e))?;
     if let (Some(body), Some(mut input)) = (body, child.stdin.take()) { std::thread::spawn(move || input.write_all(&body)); }
@@ -79,6 +80,11 @@ fn curl(args: &[String], body: Option<Vec<u8>>, url: &str) -> Result<Vec<u8>, Er
     let mut message = String::new();
     child.stderr.take().expect("stderr is piped").read_to_string(&mut message).map_err(|e| Error::io(url, e))?;
     Err(Error::io(url, message.trim().trim_start_matches("curl: ")))
+}
+
+#[cfg(target_os = "ios")]
+fn curl(_: &[String], _: Option<Vec<u8>>, url: &str) -> Result<Vec<u8>, Error> {
+    Err(Error::io(url, "•fetch requires a native HTTP transport on iOS; the external curl transport is unavailable"))
 }
 
 /// A compiled pattern for `•r` and help search, in fancy-regex's syntax.

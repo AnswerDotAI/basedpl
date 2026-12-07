@@ -33,3 +33,7 @@ In Python, `f.bitwise` constructs `fᵇ`. The `&`, `|` and `~` operators of `Arr
 
 - `DOMAIN`: a character argument, a float that isn't a whole number (within `1E¯14` with Mathish on), or an operand that gives a value that isn't Boolean
 - `LENGTH`: an operand that gives several items, such as the constant `1 0`
+
+## See also
+
+[And `∧`](wedge.md), [Or `∨`](vee.md) and [NOT `~`](tilde.md) operate on Boolean values. Apply `ᵇ` to any of them to operate on the bits of an integer.

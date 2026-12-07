@@ -15,3 +15,7 @@ Monadic operator. Keys: `Alt-Minus /`. Hanzi: `汇` (`匯`)
 ```
 
 Identities, `⍠K` and errors follow [`/`](slash.md).
+
+## See also
+
+[Reduce `/`](slash.md) folds along the last axis, across the rows of a matrix. [Scan first `⍀`](backslash-bar.md) gives the running results down each column.

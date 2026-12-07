@@ -28,3 +28,7 @@ Includes rational and complex LCM. Inputs are finite. Empty reduction identity: 
 ```bpl
 ∧⁻[2 π0.5]   ⍝ 0j2
 ```
+
+## See also
+
+[Real-imag / Or `∨`](vee.md) gives real and imaginary parts with one argument, GCD or Boolean OR with two. [NAND `⊼`](wedge-bar.md) negates Boolean AND.

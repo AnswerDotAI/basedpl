@@ -30,3 +30,7 @@ Items of `N` are nonnegative whole numbers. A unit or one-item `N` applies to ev
 ⊆⁻⊂1 2             ⍝ 1 2
 1 1 2⊆⁻(1 2◇3)   ⍝ 1 2 3
 ```
+
+## See also
+
+[Enclose / Partitioned enclose `⊂`](left-shoe.md) encloses even an already nested array. In its dyad every positive count starts a partition.

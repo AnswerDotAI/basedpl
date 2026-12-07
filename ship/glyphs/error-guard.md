@@ -28,3 +28,7 @@ A guard that names INTERRUPT ends the interrupt, and its handler runs until anot
 APL difference: Dyalog's guards take error numbers. BPL's take names.
 
 [1]: ../system/signal.md
+
+## See also
+
+A [predicate `?`](question.md) branches on a condition in a dfn. An error guard branches on an error raised later in the dfn.

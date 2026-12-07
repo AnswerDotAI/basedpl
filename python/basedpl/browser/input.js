@@ -1,4 +1,6 @@
-export default (symbols, layout) => {
+import {symbols, spellings, keyboard} from './language.js';
+
+export default () => {
     const comments = new Set(symbols.filter(s => s.kind === 'comment').flatMap(s => [...s.glyph, ...s.hanzi.join('')]));
     // US physical keys, before macOS Option or another layout transforms event.key.
     const punctuation = {Backquote: '`~', Minus: '-_', Equal: '=+', BracketLeft: '[{', BracketRight: ']}',
@@ -10,62 +12,27 @@ export default (symbols, layout) => {
         return punctuation[code]?.[Number(shiftKey)];
     }
 
-    // Composed input from `layout.json`, with the same rules as the REPL and the macOS layout. `pending` is the dead-key state
-    // that the next key completes.
+    // The next stroke completes this dead-key state.
     let pending = null;
     const act = action => typeof action === 'string' ? (pending = null, action) : (pending = action.state, '');
     // What a key types: `{text, stop}`, where `stop` means the key itself does nothing more, or nothing for an ordinary key.
     // `option` is whether an Option chord counts here.
     function press(ev, option) {
-        const key = usKey(ev);
-        if (pending) {
-            const name = pending, state = layout.states[name];
-            pending = null;
-            if (ev.key === 'Backspace' || ev.key === 'Escape') return {text: '', stop: true};
-            if (!ev.ctrlKey && !ev.metaKey) {
-                if (key in state.keys) return {text: act(state.keys[key]), stop: true};
-                if (key === ' ' || layout.option[key]?.state === name) return {text: state.terminator, stop: true};
-            }
-            // Any other key types the terminator, then acts as if nothing were pending.
-            const rest = press(ev, option);
-            return {text: state.terminator + (rest?.text ?? ''), stop: rest?.stop ?? false};
-        }
+        const state = keyboard.states[pending], key = usKey(ev), plain = !ev.ctrlKey && !ev.metaKey;
+        pending = null;
+        const stroke = ev.key === 'Backspace' ? '\b' : ev.key === 'Escape' ? '\x1b' : plain ? key : undefined;
+        const follow = state?.keys[stroke];
+        if (follow !== undefined) return {text: act(follow), stop: true};
         // Native Option can hide the alias character; accept its US physical chord too.
-        const action = option && ev.altKey && !ev.ctrlKey && !ev.metaKey
-            ? layout.alt_aliases[ev.key] ?? (Object.values(layout.alt_aliases).includes(key) ? key : layout.option[key]) : null;
-        if (action) return {text: act(action), stop: true};
+        const action = option && ev.altKey && plain
+            ? keyboard.alt_aliases[ev.key] ?? (Object.values(keyboard.alt_aliases).includes(key) ? key : keyboard.option[key]) : null;
+        if (action || state) return {text: (state?.terminator ?? '') + (action ? act(action) : ''), stop: !!action};
     }
     const reset = () => { pending = null; };
 
-    // Every name ranks alike at each level: exact, prefix, then prefixes of hyphen-separated parts. Each match carries the name it
-    // matched by, the glyph name where several of a glyph's names match equally, as in `matches` in `symbols.rs`.
     function matches(query) {
         query = query.toLowerCase();
-        const letters = word => word.replaceAll('-', '');
-        let best = Infinity, found = [];
-        for (const {glyph, name, monad, dyad} of symbols) {
-            let rank = Infinity, matched;
-            [name, monad, dyad].filter(Boolean).forEach(word => {
-                const level = letters(word) === query ? 0 : letters(word).startsWith(query) ? 1 : 2;
-                if (level === 2) {
-                    let rest = query;
-                    for (const part of word.split('-')) {
-                        let n = 0;
-                        while (n < part.length && part[n] === rest[n]) n++;
-                        if (!n) break;
-                        rest = rest.slice(n);
-                        if (!rest) break;
-                    }
-                    if (rest) return;
-                }
-                if (level < rank) { rank = level; matched = word; }
-            });
-            if (rank < best) { best = rank; found = []; }
-            if (rank < Infinity && rank === best) found.push([glyph, matched]);
-        }
-        // A name that is a prefix of every other match wins: `om gives omega, `omu gives omega-underbar.
-        const shortest = found.find(([, a]) => found.every(([, b]) => letters(b).startsWith(letters(a))));
-        return shortest && found.length > 1 ? [shortest] : found;
+        return spellings.find(([word]) => word.startsWith(query))?.[1] ?? [];
     }
 
     function inCode(text, python = false) {

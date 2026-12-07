@@ -21,3 +21,7 @@ Function. Keys: `Alt-Minus 0`. Hanzi: `方/否`. Ranks: `0` monadic, `0 0` dyadi
 ```bpl
 ⊼⁻9   ⍝ 3
 ```
+
+## See also
+
+[Sqrt `√`](radical.md) gives the principal square root. Boolean [And `∧`](wedge.md) is true exactly when NAND is false.

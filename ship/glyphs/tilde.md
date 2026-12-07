@@ -34,3 +34,7 @@ An atom on the right acts as a one-item vector.
 
 - `RANK`: `Y` is a scalar, or the set operation would compare cells of different ranks
 - `LENGTH`: the major cells of `X` and `Y` differ in shape
+
+## See also
+
+[Bitwise `ᵇ`](superscript-b.md) applies NOT to every bit of a whole number. [Intersection `∩`](up-shoe.md) keeps the cells that Without removes.

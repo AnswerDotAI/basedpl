@@ -21,3 +21,7 @@ On Booleans, `≠` is its own inverse with either argument fixed.
 ```bpl
 1 0≠⁻1 1   ⍝ $f $t
 ```
+
+## See also
+
+[Unique `∪`](down-shoe.md) returns the cells that the unique mask marks. [Equal `=`](equals.md) compares corresponding items for equality.

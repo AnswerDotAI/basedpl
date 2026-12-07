@@ -26,3 +26,7 @@ Axes match as arithmetic pairs them. An axis matches another with the same name,
 ["a":1 "b":2]≡["b":2 "a":1]    ⍝ $t
 ["a":1 "b":2]≡1 2              ⍝ $t
 ```
+
+## See also
+
+[Equal `=`](equals.md) compares corresponding items. [Not match `≢`](equal-underbar-slash.md) negates the whole-array test.

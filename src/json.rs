@@ -21,6 +21,14 @@ pub(crate) fn integer(n: &Number) -> Option<Json> {
 pub(crate) fn parse(left: Option<&Value>, right: &Value, _: &Span) -> Result<Value, Error> {
     let opts = Options::new("•json", left, None, &["fill", "types"])?;
     let read = json5::from_str(&text(right)?).map_err(|e| Error::domain(format!("JSON {e}")))?;
+    decoded(read, opts)
+}
+
+pub(crate) fn from_value(value: Json) -> Result<Value, Error> {
+    decoded(serde_json::from_value(value).map_err(|e| Error::domain(format!("JSON {e}")))?, Options::new("•json", None, None, &[])?)
+}
+
+fn decoded(read: Read, opts: Options) -> Result<Value, Error> {
     let types = match opts.columns("types")? {
         crate::data::Columns::Named(types) if types.values().all(|t| matches!(t, Value::Number(_))) => types,
         _ => return Err(Error::domain("•json types must be a record from field names to numbers")),

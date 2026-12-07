@@ -48,8 +48,6 @@ A function right operand computes the ranks from the arguments, as BQN's `⎉` d
 [1 2] +⍤{≢ρα} [10 20◇30 40]   ⍝ [11 22◇31 42]
 ```
 
-To apply a function along chosen axes, see [Axis](quad-colon.md).
-
 ## Calls on the whole argument
 
 Rank has whole-argument routes for these functions:
@@ -78,3 +76,7 @@ Rank calls any other function, a dfn included, once on all the cells together wh
 - `RANK`: a rank operand that is not a unit or vector
 - `LENGTH`: a rank operand with more than three items
 - `DOMAIN`: ranks that aren't whole
+
+## See also
+
+[Each `¨`](diaeresis.md) passes items directly and keeps each result as one item. [Axis `⍠`](quad-colon.md) chooses the axes of a cell by number or name rather than by rank.

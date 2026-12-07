@@ -1,5 +1,5 @@
 //! Glyph completion and terminal input. Source execution never rewrites aliases.
-use basedpl::{in_code, symbols::{Action, chord, entry, find, layout, matches, symbols}};
+use basedpl::{in_code, symbols::{Action, chord, entry, layout, matches, symbols}};
 use rustyline::{
     Cmd, CompletionType, ConditionalEventHandler, Config, Context, Editor, Event, EventContext, EventHandler, Helper, KeyCode, KeyEvent, Modifiers, RepeatCount,
     completion::{Completer, Pair}, highlight::{CmdKind, Highlighter}, hint::{Hint, Hinter}, history::DefaultHistory,
@@ -22,21 +22,18 @@ struct Input {
 impl Input {
     /// Types an action's text, or waits in its dead-key state for the next key.
     fn act(&mut self, action: &Action) -> Cmd {
-        match action { Action::Text(text) => Cmd::Insert(1, text.clone()), Action::State(name) => { self.dead = Some(name.clone()); Cmd::Repaint } }
+        match action { Action::Text(text) if text.is_empty() => Cmd::Repaint, Action::Text(text) => Cmd::Insert(1, text.clone()),
+            Action::State(name) => { self.dead = Some(name.clone()); Cmd::Repaint } }
     }
 
-    /// The next key after a dead key. A listed key types its text or moves on, with or without Alt. Repeating the prefix key or Space types the terminator. Backspace and Escape cancel and type nothing. Any other key types the terminator, then acts as if nothing were pending. Enter submits the line with the terminator added.
+    /// Rustyline accepts only one command, so combine an unlisted key with the terminator before sending it.
     fn pending_key(&mut self, name: &str, key: KeyEvent, line: &str, pos: usize) -> Cmd {
         let state = layout().state(name);
-        match key {
-            KeyEvent(KeyCode::Backspace | KeyCode::Esc, _) => return Cmd::Repaint,
-            KeyEvent(KeyCode::Char(' '), m) if m.difference(Modifiers::ALT).is_empty() => return Cmd::Insert(1, state.terminator.clone()),
-            KeyEvent(KeyCode::Char(c), m) if m.difference(Modifiers::SHIFT | Modifiers::ALT).is_empty() => {
-                if let Some(action) = find(&state.keys, c) { return self.act(action); }
-                if matches!(layout().alt(c), Some(Action::State(next)) if next == name) { return Cmd::Insert(1, state.terminator.clone()); }
-            }
-            _ => {}
-        }
+        let c = match key {
+            KeyEvent(KeyCode::Backspace, _) => Some('\x08'), KeyEvent(KeyCode::Esc, _) => Some('\x1b'),
+            KeyEvent(KeyCode::Char(c), m) if m.difference(Modifiers::SHIFT | Modifiers::ALT).is_empty() => Some(c), _ => None
+        };
+        if let Some(action) = c.and_then(|k| state.action(k)) { return self.act(action); }
         if key == KeyEvent::from('\r') || key == KeyEvent::from('\n') { self.pending = Some((pos..pos, state.terminator.clone())); return Cmd::AcceptLine; }
         match self.key(key, line, pos) {
             Some(Cmd::Insert(n, text)) => Cmd::Insert(n, format!("{}{text}", state.terminator)),
@@ -118,7 +115,7 @@ impl Hinter for Symbols {
     fn hint(&self, line: &str, pos: usize, _: &Context) -> Option<Suggestion> {
         if let Some(name) = &self.0.lock().unwrap().dead {
             let state = layout().state(name);
-            let keys: String = layout().display_keys(&state.keys).map(|(key, _)| key).collect();
+            let keys: String = layout().display_keys(state.choices()).map(|(key, _)| key).collect();
             return Some(Suggestion(format!("  {}:{keys}", state.terminator)));
         }
         let (_, prefix) = entry(line, pos, self.0.lock().unwrap().aliases)?;

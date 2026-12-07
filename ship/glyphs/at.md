@@ -113,3 +113,7 @@ See [assigning an inverse](../assignment.ipynb#inverses-and-derivatives).
 - `LENGTH`: paths in `g` end at cells of different shapes, or some at items and some at cells
 - `LENGTH`: with positions or `[p]`, a left argument doesn't line up with `Y`
 - `LENGTH`: the mask from `[p]` doesn't agree with the axes of `Y`
+
+## See also
+
+[Assign `←`](left-arrow.md) updates a selection in a named array. [Over `⍥`](circle-diaeresis.md) transforms both arguments without transforming the result back. Use [Agenda `⍚`](diamond-underbar.md) to apply different functions to different cells.

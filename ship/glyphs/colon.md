@@ -50,3 +50,7 @@ axes←["city":"NY" "LA";"month":"Jan" "Feb" "Mar"]
 L←"a" "b" ◇ Y←["r":2]ρ1 2
 ρL:⁻L:Y                     ⍝ ["r":2]ₓ
 ```
+
+## See also
+
+List the keys along an axis with [Indices `ι`](iota.md). Use [Index `⌷`](squad.md) to select by key or position.

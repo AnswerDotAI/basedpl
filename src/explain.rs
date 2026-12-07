@@ -116,7 +116,7 @@ pub(crate) fn program(event: &'static str, steps: usize, listing: impl FnOnce() 
 }
 
 /// Records the compile of a block stage's kernel, with the glyphs of the stage's calls that `glyphs` gives and the compile's `time`.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 pub(crate) fn compiled(glyphs: impl FnOnce() -> String, time: std::time::Duration) {
     events::emit(|_| Detail::Compile { glyphs: glyphs(), microseconds: time.as_micros() as usize });
 }

@@ -24,3 +24,7 @@ Complex floor uses APL's Gaussian-integer rule.
 "abc"⌊"bab"       ⍝ "aab"
 3⌊'a'             ⍝ 3
 ```
+
+## See also
+
+[Ceiling / Maximum `⌈`](upstile.md) rounds up or selects the greater item. [Less `<`](less-than.md) compares two items without selecting one.

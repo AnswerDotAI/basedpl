@@ -32,3 +32,7 @@ Parentheses group a derived function between its arguments, as in `2(+⍣3)1`. W
 ```
 
 For a scalar, use [`⊂`](left-shoe.md) on a subject or [`ˢ`](../scripts.ipynb#making-a-scalar) on a subject or function. [Types of brackets](../bracket-types.ipynb) compares parentheses with brackets and braces.
+
+## See also
+
+[Brackets](brackets.md) build an array from their contents. [Braces `{ }`](braces.md) define a function or operator.

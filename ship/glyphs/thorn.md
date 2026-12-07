@@ -31,3 +31,7 @@ An empty `D`, `⍬` or `''`, gives `⍕Y`'s text without the markers of numbers'
 ```
 
 Formatting is independent of REPL boxing.
+
+## See also
+
+[IO `⎕`](quad.md) prints a value. To write BPL source that can be read back, use the inverse of [Execute `⍎`](hydrant.md).

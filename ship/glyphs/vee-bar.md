@@ -21,3 +21,7 @@ Function. Keys: `Alt-Minus 9`. Hanzi: `双/莫` (`雙/莫`). Ranks: `0` monadic,
 ```bpl
 ⊽⁻8   ⍝ 4
 ```
+
+## See also
+
+[Add `+`](plus.md) doubles a number when both arguments are that number. Boolean [Or `∨`](vee.md) is true exactly when NOR is false.

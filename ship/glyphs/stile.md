@@ -17,3 +17,7 @@ Function. Hanzi: `绝/余` (`絕/餘`). Ranks: `0` monadic, `0 0` dyadic
 ```
 
 Complex residue uses complex floor.
+
+## See also
+
+[Polar `∧`](wedge.md) gives both magnitude and angle. [Divide `÷`](obelus.md) gives the floor quotient for machine integers, rather than the remainder.

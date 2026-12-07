@@ -30,6 +30,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "BasedPL, the Based-array Programming Language, is an APL-derived array language, borrowing ideas from J and BQN, with an emphasis on simple, consistent notation."
+repository = "https://github.com/AnswerDotAI/basedpl"
+include = [
+    "/Cargo.toml", "/build.rs", "/src/**",
+    "/README.md", "/LICENSE",
+    "/ship/llms.txt",
+    "/python/basedpl/browser/layout.json",
+    "/wheel/data/share/jupyter/kernels/bpl/kernel.json",
+]
 
 [lib]
 doctest = false
@@ -116,8 +124,11 @@ debug-assertions = true
 default = ["native"]
 # rustymath's own linear algebra, beside Accelerate on macOS, for `RUSTYMATH_NATIVE=1`. The Mac release builds turn it off.
 native = ["rustymath/default"]
+jupyter = ["dep:kernmini", "dep:async-trait"]
 
 [dependencies]
+kernmini = { workspace = true, optional = true }
+async-trait = { version = "0.1", optional = true }
 csv = "1"
 tempfile = "3"
 serde = ">=1.0.229, <2"
@@ -129,7 +140,7 @@ num-bigint = ">=0.4.6, <0.5"
 num-traits = ">=0.2.19, <1"
 half = { version = ">=2.7.1, <3", features = ["num-traits"] }
 rustymath.workspace = true
-basedpl-image = { path = "image" }
+basedpl-image = { path = "image", version = "0.1.101" }
 strength_reduce = ">=0.2.4, <1"
 rand = { version = ">=0.10.2, <1", features = ["chacha"] }
 # AnswerDotAI's fork measures text with a canvas, which works in a Web Worker: plotters-rs/plotters#746.
@@ -161,7 +172,10 @@ icu_normalizer = ">=2, <3"
 fancy-regex = "0.20"
 walkdir = ">=2.5.0, <3"
 globset = ">=0.4.20, <1"
-basedpl-jit = { path = "jit" }
+
+# iOS uses the precompiled Rust kernels; native JIT is a separate platform capability.
+[target.'cfg(not(any(all(target_arch = "wasm32", target_os = "unknown"), target_os = "ios")))'.dependencies]
+basedpl-jit = { path = "jit", version = "0.1.101" }
 
 # The browser build. `build.rs` sets `cfg(web)` for the same target.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
@@ -177,6 +191,3 @@ psm = ">=0.1.32, <0.2"
 [dev-dependencies]
 basedpl-testkit = { path = "testkit" }
 rustymath-timing.workspace = true
-
-[build-dependencies]
-serde_json = "1"

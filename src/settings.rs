@@ -1,4 +1,4 @@
-//! The settings that `•prefs` changes, held once for the whole process. Code on any thread reads them, and a computation reads the settings in force when it runs. `•prefs` writes them, the lexer writes the settings in a source's leading `•prefs` header as it reads them, and `reset` restores the defaults, as `]clear` does. Nothing keeps a setting to put back later, except that a pending array computes its items under the numeric settings that planned it (`under`). Rustymath holds the thread count, the one setting that it reads itself (`rustymath::parallel::set_threads`).
+//! The settings that `•prefs` changes, held once for the whole process. Evaluation writes them, and `reset` restores the defaults, as `]clear` does. Parsing snapshots numeric settings and applies source headers locally; reading or inspecting source does not change this store. A pending array computes its items under the numeric settings that planned it (`under`). Rustymath holds the thread count, the one setting that it reads itself (`rustymath::parallel::set_threads`).
 //!
 //! Each setting that calls and scalar operations read is an atomic, read with a relaxed load. A read of several settings can see some of them from before a concurrent write and some from after it. The display settings, which only display reads, sit behind a lock.
 use crate::{display, number::{Kinds, Numeric}};
@@ -60,21 +60,21 @@ const UNSET: u8 = u8::MAX;
 static DISPLAY: LazyLock<RwLock<[display::Settings; 2]>> = LazyLock::new(|| RwLock::new([display::Settings::default(); 2]));
 
 thread_local! {
-    /// The numeric settings of the force that this thread runs (`under`), which `numeric`, `int_storage` and `float_width` give in place of the process's.
+    /// Scoped numeric settings for literal construction or a pending-array force (`under`), which `numeric`, `int_storage` and `float_width` give in place of the process's.
     static PLANNED: std::cell::Cell<Option<Numeric>> = const { std::cell::Cell::new(None) };
 }
 
-/// The numeric settings of the force that this thread runs, if one runs.
+/// This thread's numeric override for parsing or forcing, if one is active.
 #[inline]
 fn planned() -> Option<Numeric> { PLANNED.with(std::cell::Cell::get) }
 
-/// `f`, run with `numeric` as this thread's numeric settings: a pending array computes its items under the settings that planned it, whatever `•prefs` has set since. Code that the force runs on other threads reads no settings: a block stage's folds take theirs from the plan (`BlockFold::settings`).
+/// `f`, run with `numeric` as this thread's numeric settings. Literal construction uses the parser's local header preferences; a pending array uses the settings that planned it, whatever `•prefs` has set since. Code that the force runs on other threads reads no settings: a block stage's folds take theirs from the plan (`BlockFold::settings`).
 pub(crate) fn under<T>(numeric: Numeric, f: impl FnOnce() -> T) -> T {
     let _restore = std::mem::DropGuard::new(PLANNED.replace(Some(numeric)), |prior| PLANNED.set(prior));
     f()
 }
 
-/// The numeric settings in force: a running force's (`under`), or the process's. Callers read them through `Numeric::current`.
+/// The numeric settings in force: this thread's override (`under`), or the process's. Callers read them through `Numeric::current`.
 #[inline]
 pub(crate) fn numeric() -> Numeric {
     if let Some(numeric) = planned() { return numeric; }
@@ -145,11 +145,11 @@ pub fn set_small_sizes(on: bool) { set_sizes(if on { Sizes::SMALL } else { UNSET
 pub(crate) fn verifies() -> bool { VERIFIES.load(Relaxed) }
 pub fn set_verifies(on: bool) { VERIFIES.store(on, Relaxed) }
 
-/// How block stages compile their parts (`blocks::Blocks::compiles`): by the compile policy, every stage on its first run, or none. The reference harness sets it for each run, and `tests/jit.rs` sets it to compare compiled stages with uncompiled ones (`compiled_runs`). Timings compare compiled stages with none through `BASEDPL_COMPILE`. The browser build compiles nothing.
+/// How block stages compile their parts (`blocks::Blocks::compiles`): by the compile policy, every stage on its first run, or none. The reference harness sets it for each run, and `tests/jit.rs` sets it to compare compiled stages with uncompiled ones (`compiled_runs`). Timings compare compiled stages with none through `BASEDPL_COMPILE`. Targets without native JIT compile nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Compiles { Policy, Always, Never }
 
-#[cfg(not(web))]
+#[cfg(native_jit)]
 impl Compiles {
     /// `always` or `never` from `BASEDPL_COMPILE`, read once for the process, and otherwise the policy.
     fn from_env() -> Self {
@@ -161,7 +161,7 @@ impl Compiles {
 }
 
 /// When block stages compile their parts: as `set_compiles` set it, or as `Compiles::from_env` gives it until then and after each `reset`.
-#[cfg(not(web))]
+#[cfg(native_jit)]
 pub(crate) fn compiles() -> Compiles {
     match COMPILES.load(Relaxed) { 0 => Compiles::Policy, 1 => Compiles::Always, 2 => Compiles::Never, _ => Compiles::from_env() }
 }

@@ -27,3 +27,7 @@ Use [`○`](circle.md) to turn an angle into a unit-circle point.
 2π⁻4      ⍝ π0.5
 π↢2 ⁻ 4   ⍝ 8÷π1
 ```
+
+## See also
+
+[Circular `○`](circle.md) takes angles in radians for sine, cosine and tangent. [Polar `∧`](wedge.md) gives the magnitude and angle of a complex number.

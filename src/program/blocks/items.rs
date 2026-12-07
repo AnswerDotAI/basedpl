@@ -12,7 +12,7 @@ impl<'a, 'b> Last<'a, 'b> {
 }
 
 /// What a stage's fold gets for each block: the block that the last step wrote, or the total of the block's `n` items as its 8-byte slot holds it, which a compiled part folded as the fold folds a block (`Blocks::over`).
-pub(super) enum Folded<'a> { Held(&'a Buffer), #[cfg_attr(web, expect(dead_code, reason = "the browser build compiles nothing"))] Total(usize, u64) }
+pub(super) enum Folded<'a> { Held(&'a Buffer), #[cfg_attr(not(native_jit), expect(dead_code, reason = "this target compiles no JIT kernels"))] Total(usize, u64) }
 
 /// Writes items `at..at + n` of `buffer` to `out`, from position `start`, as bytes of their type. SAFETY: `out` must have room for `start + n` items of the buffer's type, and no other call may write those items meanwhile.
 pub(super) unsafe fn write(buffer: &Buffer, at: usize, out: &Shared, start: usize, n: usize) {
@@ -41,12 +41,12 @@ unsafe impl Sync for Shared {}
 /// Types held by a stage's buffers and final slots.
 pub(super) trait Item: Stored + rustymath::buffer::OutputItem + Sync {
     fn last<'a, 'b>(slots: &'a mut Slots<'b, Self>) -> Last<'a, 'b>;
-    #[cfg(not(web))] fn slot(self) -> u64;
+    #[cfg(native_jit)] fn slot(self) -> u64;
 }
 
 macro_rules! items {
-    (@slot float) => { #[cfg(not(web))] fn slot(self) -> u64 { jit::float_slot(f64::from(self)) } };
-    (@slot int) => { #[cfg(not(web))] fn slot(self) -> u64 { jit::integer_slot(i64::from(self)) } };
+    (@slot float) => { #[cfg(native_jit)] fn slot(self) -> u64 { jit::float_slot(f64::from(self)) } };
+    (@slot int) => { #[cfg(native_jit)] fn slot(self) -> u64 { jit::integer_slot(i64::from(self)) } };
     ($($t:ty => $k:ident);+ $(;)?) => {$(
         impl Item for $t {
             fn last<'a, 'b>(slots: &'a mut Slots<'b, Self>) -> Last<'a, 'b> { Last::Output(slots.into()) }

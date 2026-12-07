@@ -23,3 +23,7 @@ Function. Keys: `Alt-<`. Hanzi: `限/退`. Ranks: `0` monadic, `0 0` dyadic
 ```bpl
 ≤⁻4   ⍝ 5
 ```
+
+## See also
+
+[Increment `≥`](greater-than-or-equal.md) undoes Decrement. [Less `<`](less-than.md) excludes equality.

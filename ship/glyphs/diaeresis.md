@@ -31,3 +31,7 @@ Where it can, Each calls `f` once on all the items together, in a [batched call]
 ```bpl
 ⊽¨⁻[2 4;6]   ⍝ [1 2;3]
 ```
+
+## See also
+
+[Rank `⍤`](jot-diaeresis.md) acts on cells and assembles their results into an array. [Outer product `⊗`](circle-times.md) applies a dyad to every pair rather than to corresponding items.

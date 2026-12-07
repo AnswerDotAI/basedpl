@@ -77,3 +77,7 @@ When the selector gives a Boolean for each item of a float argument, and every c
 - `LENGTH`: the selector's axes don't agree with the argument's
 - `LENGTH`: a left argument doesn't line up with the right argument
 - `LENGTH`: a case's result has neither one cell for each of its cells nor exactly one item
+
+## See also
+
+[Under `@`](at.md) with a mask updates selected cells and leaves the rest unchanged. A [predicate `?`](question.md) chooses a body within a dfn.

@@ -30,3 +30,7 @@ For approximate real inputs, GCD reconstructs the ratio of their magnitudes usin
 ```bpl
 ∨⁻3 4   ⍝ 3j4
 ```
+
+## See also
+
+[Polar / And `∧`](wedge.md) gives magnitude and angle with one argument, LCM or Boolean AND with two. [NOR `⊽`](vee-bar.md) negates Boolean OR.

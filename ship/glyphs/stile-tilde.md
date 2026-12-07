@@ -40,3 +40,7 @@ N←700ᵣ ◇ N××/1ᵣ-÷∪⨸N     ⍝ 240ᵣ
 ## Errors
 
 - `DOMAIN`: invalid selector/input; previous prime at/below 2
+
+## See also
+
+[Factors `⨸`](circle-divide.md) lists the prime factors of a number, including repeats.

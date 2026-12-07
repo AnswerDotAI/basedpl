@@ -32,8 +32,6 @@ An item `k` of `N` greater than 1 starts `k-1` extra empty partitions. A unit `N
 1 0 1⊂¹(2 3ρι6ₓ)  ⍝ [[0 1] [2]◇[3 4] [5]]ₓ
 ```
 
-See also [`⊆`](left-shoe-underbar.md).
-
 ## Inverse
 
 `⊂⁻Y` is `↑Y`. `X⊂⁻Y` joins the partitions `Y`. Partitioning the result by `X` must give `Y` again, so `X` can't start with a zero.
@@ -42,3 +40,7 @@ See also [`⊆`](left-shoe-underbar.md).
 ⊂⁻⊂1 2             ⍝ 1 2
 1 0 1⊂⁻(1 2◇3)   ⍝ 1 2 3
 ```
+
+## See also
+
+[Nest `⊆`](left-shoe-underbar.md) leaves an already nested array unchanged. Its dyad starts a partition where the count rises and omits cells at zero. [First `↑`](up-arrow.md) unwraps an enclosed value.

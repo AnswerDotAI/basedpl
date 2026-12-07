@@ -1,11 +1,11 @@
 // Based on Adám Brudzewsky's APL language bar: https://abrudz.github.io/lb
 // MIT License, Copyright (c) 2011-2020 Nikolay G. Nikolov and Adam Brudzevski.
 // BPL name completion, editor adapters and page toolbar by Jeremy Howard.
-export default (symbols, input, layout, editorOptions) => {
-    function mount(container) {
+export default (symbols, buttons, input, editorOptions) => {
+    function mount(container, {onHelp} = {}) {
         const d = container.ownerDocument, w = d.defaultView, events = new AbortController();
         const on = (target, name, fn, capture = false) => target.addEventListener(name, fn, {capture, signal: events.signal});
-        const {inCode, bplStart, entry, press, reset} = input(symbols, layout);
+        const {inCode, bplStart, entry, press, reset} = input();
         const shortcuts = new Map(symbols.map(({glyph, shortcut}) => [glyph, shortcut]));
         let leftAlt = false, rightAlt = false;
         let editorFonts;
@@ -105,6 +105,7 @@ export default (symbols, input, layout, editorOptions) => {
             .bpl_tools button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:2px 4px}
             .bpl_tools .bpl_toggle{position:absolute;right:0;top:0;z-index:1;background:var(--bpl-bar-background,light-dark(#eee,#222))}
             .bpl_tools button:hover{background:#777;color:white}
+            .bpl_tools button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
             .bpl_choices{position:fixed;z-index:2147483647;max-height:240px;max-width:calc(100vw - 16px);overflow:auto;border:1px solid #888;border-radius:4px;box-shadow:0 3px 12px #0003;padding:4px}
             .bpl_choices button{display:block;width:100%;text-align:left;white-space:nowrap}
             .bpl_choices small{display:block;padding:4px}
@@ -132,27 +133,15 @@ export default (symbols, input, layout, editorOptions) => {
         let active, lastEditor, choice, keyInput = false;
         const names = new Map(symbols.map(({glyph, name, monad, dyad}) =>
             [glyph, [name, monad, dyad].filter(Boolean).join(' ')]));
-        function stateGlyphs(state) {
-            const {terminator, keys} = layout.states[state];
-            return [terminator, ...Object.values(keys).flatMap(value => typeof value === 'string' ? [value] : stateGlyphs(value.state))];
-        }
-        const groups = new Map(Object.values(layout.option).filter(value => value.state).map(({state}) =>
-            [layout.states[state].terminator, [...new Set(stateGlyphs(state))]]));
-        const variants = new Set([...groups.values()].flatMap(glyphs => glyphs.slice(1)));
+        const groups = new Map(buttons.map(({glyph, choices}) => [glyph, choices]));
         function button(glyph, name) {
             const b = d.createElement('button');
             b.type = 'button'; b.textContent = glyph; b.title = (name || glyph) + (shortcuts.get(glyph) || ''); b.dataset.glyph = glyph;
             return b;
         }
-        // Related glyphs stay together; arrows meet at the boundary between menus and plain buttons.
-        const order = [...new Set([
-            ...'^_¯¨○⎕≡⍭↑↓←↦↢↣⇄∨∧αω∆∇◇∊ι⊂⊃∩∪⊥⊤⊣⊢×÷⌊⌈≤≥≠√π', ...groups.keys(), ...names.keys()
-        ])];
-        for (const glyph of [...order.filter(g => groups.has(g)), ...order.filter(g => !groups.has(g))]) {
-            if (!groups.has(glyph) && (variants.has(glyph) || /^[\x20-\x7e]+$/.test(glyph))) continue;
+        for (const [glyph, choices] of groups) {
             const b = button(glyph, names.get(glyph));
-            if (groups.has(glyph)) {
-                b.textContent = {'^': '²', '_': '₂'}[glyph] || glyph;
+            if (choices.length) {
                 b.classList.add('bpl_dead');
                 b.setAttribute('aria-expanded', 'false');
                 b.title += ' (variants)';
@@ -179,8 +168,10 @@ export default (symbols, input, layout, editorOptions) => {
                 }
             }
             choice = {e, item, anchor};
+            place(anchor ? anchor.getBoundingClientRect() : e.rect());
+        }
+        function place(r) {
             tip.hidden = false;
-            const r = anchor ? anchor.getBoundingClientRect() : e.rect();
             tip.style.left = `${Math.max(4, Math.min(r.left, w.innerWidth - tip.offsetWidth - 8))}px`;
             tip.style.top = `${Math.max(4, Math.min(r.bottom + 4, w.innerHeight - tip.offsetHeight - 8))}px`;
         }
@@ -189,29 +180,54 @@ export default (symbols, input, layout, editorOptions) => {
             if (item && active?.id === e.id && active.start === item.start) show(e, item);
             else cancel();
         }
-        on(bar, 'mousedown', ev => {
-            ev.preventDefault();
+        on(host, 'mousedown', ev => ev.preventDefault());
+        on(bar, 'click', ev => {
             const b = ev.target.closest('button');
             const opened = choice?.anchor === b;
             cancel();
             if (!lastEditor?.valid()) lastEditor = undefined;
-            if (b?.dataset.glyph && lastEditor) {
+            if (b?.dataset.glyph) {
                 const glyph = b.dataset.glyph, group = groups.get(glyph);
-                if (group) {
+                if (group.length) {
                     if (!opened) show(lastEditor, {query: glyph, found: group.map(g => [g, names.get(g)])}, b);
-                } else lastEditor.insert(glyph);
+                } else lastEditor?.insert(glyph);
             }
         });
-        on(tip, 'mousedown', ev => {
-            ev.preventDefault();
+        on(tip, 'click', ev => {
             const b = ev.target.closest('button');
-            if (b && choice?.e.valid()) choice.e.insert(b.dataset.glyph, choice.item.start);
+            if (b && choice?.e?.valid()) choice.e.insert(b.dataset.glyph, choice.item.start);
             cancel();
         });
-        on(d, 'focusin', ev => { fonts(); if (!host.contains(ev.target)) lastEditor = editor(ev.target); cancel(); });
+        if (onHelp) {
+            let timer, held;
+            const stop = () => clearTimeout(timer);
+            function help(anchor) {
+                const glyph = anchor.dataset.glyph, rect = anchor.getBoundingClientRect();
+                stop(); cancel(); held = anchor;
+                const action = d.createElement('button');
+                action.type = 'button'; action.textContent = `Help for ${glyph}`;
+                action.onclick = () => { cancel(); onHelp(glyph); };
+                tip.classList.remove('bpl_menu'); tip.setAttribute('aria-label', 'BPL glyph actions');
+                tip.replaceChildren(action); place(rect);
+            }
+            on(host, 'pointerdown', ev => {
+                stop(); held = null;
+                const b = ev.target.closest('[data-glyph]');
+                if (b && ev.pointerType !== 'mouse') timer = setTimeout(() => help(b), 500);
+            });
+            for (const name of ['pointerup', 'pointercancel', 'pointerout']) on(host, name, stop);
+            on(host, 'contextmenu', ev => {
+                const b = ev.target.closest('[data-glyph]');
+                if (b) { ev.preventDefault(); if (!held) help(b); }
+            });
+            on(host, 'click', ev => { if (held && ev.detail) { held = null; ev.preventDefault(); ev.stopImmediatePropagation(); } }, true);
+            events.signal.addEventListener('abort', stop);
+        }
+        on(d, 'focusin', ev => { fonts(); if (!host.contains(ev.target)) { lastEditor = editor(ev.target); cancel(); } });
         on(d, 'pointerdown', ev => { if (!host.contains(ev.target)) cancel(); }, true);
         on(d, 'pointerup', ev => { if (!host.contains(ev.target)) lastEditor = editor(ev.target); });
-        for (const event of ['paste', 'cut', 'compositionstart', 'focusout']) on(d, event, cancel, true);
+        for (const event of ['paste', 'cut', 'compositionstart']) on(d, event, cancel, true);
+        on(d, 'focusout', ev => { if (!host.contains(ev.relatedTarget)) cancel(); }, true);
         on(d, 'input', ev => {
             if (!keyInput || ev.inputType !== 'insertText' && ev.inputType !== 'deleteContentBackward') cancel();
             keyInput = false;

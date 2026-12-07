@@ -72,3 +72,7 @@ APL difference: `#` replaces `/`, `⌿`, `\` and `⍀`. Dyalog's expand with cou
 
 - `LENGTH`: counts that don't match the cells, or an inverse that doesn't use every cell
 - `DOMAIN`: counts that aren't integers, or one inverse count that doesn't divide the number of cells
+
+## See also
+
+[Groups `⍷`](epsilon-underbar.md) groups matching cells even when they are not adjacent. [Where `⍸`](iota-underbar.md) repeats positions rather than values according to the counts.

@@ -22,6 +22,7 @@ impl Session {
     }
     /// A turn at the process's one session, as earlier turns left it. It waits while another thread holds a turn.
     pub fn current() -> Turn { Turn::take() }
+    pub(crate) fn reset(&self) { crate::settings::reset(); self.clear(); }
     /// A session's fields as a new session has them, for the process's slot and for `clear`. `Session` has no public constructor, so no code builds a second session outside the slot.
     pub(super) fn blank() -> Self {
         Self { execution: Default::default(), prefacing: Default::default(), bindings: Default::default(), loading: Default::default(),
@@ -99,7 +100,7 @@ impl Session {
         let info = match crate::inspection::item(name, crate::settings::hanzi_aliases()) {
             Some(NodeKind::Name(name, _)) => self.bindings.lookup(name).and_then(|(_, binding)| binding.inspection(self)),
             Some(NodeKind::Function(builtin)) => Binding::Function(builtin.function()).inspection(self),
-            Some(NodeKind::Operator(op)) => Some(crate::Inspection::new("operator", op.glyph().to_string())), _ => None
+            Some(NodeKind::Operator(_)) => Some(crate::Inspection::new("operator", name.chars().map(crate::symbols::canonical).collect())), _ => None
         };
         info.or_else(|| crate::inspection::documentation(name).map(|_| crate::Inspection::new("syntax", name.into())))
     }
@@ -176,7 +177,8 @@ impl Session {
     }
     pub fn complete(&self, prefix: &str) -> Vec<String> {
         let mut names = self.name_list(&[2, 3, 4], prefix);
-        names.extend(crate::system::Entry::all().map(crate::system::Entry::name).filter(|name| name.starts_with(&prefix.to_lowercase())).map(str::to_owned));
+        let system_prefix = prefix.to_lowercase();
+        names.extend(crate::system::Entry::all().map(crate::system::Entry::name).filter(|name| name.starts_with(&system_prefix)).map(str::to_owned));
         names.sort_unstable();
         names
     }
@@ -422,39 +424,21 @@ impl Session {
         }
         result
     }
+    /// The same Help request can be executed on the command line or inspected by a notebook without executing code.
     fn command(&self, source: Arc<Source>) -> Evaluation {
         let span = Span::whole(source);
         let failed = |kind, message: String| Evaluation::failed(Error::new(kind, message).at(&span));
         let code = span.source.text.trim();
-        let (command, args) = code.split_once(char::is_whitespace).unwrap_or((code, ""));
-        let searching = command.eq_ignore_ascii_case("]help?");
-        if searching || command.eq_ignore_ascii_case("]help") {
-            use crate::inspection::{self, Help};
-            let usage = "usage: ]help, ]help topic [-source], or ]help? regex";
-            let Some(request) = inspection::help_command(args, searching) else { return failed(ErrorKind::Syntax, usage.into()) };
-            let result = (|| -> Result<_, Error> {
-                let markdown = match request {
-                    Help::Topics => inspection::topics(),
-                    Help::Search(pattern) => inspection::search(pattern, true)?,
-                    Help::Topic("llms", _) => inspection::LLMS.to_owned(),
-                    Help::Topic(name, detail) => {
-                        if !detail && let Some(page) = inspection::page(name) { page.to_owned() }
-                        else if let Some(info) = self.inspect(name) { return Ok((info.text(detail), info.markdown(detail))); }
-                        else if !detail { inspection::search(name, false)? }
-                        else { return Err(Error::new(ErrorKind::Value, format!("name not found: {name}"))); }
-                    }
-                };
-                Ok((markdown.clone(), markdown))
-            })();
-            let (text, markdown) = match result { Ok(output) => output, Err(error) => return Evaluation::failed(error.at(&span)) };
-            let data = [("text/plain", text), ("text/markdown", markdown)].map(|(kind, text)| (kind.to_string(), crate::MimeData::Text(text))).into();
+        if let Some(result) = crate::inspection::help_command(self, code, None) {
+            let page = match result { Ok(page) => page, Err(error) => return Evaluation::failed(error.at(&span)) };
+            let data = [("text/plain", page.text), ("text/markdown", page.markdown)].map(|(kind, text)| (kind.to_string(), crate::MimeData::Text(text))).into();
             self.execution.emit(crate::Output { kind: crate::OutputKind::Display, data });
             return Evaluation::default();
         }
+        let (command, args) = code.split_once(char::is_whitespace).unwrap_or((code, ""));
         if command.eq_ignore_ascii_case("]clear") {
             if !args.is_empty() { return failed(ErrorKind::Syntax, "usage: ]clear".into()); }
-            crate::settings::reset();
-            self.clear();
+            self.reset();
             return Evaluation::default();
         }
         if command.eq_ignore_ascii_case("]display") {

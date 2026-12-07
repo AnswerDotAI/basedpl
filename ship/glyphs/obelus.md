@@ -40,3 +40,7 @@ An integer divided by zero gives the integer limit of its sign: the i64 limit un
 ## Errors
 
 - `DOMAIN`: a character argument
+
+## See also
+
+[Residue `|`](stile.md) gives the remainder from floor division. [Multiply `×`](times.md) undoes division by a fixed nonzero number when the division is exact.

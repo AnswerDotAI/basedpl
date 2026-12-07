@@ -1,4 +1,4 @@
-use basedpl::{EvalOptions, Input, InterruptHandle, OutputKind, ParseStatus, Session, Source, Turn};
+use crate::{EvalOptions, Input, InterruptHandle, OutputKind, ParseStatus, Session, Source, Turn};
 use kernmini::{
     CompleteRequest, ExecuteOutcome, ExecuteRequest, ExecutionContext, InspectRequest, KernelInfo, LanguageError, LanguageEvent, LanguageSession, ThreadWorker,
 };
@@ -6,17 +6,66 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 #[derive(Clone)]
-struct BplSession { worker: ThreadWorker<Turn> }
+pub struct BplSession { worker: ThreadWorker<Turn> }
+
+impl BplSession {
+    pub async fn start(thread: std::thread::Builder, width: Option<usize>) -> kernmini::Result<Self> {
+        let worker = ThreadWorker::start(thread.name("basedpl".into()), move || {
+            let turn = Session::interactive();
+            if let Some(width) = width {
+                let mut display = crate::settings::display();
+                display.elide.width = width;
+                crate::settings::set_display(display);
+            }
+            Ok(turn)
+        }).await?;
+        Ok(Self { worker })
+    }
+}
+
+/// Jupyter's description of the BPL kernel, also used by embedded hosts without a kernelspec directory.
+pub const KERNEL_SPEC: &str = include_str!("../wheel/data/share/jupyter/kernels/bpl/kernel.json");
 
 /// A request's cursor position, as an index into its code's characters.
 fn cursor(pos: u64) -> usize { usize::try_from(pos).unwrap_or(usize::MAX) }
-fn language_error(error: basedpl::Error) -> LanguageError {
-    LanguageError { ename: if matches!(error.kind, basedpl::ErrorKind::Interrupt) { "KeyboardInterrupt".into() } else { error.kind.to_string() },
+
+fn completion(session: &Session, code: &str, pos: u64) -> Value {
+    let end = code.char_indices().nth(cursor(pos)).map_or(code.len(), |(i, _)| i);
+    let before = &code[..end];
+    let aliases = crate::settings::hanzi_aliases();
+    let (start, matches) = if let Some((start, query)) = crate::symbols::entry(before, end, aliases) {
+        let mut matches: Vec<_> = crate::symbols::matches(query).into_iter().map(|(glyph, _)| glyph.to_owned()).collect();
+        matches.sort_unstable();
+        (start, matches)
+    } else if crate::in_code(before, aliases) {
+        let start = before.char_indices().rev().find(|(_, c)| !crate::inspection::word_char(*c, aliases)).map_or(0, |(i, c)| i + c.len_utf8());
+        (start, session.complete(&before[start..]))
+    } else { (end, vec![]) };
+    json!({"status":"ok", "matches":matches, "cursor_start":before[..start].chars().count(), "cursor_end":before.chars().count(), "metadata":{}})
+}
+
+fn inspection(session: &Session, code: &str, pos: u64, detail: bool) -> Value {
+    let mut glyphs = Vec::new();
+    if let Some(reply) = crate::inspection::help_command(session, code, Some(&mut glyphs)) {
+        return match reply {
+            Ok(page) => json!({"status":"ok","found":true,"data":{"text/plain":page.text,"text/markdown":page.markdown},
+                "metadata":{"basedpl":{"glyphs":glyphs}}}),
+            Err(e) => json!({"status":"error","ename":e.kind.to_string(),"evalue":e.message,"traceback":[]}),
+        };
+    }
+    let info = crate::inspection::at_cursor(code, cursor(pos), crate::settings::hanzi_aliases())
+        .and_then(|name| session.inspect(name));
+    let data = info.as_ref().map(|i| json!({"text/plain": i.text(detail), "text/markdown": i.markdown(detail)}));
+    json!({"status": "ok", "found": info.is_some(), "data": data.unwrap_or(json!({})), "metadata": {}})
+}
+
+fn language_error(error: crate::Error) -> LanguageError {
+    LanguageError { ename: if matches!(error.kind, crate::ErrorKind::Interrupt) { "KeyboardInterrupt".into() } else { error.kind.to_string() },
         evalue: error.message.clone(), traceback: vec![error.to_string()] }
 }
 
 /// Reader-facing expression results, shared by Jupyter user expressions and the gateway's eval operation.
-fn expression(session: &Session, code: &str, interrupt: &InterruptHandle) -> Result<Value, basedpl::Error> {
+fn expression(session: &Session, code: &str, interrupt: &InterruptHandle) -> Result<Value, crate::Error> {
     let result = session.eval_with(code, EvalOptions { interrupt: interrupt.clone(), echo: false, output: Some(Arc::new(|_| {})), ..EvalOptions::default() });
     if let Some(error) = result.error { return Err(error); }
     let (kind, data) = if let Some(value) = result.value {
@@ -33,7 +82,7 @@ fn expressions<'a>(session: &Session, items: impl IntoIterator<Item = (&'a str, 
         let value = match expression(session, code, interrupt) {
             Ok(value) => value,
             Err(error) => {
-                let cancelled = matches!(error.kind, basedpl::ErrorKind::Interrupt);
+                let cancelled = matches!(error.kind, crate::ErrorKind::Interrupt);
                 let error = language_error(error);
                 if cancelled { return (Value::Object(values), Some(error)); }
                 json!({"status": "error", "ename": error.ename, "evalue": error.evalue, "traceback": error.traceback})
@@ -82,7 +131,7 @@ impl LanguageSession for BplSession {
             let failure = Arc::new(Mutex::new(None));
             let output_failure = failure.clone();
             let input = request.allow_stdin.then(|| Arc::new(NotebookInput(context.clone())) as Arc<dyn Input>);
-            let output = Arc::new(move |output: &basedpl::Output| {
+            let output = Arc::new(move |output: &crate::Output| {
                 let event = match output.kind {
                     OutputKind::Explicit | OutputKind::Text => LanguageEvent::Stream { name: "stdout".into(), text: output.written() },
                     OutputKind::Display => LanguageEvent::Message { msg_type: "execute_result".into(),
@@ -109,27 +158,11 @@ impl LanguageSession for BplSession {
     }
 
     async fn complete(&self, request: CompleteRequest) -> kernmini::Result<Value> {
-        self.worker.call(move |session| {
-            let end = request.code.char_indices().nth(cursor(request.cursor_pos)).map_or(request.code.len(), |(i, _)| i);
-            let before = &request.code[..end];
-            let (start, mut matches) = if let Some((start, query)) = basedpl::symbols::entry(before, end, basedpl::settings::hanzi_aliases()) {
-                (start, basedpl::symbols::matches(query).into_iter().map(|(glyph, _)| glyph.to_owned()).collect::<Vec<_>>())
-            } else if basedpl::in_code(before, basedpl::settings::hanzi_aliases()) {
-                let start = before.char_indices().rev().find(|(_, c)| !basedpl::inspection::word_char(*c, basedpl::settings::hanzi_aliases())).map_or(0, |(i, c)| i + c.len_utf8());
-                (start, session.complete(&before[start..]))
-            } else { (end, vec![]) };
-            matches.sort();
-            json!({"status": "ok", "matches": matches, "cursor_start": request.code[..start].chars().count(), "cursor_end": before.chars().count(), "metadata": {}})
-        }).await
+        self.worker.call(move |session| completion(session, &request.code, request.cursor_pos)).await
     }
 
     async fn inspect(&self, request: InspectRequest) -> kernmini::Result<Value> {
-        self.worker.call(move |session| {
-            let info = basedpl::inspection::at_cursor(&request.code, cursor(request.cursor_pos), basedpl::settings::hanzi_aliases())
-                .and_then(|name| session.inspect(name));
-            let data = info.as_ref().map(|i| json!({"text/plain":i.text(request.detail_level>0), "text/markdown":i.markdown(request.detail_level>0)}));
-            json!({"status":"ok", "found":info.is_some(), "data":data.unwrap_or(json!({})), "metadata":{}})
-        }).await
+        self.worker.call(move |session| inspection(session, &request.code, request.cursor_pos, request.detail_level > 0)).await
     }
 
     async fn debug(&self, request: Value) -> kernmini::Result<Value> {
@@ -154,13 +187,14 @@ impl LanguageSession for BplSession {
         }).await
     }
 
-    async fn set_env(&self, env: HashMap<String, Option<String>>) -> kernmini::Result<()> { basedpl::set_env(env); Ok(()) }
+    async fn set_env(&self, env: HashMap<String, Option<String>>) -> kernmini::Result<()> { crate::set_env(env); Ok(()) }
 
-    async fn shutdown(&self) -> kernmini::Result<()> { self.worker.shutdown().await }
+    async fn shutdown(&self) -> kernmini::Result<()> {
+        self.worker.call(|turn| turn.reset()).await?;
+        self.worker.shutdown().await
+    }
 }
 
-pub(crate) fn run(file: &str) -> kernmini::Result<()> {
-    kernmini::run_kernel_blocking(file, async {
-        Ok(BplSession { worker: ThreadWorker::start(std::thread::Builder::new().name("basedpl".into()), || Ok(Session::interactive())).await? })
-    })
+pub fn run(file: &str) -> kernmini::Result<()> {
+    kernmini::run_kernel_blocking(file, BplSession::start(std::thread::Builder::new(), None))
 }
