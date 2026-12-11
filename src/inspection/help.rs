@@ -20,10 +20,9 @@ impl Target {
 
 fn public_name(path: &'static str) -> &'static str { match path { "keyed" => "keyedarrays", "index" => "basedpl", _ => path } }
 
-struct Entry { target: Target, glyph: Option<&'static str>, names: Vec<&'static str> }
+struct Entry { target: Target, names: Vec<&'static str> }
 impl Entry {
-    fn open(&self, glyphs: Option<&mut Vec<&'static str>>) -> HelpReply {
-        if let Some(out) = glyphs { out.extend(self.glyph); }
+    fn open(&self) -> HelpReply {
         let md = match self.target { Target::Page(p) => p.text.to_owned(), Target::Section(n) => browse(n.children) };
         HelpReply::manual(md)
     }
@@ -45,8 +44,7 @@ fn catalogue() -> &'static Catalogue {
             names.extend_from_slice(page.aliases);
             let stem = page.name.strip_prefix("glyphs/");
             names.extend(stem);
-            let symbol = stem.and_then(|stem| crate::symbols::symbols().iter().find(|s| s.name == stem));
-            if let Some(s) = symbol {
+            if let Some(s) = stem.and_then(|stem| crate::symbols::symbols().iter().find(|s| s.name == stem)) {
                 names.extend([s.glyph, s.monad, s.dyad]);
                 names.extend(s.hanzi.into_iter().flat_map(characters));
             }
@@ -55,14 +53,14 @@ fn catalogue() -> &'static Catalogue {
                 Some("parentheses") => &["(",")"], Some("quote") => &["'", "\""], _ => &[],
             };
             names.extend(punctuation);
-            entries.push(Entry { target, names, glyph: symbol.map(|s| s.glyph) });
+            entries.push(Entry { target, names });
         }
         fn sidebar(nodes: &'static [HelpNav], entries: &mut Vec<Entry>) {
             for node in nodes {
                 if let Some(path) = node.name {
                     let entry = entries.iter_mut().find(|e| e.target.path() == Some(path)).expect("sidebar path must be a help page");
                     entry.names.push(node.title);
-                } else { entries.push(Entry { target: Target::Section(node), glyph: None, names: vec![node.title] }); }
+                } else { entries.push(Entry { target: Target::Section(node), names: vec![node.title] }); }
                 sidebar(node.children, entries);
             }
         }
@@ -140,9 +138,9 @@ impl HelpReply {
     fn manual(markdown: String) -> Self { Self { text: markdown.clone(), markdown } }
 }
 
-fn help_topics(query: &str, bodies: bool, glyphs: Option<&mut Vec<&'static str>>) -> Result<HelpReply, Error> {
+fn help_topics(query: &str, bodies: bool) -> Result<HelpReply, Error> {
     if !bodies && query.is_empty() { return Ok(HelpReply::manual(browse(HELP_NAV))); }
-    if !bodies && let Some(e) = exact(query, false) { return Ok(e.open(glyphs)); }
+    if !bodies && let Some(e) = exact(query, false) { return Ok(e.open()); }
     let re = Regex::new(query, true)?;
     let mut hits = Vec::new();
     for e in &catalogue().entries {
@@ -150,7 +148,6 @@ fn help_topics(query: &str, bodies: bool, glyphs: Option<&mut Vec<&'static str>>
     }
     hits.sort_by_key(|(rank, e, _)| (*rank, e.target.name()));
     if hits.is_empty() { return Ok(HelpReply::manual(format!("No matching topics for {query:?}"))); }
-    if !bodies && let Some(out) = glyphs { out.extend(hits.iter().filter_map(|(_, e, _)| e.glyph)); }
     let md = hits.into_iter().map(|(_, e, snippet)| {
         let title = topic_link(e.target.name(), e.target.path(), e.target.title());
         match snippet { None => title, Some(s) => format!("{title}\n  {s}") }
@@ -158,21 +155,20 @@ fn help_topics(query: &str, bodies: bool, glyphs: Option<&mut Vec<&'static str>>
     Ok(HelpReply::manual(md))
 }
 
-pub(crate) fn help_command(session: &Session, code: &str, glyphs: Option<&mut Vec<&'static str>>) -> Option<Result<HelpReply, Error>> {
+pub(crate) fn help_command(session: &Session, code: &str) -> Option<Result<HelpReply, Error>> {
     let code = code.trim();
     let (command, args) = code.split_once(char::is_whitespace).unwrap_or((code, ""));
     let args = args.trim();
     if command.eq_ignore_ascii_case("]help?") {
-        return Some(if args.is_empty() { Err(Error::new(ErrorKind::Syntax, "usage: ]help? regex")) } else { help_topics(args, true, glyphs) });
+        return Some(if args.is_empty() { Err(Error::new(ErrorKind::Syntax, "usage: ]help? regex")) } else { help_topics(args, true) });
     }
     if !command.eq_ignore_ascii_case("]help") { return None; }
     if args.eq_ignore_ascii_case("llms") { return Some(Ok(HelpReply::manual(super::LLMS.into()))); }
-    if let Some(page) = args.strip_prefix('/').and_then(entry_at_path) { return Some(Ok(page.open(glyphs))); }
+    if let Some(page) = args.strip_prefix('/').and_then(entry_at_path) { return Some(Ok(page.open())); }
     let source = args.strip_suffix("-source").filter(|s| s.ends_with(char::is_whitespace));
     let name = source.unwrap_or(args).trim_end();
     if !name.is_empty() && let Some(info) = session.inspect(name) {
-        if let Some(out) = glyphs { out.extend(exact(&info.source, true).and_then(|e| e.glyph)); }
         return Some(Ok(HelpReply { text: info.text(source.is_some()), markdown: info.markdown(source.is_some()) }));
     }
-    Some(if source.is_some() { Err(Error::new(ErrorKind::Value, format!("name not found: {name}"))) } else { help_topics(name, false, glyphs) })
+    Some(if source.is_some() { Err(Error::new(ErrorKind::Value, format!("name not found: {name}"))) } else { help_topics(name, false) })
 }

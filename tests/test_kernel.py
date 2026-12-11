@@ -70,11 +70,10 @@ async def kernel_story():
         assert result['found'] and 'Latin alphabet' in result['data']['text/plain']
         result = (await kc.shell_request('inspect_request', code='ω', cursor_pos=1, detail_level=0))['content']
         assert result['found']
-        for query, expected, glyphs in [(']help? ^INDEXING$', '/indexing', []), (']help /keyed.md', '# Axis keys', []),
-                                        (']help ^up-arrow$', '/glyphs/up-arrow', ['↑']), (']help /glyphs/up-arrow.md', 'Take', ['↑'])]:
+        for query, expected in [(']help? ^INDEXING$', '/indexing'), (']help /keyed.md', '# Axis keys'),
+                                (']help ^up-arrow$', '/glyphs/up-arrow'), (']help /glyphs/up-arrow.md', 'Take')]:
             result = (await kc.shell_request('inspect_request', code=query, cursor_pos=len(query), detail_level=0))['content']
             assert result['found'] and expected in result['data']['text/markdown']
-            assert result['metadata']['basedpl']['glyphs'] == glyphs
         _, messages = await kc.exec_ok(']help ¿')
         assert 'Roll' in displayed(messages)[0][1]
         _, messages = await kc.exec_ok(']help ?')

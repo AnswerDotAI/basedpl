@@ -9,22 +9,11 @@ use std::{collections::HashMap, sync::{Arc, Mutex}};
 pub struct BplSession { worker: ThreadWorker<Turn> }
 
 impl BplSession {
-    pub async fn start(thread: std::thread::Builder, width: Option<usize>) -> kernmini::Result<Self> {
-        let worker = ThreadWorker::start(thread.name("basedpl".into()), move || {
-            let turn = Session::interactive();
-            if let Some(width) = width {
-                let mut display = crate::settings::display();
-                display.elide.width = width;
-                crate::settings::set_display(display);
-            }
-            Ok(turn)
-        }).await?;
+    pub async fn start() -> kernmini::Result<Self> {
+        let worker = ThreadWorker::start(std::thread::Builder::new().name("basedpl".into()), || Ok(Session::interactive())).await?;
         Ok(Self { worker })
     }
 }
-
-/// Jupyter's description of the BPL kernel, also used by embedded hosts without a kernelspec directory.
-pub const KERNEL_SPEC: &str = include_str!("../wheel/data/share/jupyter/kernels/bpl/kernel.json");
 
 /// A request's cursor position, as an index into its code's characters.
 fn cursor(pos: u64) -> usize { usize::try_from(pos).unwrap_or(usize::MAX) }
@@ -45,11 +34,9 @@ fn completion(session: &Session, code: &str, pos: u64) -> Value {
 }
 
 fn inspection(session: &Session, code: &str, pos: u64, detail: bool) -> Value {
-    let mut glyphs = Vec::new();
-    if let Some(reply) = crate::inspection::help_command(session, code, Some(&mut glyphs)) {
+    if let Some(reply) = crate::inspection::help_command(session, code) {
         return match reply {
-            Ok(page) => json!({"status":"ok","found":true,"data":{"text/plain":page.text,"text/markdown":page.markdown},
-                "metadata":{"basedpl":{"glyphs":glyphs}}}),
+            Ok(page) => json!({"status":"ok","found":true,"data":{"text/plain":page.text,"text/markdown":page.markdown},"metadata":{}}),
             Err(e) => json!({"status":"error","ename":e.kind.to_string(),"evalue":e.message,"traceback":[]}),
         };
     }
@@ -196,5 +183,5 @@ impl LanguageSession for BplSession {
 }
 
 pub fn run(file: &str) -> kernmini::Result<()> {
-    kernmini::run_kernel_blocking(file, BplSession::start(std::thread::Builder::new(), None))
+    kernmini::run_kernel_blocking(file, BplSession::start())
 }

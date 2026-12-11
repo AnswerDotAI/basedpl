@@ -429,7 +429,7 @@ impl Session {
         let span = Span::whole(source);
         let failed = |kind, message: String| Evaluation::failed(Error::new(kind, message).at(&span));
         let code = span.source.text.trim();
-        if let Some(result) = crate::inspection::help_command(self, code, None) {
+        if let Some(result) = crate::inspection::help_command(self, code) {
             let page = match result { Ok(page) => page, Err(error) => return Evaluation::failed(error.at(&span)) };
             let data = [("text/plain", page.text), ("text/markdown", page.markdown)].map(|(kind, text)| (kind.to_string(), crate::MimeData::Text(text))).into();
             self.execution.emit(crate::Output { kind: crate::OutputKind::Display, data });

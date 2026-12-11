@@ -43,7 +43,7 @@ export default (symbols, buttons, input, editorOptions) => {
                 const e = {id: model, valid, text: model.getValue(), pos: model.getOffsetAt(p), empty: selection.isEmpty(), bpl: model.getLanguageId() === 'bpl',
                     rect: () => {
                         const r = m.getDomNode().getBoundingClientRect(), c = m.getScrolledVisiblePosition(p);
-                        return {left: r.left + c.left, bottom: r.top + c.top + c.height};
+                        return {left: r.left + c.left, top: r.top + c.top, bottom: r.top + c.top + c.height};
                     },
                     insert: (text, from) => {
                         if (!valid()) return;
@@ -106,7 +106,7 @@ export default (symbols, buttons, input, editorOptions) => {
             .bpl_tools .bpl_toggle{position:absolute;right:0;top:0;z-index:1;background:var(--bpl-bar-background,light-dark(#eee,#222))}
             .bpl_tools button:hover{background:#777;color:white}
             .bpl_tools button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-            .bpl_choices{position:fixed;z-index:2147483647;max-height:240px;max-width:calc(100vw - 16px);overflow:auto;border:1px solid #888;border-radius:4px;box-shadow:0 3px 12px #0003;padding:4px}
+            .bpl_choices{position:fixed;z-index:2147483647;max-width:calc(100vw - 16px);overflow:auto;border:1px solid #888;border-radius:4px;box-shadow:0 3px 12px #0003;padding:4px}
             .bpl_choices button{display:block;width:100%;text-align:left;white-space:nowrap}
             .bpl_choices small{display:block;padding:4px}
             .ngn_lb .bpl_dead::after{content:'▾';font-size:9px;margin-left:1px}
@@ -171,9 +171,14 @@ export default (symbols, buttons, input, editorOptions) => {
             place(anchor ? anchor.getBoundingClientRect() : e.rect());
         }
         function place(r) {
+            const vv = w.visualViewport, vx = vv?.offsetLeft ?? 0, vy = vv?.offsetTop ?? 0;
+            const vw = vv?.width ?? w.innerWidth, vh = vv?.height ?? w.innerHeight;
+            Object.assign(tip.style, {left: `${vx}px`, top: `${vy}px`, maxHeight: `${Math.min(240, Math.max(40, vh - 8))}px`});
             tip.hidden = false;
-            tip.style.left = `${Math.max(4, Math.min(r.left, w.innerWidth - tip.offsetWidth - 8))}px`;
-            tip.style.top = `${Math.max(4, Math.min(r.bottom + 4, w.innerHeight - tip.offsetHeight - 8))}px`;
+            const top = r.top ?? r.bottom, h = tip.offsetHeight, below = r.bottom + 4, above = top - h - 4, maxY = vy + vh - h - 4;
+            const y = below <= maxY ? below : above >= vy + 4 || top - vy > vy + vh - r.bottom ? above : below;
+            tip.style.left = `${Math.max(vx + 4, Math.min(r.left, vx + vw - tip.offsetWidth - 4))}px`;
+            tip.style.top = `${Math.max(vy + 4, Math.min(y, maxY))}px`;
         }
         function refresh(target) {
             const e = editor(target), item = e && entry(e);
