@@ -396,7 +396,3 @@ def __getattr__(name):
     name = _prefix(name, set(__all__) | _builtins.keys())
     return globals()[name] if name in globals() else _builtin(name)
 def __dir__(): return sorted(set(globals()) | _builtins.keys())
-
-if 'IPython' in sys.modules:
-    from .ipython import load_ipython_extension
-    if (ip := sys.modules['IPython'].get_ipython()) is not None: load_ipython_extension(ip)
