@@ -19,8 +19,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "ipython>=9.17.1", "fastship", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
-dev = ["fastship>=0.1.31", "maturin>=1.13,<2.0", "basedpl[test]"]
+test = ["fastws-cli>=0.0.42", "pytest", "pytest-timeout", "numpy", "pandas", "fastship>=0.1.34", "conkernelclient>=0.0.23", "pillow", "fonttools", "brotli", "rustymath>=0.1.62"]
+dev = ["fastship>=0.1.34", "maturin>=1.13,<2.0", "basedpl[test]"]
 
 [project.scripts]
 basedpl-install = "basedpl.install:main"
@@ -61,7 +61,6 @@ branch = "main"
 to-meta = ["export"]
 lib-path = "python/basedpl"
 tst-flags = "dyalog"
-test-use-ipython = true
 title = "BasedPL"
 math = "dollars"
 site-url = "https://bpl.fast.ai"

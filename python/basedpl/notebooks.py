@@ -2,14 +2,10 @@
 
 Docs: https://bpl.fast.ai/magics.md"""
 
-import html, re, basedpl
+import html, basedpl
 from pathlib import Path
 from IPython import get_ipython
-from IPython.core.completer import SimpleCompletion, context_matcher
 from IPython.display import Javascript, display
-from IPython.paths import get_ipython_dir
-from . import symbols
-from .ipython import load_ipython_extension as _load_help
 
 __all__ = ['AplOut', 'display_event', 'BPLMagic', 'create_magic', 'load_ipython_extension', 'create_ipython_config']
 
@@ -40,34 +36,13 @@ else import('https://cdn.jsdelivr.net/npm/basedpl/browser/bpl-editor.js').then(m
         result = basedpl.bpl._eval(code, {}, display_event if show else None, echo=cell is not None)
         if cell is None: return result.value
 
-    @context_matcher(identifier='basedpl.names')
-    def complete(self, context):
-        "Complete visible BPL names in `%bpl` and `%%bpl`."
-        empty = dict(completions=[])
-        before = '\n'.join(context.full_text.split('\n')[:context.cursor_line] + [context.text_until_cursor])
-        if m := re.match(r'%%bpl[^\S\n]*\n', before): code = before[m.end():]
-        elif m := re.match(r'\s*(?:\w+\s*=\s*)?%bpl\s+', context.text_until_cursor): code = context.text_until_cursor[m.end():]
-        else: return empty
-        if any(m.end() == len(code) for m in re.finditer(r""""(?:[^"]|"")*(?:"|$)|'(?:[^\n]'?|$)|⍝[^\n]*""", code)): return empty
-        start = len(code)
-        glyphs = {s['glyph'] for s in symbols} - {'•'}
-        while start and code[start-1] not in glyphs and (code[start-1].isalnum() or code[start-1] in '_∆⍙•'): start -= 1
-        prefix = code[start:]
-        if not prefix: return empty
-        return dict(completions=[SimpleCompletion(n, type='BPL name') for n in basedpl.bpl.complete(prefix)],
-            matched_fragment=prefix, suppress=True)
-
 
 def create_magic(shell=None):
-    "Register the `%bpl` and `%%bpl` magics and their tab completer with `shell`. The magics evaluate in `basedpl.bpl`, which is given the BPL prompt's display settings."
+    "Register the `%bpl` and `%%bpl` magics with `shell`. The magics evaluate in `basedpl.bpl`, which is given the BPL prompt's display settings."
     if shell is None: shell = get_ipython()
     basedpl.bpl._session.make_interactive()
     magic = BPLMagic()
     shell.register_magic_function(magic.bpl, 'line_cell', 'bpl')
-    matchers = shell.Completer.custom_matchers
-    matchers[:] = [m for m in matchers if getattr(m, 'matcher_identifier', None) != 'basedpl.names']
-    matchers.append(magic.complete)
-    _load_help(shell)
     return magic
 
 
@@ -78,6 +53,7 @@ def load_ipython_extension(ipython):
 
 def create_ipython_config():
     "Add `basedpl.notebooks` to the default IPython profile's extensions; called by `bpl-install-magic`"
+    from IPython.paths import get_ipython_dir
     ipython_dir = Path(get_ipython_dir())
     cf = ipython_dir/'profile_default'/'ipython_config.py'
     cf.parent.mkdir(parents=True, exist_ok=True)
