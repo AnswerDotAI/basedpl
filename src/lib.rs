@@ -20,8 +20,7 @@ mod fusion;
 #[cfg_attr(web, path = "host_web.rs")] mod host;
 mod image;
 pub mod inspection;
-#[cfg(feature = "jupyter")]
-pub mod kernel;
+#[cfg(feature = "jupyter")] pub mod kernel;
 #[cfg(native_jit)] #[doc(hidden)] pub use basedpl_jit as jit;
 pub mod js;
 mod json;

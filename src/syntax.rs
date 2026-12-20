@@ -564,8 +564,9 @@ pub(crate) fn is_script(text: &str) -> bool {
     if text == "₋" { return true; }
     if !text.starts_with(|c: char| !c.is_ascii()) || text.chars().any(char::is_whitespace) { return false; }
     let mut chars = Characters::new(text, false);
-    matches!(token(&Source::new("<script>", text), &mut chars),
-        Ok(Some(TokenKind::Script(..) | TokenKind::Joiner(_) | TokenKind::Operator(OperatorKind::Super(_))))) && chars.peek().is_none()
+    matches!(
+        token(&Source::new("<script>", text), &mut chars), Ok(Some(TokenKind::Script(..) | TokenKind::Joiner(_) | TokenKind::Operator(OperatorKind::Super(_))))
+    ) && chars.peek().is_none()
 }
 
 /// Number markers and their word names, for Python properties and editor generation.
@@ -663,16 +664,19 @@ fn header(tokens: &[Token], context: &mut ParseContext) -> bool {
     let Some(record) = prefs_record(nodes) else { return false };
     let NodeKind::ArrayLiteral(literal) = &record.kind else { unreachable!() };
     let cells = &literal.cells;
-    crate::settings::under(context.numeric, || for nodes in cells {
-        let [
-            Node { kind: NodeKind::Literal(key), .. },
-            Node { kind: NodeKind::Function(Builtin::Primitive(Primitive::Keys)), .. },
-            Node { kind: NodeKind::Literal(value), .. },
-        ] = nodes.as_slice()
-        else { continue; };
-        let Some(key) = crate::keyed::name(key) else { continue };
-        if &*key == "hanzi_aliases" { if let Ok(on) = value.boolean() { context.aliases = on; } }
-        else { let _ = context.numeric.set(&key, value, &mut context.float_set); }
+    crate::settings::under(context.numeric, || {
+        for nodes in cells {
+            let [
+                Node { kind: NodeKind::Literal(key), .. },
+                Node { kind: NodeKind::Function(Builtin::Primitive(Primitive::Keys)), .. },
+                Node { kind: NodeKind::Literal(value), .. },
+            ] = nodes.as_slice()
+            else { continue; };
+            let Some(key) = crate::keyed::name(key) else { continue };
+            if &*key == "hanzi_aliases" {
+                if let Ok(on) = value.boolean() { context.aliases = on; }
+            } else { let _ = context.numeric.set(&key, value, &mut context.float_set); }
+        }
     });
     true
 }
@@ -896,7 +900,8 @@ fn class(kind: &TokenKind, text: &str, canonical: fn(char) -> char) -> Option<&'
 pub fn in_code(text: &str, aliases: bool) -> bool {
     match highlight(text, aliases).pop() {
         Some((range, "comment")) => range.end < text.len(),
-        Some((range, "string")) if range.end == text.len() => lexed(&Source::new("<literal>", &text[range]), &mut ParseContext::current(aliases), None).is_ok(), _ => true
+        Some((range, "string")) if range.end == text.len() => lexed(&Source::new("<literal>", &text[range]), &mut ParseContext::current(aliases), None).is_ok(),
+        _ => true,
     }
 }
 
@@ -1299,9 +1304,7 @@ pub(crate) fn key_node(n: &Node) -> bool {
 pub fn parse(source: Arc<Source>) -> ParseStatus { parse_with_aliases(source, false) }
 
 pub(crate) fn parse_with_aliases(source: Arc<Source>, aliases: bool) -> ParseStatus {
-    match parse_in(source, &mut ParseContext::current(aliases)) {
-        Ok(parsed) => ParseStatus::Complete(parsed), Err(failure) => failure.into()
-    }
+    match parse_in(source, &mut ParseContext::current(aliases)) { Ok(parsed) => ParseStatus::Complete(parsed), Err(failure) => failure.into() }
 }
 
 fn parse_in(source: Arc<Source>, context: &mut ParseContext) -> Result<Parsed, ParseFailure> {
@@ -1332,7 +1335,7 @@ pub(crate) fn parse_embedded(source: Arc<Source>, parts: Vec<(std::ops::Range<us
     }
     replaced.extend(tokens);
     match crate::settings::under(context.numeric, || parsed_tokens(&replaced, true)) {
-        Ok(parsed) => ParseStatus::Complete(parsed), Err(failure) => failure.into(),
+        Ok(parsed) => ParseStatus::Complete(parsed), Err(failure) => failure.into()
     }
 }
 
@@ -1369,7 +1372,7 @@ pub fn syntax_tree(text: &str) -> SyntaxNode {
     let initial = ParseContext::current(false);
     let mut context = initial;
     let children = match parse_in(source.clone(), &mut context) {
-        Ok(parsed) => context.statement_nodes(&parsed.statements), Err(_) => recovered(&source, initial),
+        Ok(parsed) => context.statement_nodes(&parsed.statements), Err(_) => recovered(&source, initial)
     };
     let mut tree = SyntaxNode::new("Program", 0..text.len(), children);
     for (range, class) in highlight(text, false) { if class == "comment" { tree.insert(SyntaxNode::new("Comment", range, Vec::new())) } }
@@ -1389,7 +1392,10 @@ fn recovered(source: &Arc<Source>, mut context: ParseContext) -> Vec<SyntaxNode>
             let mut next = context;
             match parse_in(Source::new("<syntax>", &text[start..end]), &mut next) {
                 Err(ParseFailure::Incomplete(_)) if lines.peek().is_some() => continue,
-                status => { context = next; break (end, status); }
+                status => {
+                    context = next;
+                    break (end, status);
+                }
             }
         };
         match status {
@@ -1406,9 +1412,7 @@ fn recovered(source: &Arc<Source>, mut context: ParseContext) -> Vec<SyntaxNode>
 }
 
 impl ParseContext {
-    fn statement_nodes(self, statements: &[Statement]) -> Vec<SyntaxNode> {
-        statements.iter().map(|s| self.list_node("Statement", &s.nodes)).collect()
-    }
+    fn statement_nodes(self, statements: &[Statement]) -> Vec<SyntaxNode> { statements.iter().map(|s| self.list_node("Statement", &s.nodes)).collect() }
 
     fn list_node(self, kind: &'static str, nodes: &[Node]) -> SyntaxNode {
         SyntaxNode::new(kind, cover(nodes).range, nodes.iter().map(|n| self.syntax_node(n)).collect())

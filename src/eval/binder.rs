@@ -256,13 +256,11 @@ impl Reduced {
 pub(super) struct Entity {
     pub(super) term: Term,
     /// The `u32` offsets of the entity's text in the source of the binder's nodes. They keep `Entity` within 64 bytes, which the assertion below checks. A `Span` is rebuilt from them only where one is needed.
-    pub(super) range: std::ops::Range<u32>,
-    pub(super) shy: bool,
+    pub(super) range: std::ops::Range<u32>, pub(super) shy: bool,
     /// The entity's own category, from its term (`Category::bound`).
     category: Category,
     /// The category it binds with on the binder's stack: its `category`, with a function array resolved against the entity below it (`Binder::push`).
-    role: Category,
-    pub(super) expression: Option<Box<Expression>>,
+    role: Category, pub(super) expression: Option<Box<Expression>>,
 }
 const _: () = assert!(std::mem::size_of::<Entity>() <= 64);
 

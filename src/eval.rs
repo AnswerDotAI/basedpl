@@ -1078,18 +1078,15 @@ impl Evaluation {
 }
 
 pub struct Session {
-    pub(crate) execution: crate::execution::Execution,
-    pub(crate) prefacing: std::cell::Cell<bool>,
+    pub(crate) execution: crate::execution::Execution, pub(crate) prefacing: std::cell::Cell<bool>,
     /// Every binding, and where code is running (`bindings::Bindings`).
     bindings: Bindings,
     /// The files being loaded. Loading one of them again is a cycle.
     loading: std::cell::RefCell<Vec<std::path::PathBuf>>,
     /// Empty vectors that the binder reuses for its stacks within one evaluation, so that an expression allocates none for them. `evaluation` frees them when it ends.
-    stacks: std::cell::RefCell<Vec<Vec<binder::Entity>>>,
-    depth: std::cell::Cell<usize>,
+    stacks: std::cell::RefCell<Vec<Vec<binder::Entity>>>, depth: std::cell::Cell<usize>,
     /// Whether an empty map is calling its operand on prototypes to find its result's prototype.
-    pub(crate) prototype: std::cell::Cell<bool>,
-    capture: std::cell::Cell<bool>,
+    pub(crate) prototype: std::cell::Cell<bool>, capture: std::cell::Cell<bool>,
     /// Reports that `•prefs ["fusion":$t]` has written. An enclosing call reports a pending argument only when no call inside it reported.
     pub(crate) fusion_reports: std::cell::Cell<usize>,
     /// The running `∂` calls and maps.

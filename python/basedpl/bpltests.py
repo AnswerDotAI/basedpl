@@ -14,6 +14,7 @@ from .procs import JOB_ENV, bounded, kill_group
 from fastcore.script import parse_cli
 from fastcore.basics import listify
 from fastcore.meta import delegates
+from fastcore.tools import replace_spans
 from ._core import _captured_literal, _reference_file, _reference_accounting, _retry_pauses, _budget, _budget_lines, _budget_columns as _BUDGETS
 from .reference import Corpus, _dyalog_string
 from . import BplError, _value
@@ -1277,8 +1278,7 @@ def update_budgets(
     if isinstance(sections, str): sections = [sections]
     for code, cost in expected.items():
         if not math.isfinite(cost) or cost < 0: raise ValueError(f'{code} should cost {cost}')
-    data = text.encode()
-    records = _footers(data, is_bpl=is_bpl, name=name)
+    records = _footers(text, is_bpl=is_bpl, name=name)
     width = min(len(_BUDGETS), max((len(row[3]) for row in records), default=0))
     if builds and (unknown := set(builds) - set(_BUDGETS[:width])): raise ValueError(f'{name or "input"} has no budget column {", ".join(sorted(unknown))}')
     columns = [i for i, build in enumerate(_BUDGETS[:width]) if builds is None or build in builds]
@@ -1290,8 +1290,8 @@ def update_budgets(
         for i in columns:
             if new != fields[i]: changes.append((section, code, _BUDGETS[i], fields[i], new))
             fields[i] = new
-        edits.append((*span, _footer(is_bpl, code, fields, counts)))
-    return _patch_bytes(data, edits).decode(), changes
+        edits.append((span, _footer(is_bpl, code, fields, counts)))
+    return replace_spans(text.encode(), edits).decode(), changes
 
 def set_budgets(
     expected, # Expected costs keyed by case code, in copies or, for widths, as a 32/64-bit ratio
@@ -1308,9 +1308,8 @@ def set_budgets(
     if updated != text: path.write_text(updated)
     return changes
 
-def _footers(data, is_bpl=True, name=''):
-    "Each case of a BPL speed file or Rustymath budget file whose UTF-8 bytes are `data` that has budgets: `(section, code, label, budgets, counts, span)`."
-    text = data.decode()
+def _footers(text, is_bpl=True, name=''):
+    "Return each budgeted case in `text` as `(section, code, label, budgets, counts, span)`. Spans use UTF-8 byte offsets."
     if not is_bpl: return [(s, c, c, b, {(m, col): v for m, col, v in n}, span) for s, c, b, n, span in _budget_lines(text) if b]
     def counts(fields):
         "The counts that the footer's count fields give, such as `instructions linux 33.1 macos 20.2`."
@@ -1327,11 +1326,6 @@ def _footer(is_bpl, code, budgets, counts):
     def field(m): return ' '.join([m, *(f'{col} {figure(counts[m, col])}' for col in _BUDGETS if (m, col) in counts)])
     fields = [*budgets, *map(field, dict.fromkeys(m for m, _ in counts))]
     return (('⍝⍝: ' if is_bpl else code+'\t') + '\t'.join(fields)).encode()
-
-def _patch_bytes(data, edits):
-    "Return `data` with each `(start, end, replacement)` of `edits` spliced in place of its bytes."
-    for start, end, replacement in sorted(edits, reverse=True): data = data[:start]+replacement+data[end:]
-    return data
 
 class CountChanges(list):
     "Each count that `set_counts` changed, as `(section, code, measure, old, new)` rows, where `old` is None for a new count."
@@ -1360,14 +1354,14 @@ def update_counts(
     platform = platform or _platform()
     if platform not in _BUDGETS[:2]: raise ValueError(f'counts have no column {platform}')
     counted = log if isinstance(log, dict) else logged_counts(log)
-    data, changes, edits = text.encode(), CountChanges(), []
-    for section, code, label, budgets, counts, span in _footers(data, is_bpl=is_bpl, name=name):
+    changes, edits = CountChanges(), []
+    for section, code, label, budgets, counts, span in _footers(text, is_bpl=is_bpl, name=name):
         if (new := counted.get((section, label))) is None: continue
         for m, v in new.items():
             if counts.get((m, platform)) != v: changes.append((section, code, m, counts.get((m, platform)), v))
             counts[m, platform] = v
-        edits.append((*span, _footer(is_bpl, code, budgets, counts)))
-    return _patch_bytes(data, edits).decode(), changes
+        edits.append((span, _footer(is_bpl, code, budgets, counts)))
+    return replace_spans(text.encode(), edits).decode(), changes
 
 def set_counts(
     log, # Counts from `logged_counts`, speed-test output (including nextest), or the path of its log

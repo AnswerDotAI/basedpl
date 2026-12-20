@@ -40,8 +40,7 @@ fn inspection(session: &Session, code: &str, pos: u64, detail: bool) -> Value {
             Err(e) => json!({"status":"error","ename":e.kind.to_string(),"evalue":e.message,"traceback":[]}),
         };
     }
-    let info = crate::inspection::at_cursor(code, cursor(pos), crate::settings::hanzi_aliases())
-        .and_then(|name| session.inspect(name));
+    let info = crate::inspection::at_cursor(code, cursor(pos), crate::settings::hanzi_aliases()).and_then(|name| session.inspect(name));
     let data = info.as_ref().map(|i| json!({"text/plain": i.text(detail), "text/markdown": i.markdown(detail)}));
     json!({"status": "ok", "found": info.is_some(), "data": data.unwrap_or(json!({})), "metadata": {}})
 }
@@ -176,12 +175,7 @@ impl LanguageSession for BplSession {
 
     async fn set_env(&self, env: HashMap<String, Option<String>>) -> kernmini::Result<()> { crate::set_env(env); Ok(()) }
 
-    async fn shutdown(&self) -> kernmini::Result<()> {
-        self.worker.call(|turn| turn.reset()).await?;
-        self.worker.shutdown().await
-    }
+    async fn shutdown(&self) -> kernmini::Result<()> { self.worker.call(|turn| turn.reset()).await?; self.worker.shutdown().await }
 }
 
-pub fn run(file: &str) -> kernmini::Result<()> {
-    kernmini::run_kernel_blocking(file, BplSession::start())
-}
+pub fn run(file: &str) -> kernmini::Result<()> { kernmini::run_kernel_blocking(file, BplSession::start()) }

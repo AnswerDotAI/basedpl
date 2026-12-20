@@ -13,8 +13,7 @@ fn label((glyph, name): &(&str, &str)) -> String { format!("{glyph} {name}{}", c
 struct Input {
     aliases: bool,
     // Only a typed prefix auto-expands. Paste, history and cursor movement cancel this state.
-    active: bool,
-    pending: Option<(Range<usize>, String)>,
+    active: bool, pending: Option<(Range<usize>, String)>,
     // The dead-key state that the next key completes.
     dead: Option<String>,
 }
@@ -22,8 +21,10 @@ struct Input {
 impl Input {
     /// Types an action's text, or waits in its dead-key state for the next key.
     fn act(&mut self, action: &Action) -> Cmd {
-        match action { Action::Text(text) if text.is_empty() => Cmd::Repaint, Action::Text(text) => Cmd::Insert(1, text.clone()),
-            Action::State(name) => { self.dead = Some(name.clone()); Cmd::Repaint } }
+        match action {
+            Action::Text(text) if text.is_empty() => Cmd::Repaint, Action::Text(text) => Cmd::Insert(1, text.clone()),
+            Action::State(name) => { self.dead = Some(name.clone()); Cmd::Repaint }
+        }
     }
 
     /// Rustyline accepts only one command, so combine an unlisted key with the terminator before sending it.

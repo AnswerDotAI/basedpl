@@ -28,9 +28,7 @@ pub(super) struct Frame {
     /// Where the frame's slots start on the slot stack.
     base: usize,
     /// What the frame binds without slots. Most frames of calls bind nothing there and allocate nothing for it.
-    unslotted: Option<Box<Unslotted>>,
-    parent: Option<usize>,
-    module: usize,
+    unslotted: Option<Box<Unslotted>>, parent: Option<usize>, module: usize,
 }
 
 impl Frame {

@@ -109,8 +109,8 @@ fn one_item(map: &Mapping, read: Reading, run: usize) -> bool {
 pub(crate) struct Blocks {
     n: usize, inputs: Vec<Input>, constants: Vec<usize>, steps: Vec<BlockStep>, stores: Vec<usize>, extra: Vec<usize>, fold: Option<BlockFold>,
     slots: Vec<Option<usize>>, kinds: Vec<DType>, count: usize, size: usize, converted: Option<Vec<[Option<Number>; 3]>>, laid: Laid, direct: ReadPlan,
-    single: ReadPlan, plain: bool, parts: Vec<Part>, glyphs: String, pub(crate) nodes: Vec<usize>, #[cfg(native_jit)] folding: Option<Compiling>, #[cfg(native_jit)]
-    declines: Vec<&'static str>, #[cfg(native_jit)] tables: Vec<Option<(usize, isize, Vec<usize>)>>
+    single: ReadPlan, plain: bool, parts: Vec<Part>, glyphs: String, pub(crate) nodes: Vec<usize>, #[cfg(native_jit)] folding: Option<Compiling>,
+    #[cfg(native_jit)] declines: Vec<&'static str>, #[cfg(native_jit)] tables: Vec<Option<(usize, isize, Vec<usize>)>>
 }
 
 impl std::fmt::Debug for Blocks {
@@ -206,8 +206,8 @@ impl Blocks {
             slots: Vec::new(), kinds: Vec::new(), count: 0, size: 0, converted: None, direct: ReadPlan::input(0, n),
             single: ReadPlan::copy(0, 1, Mapping::Single, n, Missing::Default),
             laid: Laid { sizes: crate::settings::Sizes::DEFAULT, block: 0, reads: Vec::new(), plans: Vec::new() }, glyphs: String::new(),
-            nodes: members.to_vec(), plain: false, parts: Vec::new(), #[cfg(native_jit)] folding: None, #[cfg(native_jit)] declines: Vec::new(), #[cfg(native_jit)]
-            tables: Vec::new() };
+            nodes: members.to_vec(), plain: false, parts: Vec::new(), #[cfg(native_jit)] folding: None, #[cfg(native_jit)] declines: Vec::new(),
+            #[cfg(native_jit)] tables: Vec::new() };
         for &j in members {
             let node = &program.nodes[j];
             let Origin::Step(step) = &node.origin else { return None };

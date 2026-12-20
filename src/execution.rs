@@ -2,8 +2,7 @@ use crate::{Error, ErrorKind, Span, cancel::{InterruptHandle, Poll, Stopping}};
 use std::{cell::{Cell, RefCell}, io, sync::Arc, time::Duration};
 
 pub struct EvalOptions {
-    pub interrupt: InterruptHandle,
-    pub timeout: Option<Duration>,
+    pub interrupt: InterruptHandle, pub timeout: Option<Duration>,
     /// Include implicit expression display; explicit output is always retained.
     pub echo: bool,
     /// Stream output instead of collecting it in Evaluation.output.
@@ -66,8 +65,7 @@ pub(crate) struct Execution {
 struct Run {
     output: Option<OutputSink>,
     /// Output that no sink takes, kept for the evaluation's result.
-    captured: Vec<Output>,
-    input: Option<Arc<dyn Input>>,
+    captured: Vec<Output>, input: Option<Arc<dyn Input>>,
     /// Text written since the last line ending, which a read of `⎕` shows as its prompt.
     pending: String,
 }

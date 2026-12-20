@@ -6,16 +6,8 @@ use std::sync::Arc;
 enum Fill { Number(Number), Text(String) }
 
 struct Options {
-    common: crate::data::Options,
-    fill: Option<Number>,
-    ifill: Option<Number>,
-    separator: u8,
-    quote: Option<u8>,
-    escape: Option<u8>,
-    double_quote: bool,
-    trim: bool,
-    decimal: char,
-    thousands: Option<char>,
+    common: crate::data::Options, fill: Option<Number>, ifill: Option<Number>, separator: u8, quote: Option<u8>, escape: Option<u8>, double_quote: bool,
+    trim: bool, decimal: char, thousands: Option<char>,
     /// The width of the floats that fields read as, the session's default width.
     width: rustymath::buffer::FloatWidth,
 }

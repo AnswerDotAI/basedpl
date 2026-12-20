@@ -22,7 +22,10 @@ impl Session {
     }
     /// A turn at the process's one session, as earlier turns left it. It waits while another thread holds a turn.
     pub fn current() -> Turn { Turn::take() }
-    pub(crate) fn reset(&self) { crate::settings::reset(); self.clear(); }
+    pub(crate) fn reset(&self) {
+        crate::settings::reset();
+        self.clear();
+    }
     /// A session's fields as a new session has them, for the process's slot and for `clear`. `Session` has no public constructor, so no code builds a second session outside the slot.
     pub(super) fn blank() -> Self {
         Self { execution: Default::default(), prefacing: Default::default(), bindings: Default::default(), loading: Default::default(),
