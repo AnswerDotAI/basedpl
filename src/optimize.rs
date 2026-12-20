@@ -152,15 +152,11 @@ impl<F: Native + Float> Objective<F> for Goal<'_> {
 struct Residual<'a> {
     f: &'a Function,
     /// Option `precondition`, whose function takes and gives arrays of the start's layout.
-    precondition: Option<Function>,
-    point: Point<'a>,
-    values: Point<'a>,
+    precondition: Option<Function>, point: Point<'a>, values: Point<'a>,
     /// Whether `∂` gives products with `f`'s Jacobian and its transpose, as the linearisation at the start found.
     products: bool,
     /// Whether `f` is affine, so that one tape serves every point.
-    affine: bool,
-    last: Option<(Vec<f64>, Linearized)>,
-    span: &'a crate::Span,
+    affine: bool, last: Option<(Vec<f64>, Linearized)>, span: &'a crate::Span,
 }
 
 impl<F: Native + Float> Mapping<F> for Residual<'_> {

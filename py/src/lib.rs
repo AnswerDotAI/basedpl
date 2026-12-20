@@ -756,9 +756,7 @@ fn _parse(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
 }
 
 #[pyfunction]
-fn _editor_input(py: Python<'_>) -> PyResult<Py<PyAny>> {
-    python(py, &basedpl::symbols::editor_input())
-}
+fn _editor_input(py: Python<'_>) -> PyResult<Py<PyAny>> { python(py, &basedpl::symbols::editor_input()) }
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {

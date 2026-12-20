@@ -12,7 +12,9 @@ impl<'a, 'b> Last<'a, 'b> {
 }
 
 /// What a stage's fold gets for each block: the block that the last step wrote, or the total of the block's `n` items as its 8-byte slot holds it, which a compiled part folded as the fold folds a block (`Blocks::over`).
-pub(super) enum Folded<'a> { Held(&'a Buffer), #[cfg_attr(not(native_jit), expect(dead_code, reason = "this target compiles no JIT kernels"))] Total(usize, u64) }
+pub(super) enum Folded<'a> {
+    Held(&'a Buffer), #[cfg_attr(not(native_jit), expect(dead_code, reason = "this target compiles no JIT kernels"))] Total(usize, u64)
+}
 
 /// Writes items `at..at + n` of `buffer` to `out`, from position `start`, as bytes of their type. SAFETY: `out` must have room for `start + n` items of the buffer's type, and no other call may write those items meanwhile.
 pub(super) unsafe fn write(buffer: &Buffer, at: usize, out: &Shared, start: usize, n: usize) {

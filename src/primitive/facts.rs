@@ -153,10 +153,7 @@ pub(crate) struct Monad { pub facts: Facts, pub rank: Rank }
 pub(crate) struct Dyad {
     pub facts: Facts,
     // Rank's shortcut reads only monadic ranks, because a dyadic Rank call can't skip its cell loop in general. A call on a form that doesn't extend reads these ranks, and so do the glyph pages and a test that checks them against Rank.
-    pub ranks: [Rank; 2],
-    pub identity: Option<Identity>,
-    pub picks: bool,
-    pub code: bool,
+    pub ranks: [Rank; 2], pub identity: Option<Identity>, pub picks: bool, pub code: bool,
 }
 
 /// One primitive's facts: its glyph, the glyph's name, and its two forms.

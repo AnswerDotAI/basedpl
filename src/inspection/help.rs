@@ -30,9 +30,7 @@ impl Entry {
 
 struct Catalogue { entries: Vec<Entry>, by_name: HashMap<String, usize> }
 
-fn characters(s: &'static str) -> impl Iterator<Item = &'static str> {
-    s.char_indices().map(move |(i, c)| &s[i..i+c.len_utf8()])
-}
+fn characters(s: &'static str) -> impl Iterator<Item = &'static str> { s.char_indices().map(move |(i, c)| &s[i..i + c.len_utf8()]) }
 
 fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
@@ -49,8 +47,8 @@ fn catalogue() -> &'static Catalogue {
                 names.extend(s.hanzi.into_iter().flat_map(characters));
             }
             let punctuation: &[&str] = match stem {
-                Some("error-guard") => &["::"], Some("braces") => &["{","}"], Some("brackets") => &["[","]"],
-                Some("parentheses") => &["(",")"], Some("quote") => &["'", "\""], _ => &[],
+                Some("error-guard") => &["::"], Some("braces") => &["{", "}"], Some("brackets") => &["[", "]"], Some("parentheses") => &["(", ")"],
+                Some("quote") => &["'", "\""], _ => &[]
             };
             names.extend(punctuation);
             entries.push(Entry { target, names });
@@ -84,11 +82,12 @@ fn entry_at_path(path: &str) -> Option<&'static Entry> {
 
 fn exact(name: &str, source_token: bool) -> Option<&'static Entry> {
     let cat = catalogue();
-    let name = if let Some(dollar) = name.parse::<char>().ok().and_then(crate::symbols::dollar) { dollar }
-        else if let Some(crate::primitive::Builtin::System(entry)) = crate::primitive::Builtin::find(name) { entry.name() }
-        else { name };
-    if (!source_token || name.starts_with(['•', '$']) || name == "::" || name.parse::<char>().is_ok())
-        && let Some(&i) = cat.by_name.get(&name.to_lowercase()) { return Some(&cat.entries[i]); }
+    let name = if let Some(dollar) = name.parse::<char>().ok().and_then(crate::symbols::dollar) {
+        dollar
+    } else if let Some(crate::primitive::Builtin::System(entry)) = crate::primitive::Builtin::find(name) { entry.name() }
+    else { name };
+    if (!source_token || name.starts_with(['•', '$']) || name == "::" || name.parse::<char>().is_ok()) && let Some(&i) = cat.by_name.get(&name.to_lowercase())
+    { return Some(&cat.entries[i]); }
     crate::syntax::is_script(name).then(|| &cat.entries[cat.by_name["scripts"]])
 }
 
@@ -101,9 +100,7 @@ fn excerpt(text: &str, at: usize) -> String {
 }
 
 fn match_page(e: &Entry, re: &Regex, bodies: bool) -> Result<Option<(u8, Option<String>)>, Error> {
-    for &name in &e.names {
-        if !name.is_empty() && re.find(name)?.is_some() { return Ok(Some((0, None))); }
-    }
+    for &name in &e.names { if !name.is_empty() && re.find(name)?.is_some() { return Ok(Some((0, None))); } }
     if bodies && let Some(text) = e.target.text() {
         let mut fenced = false;
         for line in text.lines() {
@@ -134,18 +131,14 @@ fn topic_link(name: &str, path: Option<&str>, title: &str) -> String {
 }
 
 pub(crate) struct HelpReply { pub text: String, pub markdown: String }
-impl HelpReply {
-    fn manual(markdown: String) -> Self { Self { text: markdown.clone(), markdown } }
-}
+impl HelpReply { fn manual(markdown: String) -> Self { Self { text: markdown.clone(), markdown } } }
 
 fn help_topics(query: &str, bodies: bool) -> Result<HelpReply, Error> {
     if !bodies && query.is_empty() { return Ok(HelpReply::manual(browse(HELP_NAV))); }
     if !bodies && let Some(e) = exact(query, false) { return Ok(e.open()); }
     let re = Regex::new(query, true)?;
     let mut hits = Vec::new();
-    for e in &catalogue().entries {
-        if let Some((rank, snippet)) = match_page(e, &re, bodies)? { hits.push((rank, e, snippet)); }
-    }
+    for e in &catalogue().entries { if let Some((rank, snippet)) = match_page(e, &re, bodies)? { hits.push((rank, e, snippet)); } }
     hits.sort_by_key(|(rank, e, _)| (*rank, e.target.name()));
     if hits.is_empty() { return Ok(HelpReply::manual(format!("No matching topics for {query:?}"))); }
     let md = hits.into_iter().map(|(_, e, snippet)| {

@@ -6,9 +6,7 @@ use rustymath::{agreement::{Frames, Mapping}, buffer::{DType, FloatWidth, Width}
 /// An operand's kind: its type, fixed width and weakness, without its items or shape. A call's promotion reads its operands' kinds, and collected items join theirs into one array's dtype (`Kind::join`), before any weak integer is checked for fit.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Kind {
-    pub(crate) dtype: Option<DType>,
-    pub(crate) fixed: Option<Width>,
-    pub(crate) weak: bool,
+    pub(crate) dtype: Option<DType>, pub(crate) fixed: Option<Width>, pub(crate) weak: bool,
     /// The sign of a bound, the bare `∞` or `¯∞` (`Number::order_class`): 1 or ¯1, and 0 for every other kind.
     bound: i8,
     /// The actual minimum width needed for weak integer promotion, not a computed result's provisional dtype.
@@ -189,8 +187,7 @@ impl Desc {
 /// The plan of one call of a pervasive primitive: the decisions that eager dispatch, fusion and typed programs share, made from the operands' kinds and the call's settings without reading any items.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pervasive {
-    pub(crate) p: Primitive,
-    pub(crate) dyadic: bool,
+    pub(crate) p: Primitive, pub(crate) dyadic: bool,
     /// The operands that are one real number: `○`'s code picks its formula, a constant narrows its operand's range (`ranges`), and `kept` reads which operand a constant leaves unchanged.
     pub(crate) constants: [Option<f64>; 2],
     /// The settings that the call computes under: the session's, with the width that fixed operands give (`Numeric::fixed`), widened where 16-bit floats compute in 32 bits.

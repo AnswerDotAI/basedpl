@@ -17,12 +17,9 @@ pub(crate) use tape::{Linearized, linearized, sum_at, taped};
 
 /// A value, atom or array, that `∂` is differentiating: the tag of the `∂` call, the primal, and the tangent, which agrees with the primal's layout. Either part can be pending. `items` holds an array's items as dual atoms, built on the first read by code with no rule for duals (`Dual::storage`).
 pub struct Dual {
-    pub(crate) tag: u64,
-    pub(crate) primal: Value,
+    pub(crate) tag: u64, pub(crate) primal: Value,
     /// The tangent, which agrees with the primal under leading-axis agreement: of the primal's layout, or smaller where a rule's argument was.
-    pub(crate) tangent: Value,
-    pub(crate) items: std::sync::OnceLock<crate::array::Storage>,
-    full: std::sync::OnceLock<Value>,
+    pub(crate) tangent: Value, pub(crate) items: std::sync::OnceLock<crate::array::Storage>, full: std::sync::OnceLock<Value>,
 }
 
 impl Dual {

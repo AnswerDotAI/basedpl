@@ -66,15 +66,11 @@ impl Notation {
 
 /// A glyph's kind and names. `name` names the character, and its page in `ship/glyphs`. `monad` and `dyad` name what the glyph does: a function's monadic and dyadic forms, or an operator's derived function with one argument and with two. An operator's `monad` covers both valences when its `dyad` is empty. A syntax glyph's one name for what it does is its `monad`. An empty name means the glyph has no such name.
 pub struct Symbol {
-    pub glyph: &'static str,
-    pub name: &'static str,
+    pub glyph: &'static str, pub name: &'static str,
     /// `"function"`, `"monadic-operator"`, `"dyadic-operator"`, or a syntax kind: `"argument"`, `"literal"`, `"comment"`, `"system"` or `"syntax"`.
-    pub kind: &'static str,
-    pub monad: &'static str,
-    pub dyad: &'static str,
+    pub kind: &'static str, pub monad: &'static str, pub dyad: &'static str,
     /// The monadic form's natural rank, and the dyadic form's left and right ranks, as BPL text such as `1` or `1 ∞`. `∞` is the whole argument. Each is empty when the glyph has no such form.
-    pub monad_rank: String,
-    pub dyad_ranks: String,
+    pub monad_rank: String, pub dyad_ranks: String,
     /// Alternative single-character Hanzi spellings: simplified, then traditional. The first in each is the preferred output.
     pub hanzi: [&'static str; 2],
 }
@@ -205,9 +201,7 @@ pub fn language_bar() -> serde_json::Value {
         push(out, &state.terminator);
         let mut keys: Vec<_> = state.choices().iter().collect();
         keys.sort_by_key(|(key, _)| key.to_digit(10).unwrap_or(10));
-        for (_, action) in keys {
-            match action { Action::Text(text) => push(out, text), Action::State(name) => choices(layout().state(name), out) }
-        }
+        for (_, action) in keys { match action { Action::Text(text) => push(out, text), Action::State(name) => choices(layout().state(name), out) } }
     }
     let mut buttons = vec![("⇄", vec!["←", "↑", "↓", "↕", "↦", "↢", "↣", "⇄"])];
     for (_, action) in &layout().option {
@@ -219,9 +213,7 @@ pub fn language_bar() -> serde_json::Value {
     }
     let mut used: std::collections::HashSet<_> = buttons.iter().flat_map(|(_, group)| group.iter().copied()).collect();
     let preferred = ORDER.char_indices().map(|(i, c)| &ORDER[i..i + c.len_utf8()]);
-    for glyph in preferred.chain(symbols().iter().map(|s| s.glyph)) {
-        if !glyph.is_ascii() && used.insert(glyph) { buttons.push((glyph, Vec::new())); }
-    }
+    for glyph in preferred.chain(symbols().iter().map(|s| s.glyph)) { if !glyph.is_ascii() && used.insert(glyph) { buttons.push((glyph, Vec::new())); } }
     buttons.sort_by_key(|(glyph, group)| (group.is_empty(), ORDER.find(*glyph).unwrap_or(usize::MAX)));
     buttons.into_iter().map(|(glyph, choices)| serde_json::json!({"glyph": glyph, "choices": choices})).collect()
 }
@@ -239,7 +231,8 @@ fn ranked(query: &str, candidates: impl IntoIterator<Item = &'static Symbol>, mu
     for s in candidates {
         let ranked = [s.name, s.monad, s.dyad].into_iter().filter(|word| !word.is_empty()).filter_map(|word| {
             let letters = word.replace('-', "");
-            let rank = if letters == query { 0 } else if letters.starts_with(query) { 1 } else {
+            let rank = if letters == query { 0 }
+            else if letters.starts_with(query) { 1 } else {
                 let mut rest = query;
                 for part in word.split('-') {
                     let n = part.bytes().zip(rest.bytes()).take_while(|(a, b)| a == b).count();
@@ -254,7 +247,10 @@ fn ranked(query: &str, candidates: impl IntoIterator<Item = &'static Symbol>, mu
         }).min_by_key(|&(rank, _)| rank);
         if let Some((rank, word)) = ranked {
             viable(s);
-            if rank < best { found.clear(); best = rank; }
+            if rank < best {
+                found.clear();
+                best = rank;
+            }
             if rank == best { found.push((s.glyph, word)); }
         }
     }
@@ -290,13 +286,13 @@ fn spellings() -> Vec<(String, Vec<NameMatch>)> {
 /// Precomputed input for browser editors, generated alongside the syntax grammar.
 pub fn editor_input() -> serde_json::Value {
     fn keys(actions: &[(char, Action)]) -> serde_json::Value {
-        serde_json::Value::Object(actions.iter().map(|(c, action)| (c.to_string(), match action {
-            Action::Text(text) => text.clone().into(), Action::State(next) => serde_json::json!({"state": next})
-        })).collect())
+        serde_json::Value::Object(actions.iter().map(|(c, action)| {
+            (c.to_string(), match action { Action::Text(text) => text.clone().into(), Action::State(next) => serde_json::json!({"state": next}) })
+        }).collect())
     }
     let kb = layout();
-    let states: std::collections::BTreeMap<_, _> = kb.states.iter().map(|(name, s)| (name,
-        serde_json::json!({"terminator": s.terminator, "keys": keys(&s.keys)}))).collect();
+    let states: std::collections::BTreeMap<_, _> =
+        kb.states.iter().map(|(name, s)| (name, serde_json::json!({"terminator": s.terminator, "keys": keys(&s.keys)}))).collect();
     serde_json::json!({"bar": language_bar(), "spellings": spellings(),
         "keyboard": {"option": keys(&kb.option), "alt_aliases": keys(&kb.alt_aliases), "states": states}})
 }

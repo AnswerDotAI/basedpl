@@ -23,16 +23,11 @@ impl Decimals {
 /// How much of a large array or a long float display shows. An array of more than `limit` items shows the first and last `edges` positions of each axis longer than twice `edges`, and a marker for the positions between. A float shows `prec` significant digits. `width` is the widest line display shows. `columns`, at most `edges` when that applies, is how many positions display keeps at each end of a last axis to fit `width`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Elide {
-    pub limit: usize,
-    pub edges: usize,
-    pub prec: usize,
-    pub width: usize,
-    pub columns: usize,
+    pub limit: usize, pub edges: usize, pub prec: usize, pub width: usize, pub columns: usize,
     /// The float width that numbers show without a marker: the session's default width. `None` marks every width, as `•literal⁻` does.
     pub plain: Option<FloatWidth>,
     /// Whether numbers show their kind: `ₓ` after an exact integer, and the marker of a float width that isn't `plain`. `⍬⍕` and `''⍕` leave both out.
-    pub marks: bool,
-    pub notation: Notation,
+    pub marks: bool, pub notation: Notation,
     /// Display may escape control characters in quoted strings. Source text must read back.
     pub display: bool,
     /// How text shows hidden names, which start with `_`. Source text shows them in full. Box mode shortens them. Plain display leaves hidden axis names out and shortens hidden keys.

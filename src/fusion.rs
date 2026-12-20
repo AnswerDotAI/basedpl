@@ -35,15 +35,13 @@ const MAX_KEPT: usize = 8;
 /// An array whose items a program computes when something first reads them. The program holds the arrays and atoms that the call reads, among them other pending arrays, each pending array in a value of its own (`held`). Forcing gathers a chain of them into one program, which runs block by block.
 pub(crate) struct Pending {
     /// The program that computes the items.
-    work: Mutex<Option<Program>>,
-    result: OnceLock<Storage>,
+    work: Mutex<Option<Program>>, result: OnceLock<Storage>,
     /// Whether an actual read has already planned a nonempty selective computation of this result.
     partial_read: AtomicBool,
     /// The layout of the call's result, keys and axis names included.
     layout: Layout,
     /// The dtype of the items: the type that the call's plan gives its result, Booleans for a comparison, and the source's dtype for a copy. The prototype says whether integers are fixed.
-    dtype: DType,
-    prototype: Value,
+    dtype: DType, prototype: Value,
     /// The bound on the items, as its program's result's description gives it (`plan::Desc`).
     pub(crate) range: Range,
     /// The numeric settings that planned the work, which forcing computes under (`settings::under`).
@@ -51,8 +49,7 @@ pub(crate) struct Pending {
     /// The steps that forcing this array would gather: its own steps plus the sizes of the pending arrays it reads, counting a shared one each time, and at most `MAX_NODES`.
     size: usize,
     /// The arrays that the chain of pending programs ending here kept alive when it was made, each once, as an id and its bytes (`kept_by`). Only an unforced array's list is read.
-    kept: Vec<(usize, usize)>,
-    _live: Live,
+    kept: Vec<(usize, usize)>, _live: Live,
 }
 
 /// The pending array that node `node` holds, while it hasn't been computed.

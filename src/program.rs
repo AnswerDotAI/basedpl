@@ -15,8 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// A program: its values in order, each made by an input, a held value or a step, the read of its values that it gives, and the values it gives beside that.
 #[derive(Debug)]
 pub(crate) struct Program {
-    pub(crate) nodes: Nodes,
-    pub(crate) result: Read,
+    pub(crate) nodes: Nodes, pub(crate) result: Read,
     /// Nodes whose values the caller also takes, as forcing takes a pending array that a name also holds (`fusion::Pending::gathered`). A block stage stores each one as it stores the result.
     pub(crate) outputs: Vec<usize>,
 }

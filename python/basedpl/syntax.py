@@ -1,19 +1,11 @@
 "Parse BPL source into a tree of nodes, for tools that read or rewrite source."
 from dataclasses import dataclass
+from fastcore.tools import replace_spans as edit
 from . import BplError, symbols
 from ._core import _parse
 
 _separators = '⁝' + ''.join(next(s['hanzi'] for s in symbols if s['glyph'] == '⁝'))
 _unseparate = str.maketrans('', '', _separators)
-
-def edit(text, edits):
-    "`text` with each `(span, new)` pair in `edits` replaced. Spans are character offsets into `text`. They must lie in `text` and not overlap."
-    out, pos = [], 0
-    for (a, b), new in sorted(edits):
-        if a < pos or b > len(text): raise ValueError(f'edit {a}:{b} overlaps an earlier edit or lies outside the text')
-        out += [text[pos:a], new]
-        pos = b
-    return ''.join(out) + text[pos:]
 
 @dataclass(frozen=True)
 class Node:

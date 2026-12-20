@@ -128,8 +128,7 @@ pub struct Numeric {
     /// Whether a result's kind may depend on its arguments' values, which the `kinds` pref sets.
     pub(crate) kinds: Kinds,
     /// The width of new integers under static kinds, which the `int` pref sets. An integer array computes at least at this width.
-    pub int: Width,
-    pub(crate) fixed: Option<Width>,
+    pub int: Width, pub(crate) fixed: Option<Width>,
 }
 /// Whether a result's kind may depend on its arguments' values. Under static kinds it follows from the operation, its arguments' kinds and the settings alone, as `meta/kinds.md` describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

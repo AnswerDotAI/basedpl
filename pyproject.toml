@@ -9,7 +9,7 @@ description = "BasedPL, the Based-array Programming Language, is an APL-derived 
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
-    "fastcore", "jupyter_core"
+    "fastcore>=2.3.28", "jupyter_core"
 ]
 readme = "README.md"
 authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
