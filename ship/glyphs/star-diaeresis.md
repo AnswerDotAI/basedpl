@@ -2,7 +2,13 @@
 
 Dyadic operator. Keys: `Alt-1 8`. Hanzi: `次/止`
 
-`f⍣N Y` applies `f` `N` times. For nonnegative whole counts, the exact rules are:
+`f⍣N Y` applies `f` `N` times. In `f⍣g Y`, BPL calls `g` once on `Y` to determine how many times to apply `f`.
+
+```bpl
+≥⍣{ω×2}3    ⍝ 9
+```
+
+For nonnegative whole counts, the exact rules are:
 
 | Call | Equivalent |
 |---|---|
