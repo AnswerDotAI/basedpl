@@ -39,36 +39,37 @@ def _numpy(raw, dtype=None, copy=True):
 _TAGGED = dict(rational=lambda q: Fraction(int(q[0]), int(q[1])), complex=lambda z: complex(*z), nan=lambda _: math.nan, infinity=lambda sign: sign*math.inf)
 
 
+def _is_array(o): return isinstance(o, _Array) or isinstance(o, dict) and 'shape' in o
+
+def _item(o):
+    if isinstance(o, tuple): return Fraction(*o)
+    if isinstance(o, _Function): return Function(o)
+    if isinstance(o, _Operator): return Operator(o)
+    if isinstance(o, dict) and len(o) == 1 and (tag := next(iter(o))) in _TAGGED: return _TAGGED[tag](o[tag])
+    return _value(o) if isinstance(o, (dict, _Array)) else o
+
 def _value(raw, as_array=False):
-    def item(o):
-        if isinstance(o, tuple): return Fraction(*o)
-        if isinstance(o, _Function): return Function(o)
-        if isinstance(o, _Operator): return Operator(o)
-        if isinstance(o, dict) and len(o) == 1 and (tag := next(iter(o))) in _TAGGED: return _TAGGED[tag](o[tag])
-        return _value(o) if isinstance(o, (dict, _Array)) else o
     if isinstance(raw, _Array):
-        if not as_array and (text := raw.text) is not None: return text
+        if as_array: return _numpy(raw)
+        if (text := raw.text) is not None: return text
         keys = raw.keys
-        if not as_array and any(k is not None for k in keys): return _dataframe(raw) if len(raw.shape) > 1 else dict(zip(_labels(keys[0]), raw.tolist()))
-        return _numpy(raw)
+        if not any(k is not None for k in keys): return _numpy(raw)
+        return _dataframe(raw) if len(raw.shape) > 1 else dict(zip(_labels(keys[0]), raw.tolist()))
     if 'atom' in raw:
-        result = item(raw['atom'])
+        result = _item(raw['atom'])
         if not as_array: return result
         import numpy as np
         return np.array(result, dtype=_dtype([result]))
-    if not as_array and 'axis_keys' in raw and len(raw['shape']) > 1: return _dataframe(raw)
-    shape, data = tuple(raw['shape']), [item(o) for o in raw['data']]
+    keys = None if as_array else raw.get('axis_keys')
+    shape = tuple(raw['shape'])
+    if keys is not None and len(shape) > 1: return _dataframe(raw)
+    data = [_item(o) for o in raw['data']]
+    if keys is not None: return dict(zip(_labels(keys[0]), data))
     items = raw['data'] or [raw['prototype']]
-    nested = any(isinstance(o, _Array) or isinstance(o, dict) and 'shape' in o for o in items)
-    if not as_array and 'axis_keys' in raw: return dict(zip(_labels(raw['axis_keys'][0]), data))
-    if not as_array:
-        if len(shape) == 1 and all(isinstance(o, str) for o in items): return ''.join(data)
+    if not as_array and len(shape) == 1 and all(isinstance(o, str) for o in items): return ''.join(data)
     import numpy as np
-    dtype = object if nested else _dtype(data or [item(raw['prototype'])])
-    if dtype is not object: return np.array(data, dtype=dtype).reshape(shape)
-    result = np.empty(len(data), dtype=object)
-    for i,o in enumerate(data): result[i] = o
-    return result.reshape(shape)
+    dtype = object if any(map(_is_array, items)) else _dtype(data or [_item(raw['prototype'])])
+    return np.fromiter(data, dtype=dtype, count=len(data)).reshape(shape)
 
 def _axes(raw):
     "The shape, and each axis's keys and name, of the array that `parts` describes in `raw`"
@@ -81,17 +82,16 @@ def _dataframe(raw):
     except ImportError: raise ImportError('DataFrame conversion requires pandas: pip install pandas') from None
     def labelled(n, keys): return list(range(n)) if keys is None else _labels(keys)
     # A vector of columns of one length, as `•csv` and a frame's `Array` give, is a frame by columns, each keeping its own kind.
-    columns = raw['data'] if isinstance(raw, dict) and len(raw.get('shape', ())) == 1 else []
-    axes = [_axes(c) for c in columns if isinstance(c, _Array) or isinstance(c, dict) and 'shape' in c]
-    if columns and len(axes) == len(columns) and all(len(s) == 1 and s[0] == axes[0][0][0] for s,_,_ in axes):
-        _, (keys,), (name,) = _axes(raw)
-        frame = pd.DataFrame({label: pd.Series(_value(c, as_array=True), index=pd.Index(labelled(s[0], k[0]), name=n[0]))
-            for label, c, (s, k, n) in zip(labelled(len(columns), keys), columns, axes)})
-        frame.columns.name = name
-        return frame
-    data = _value(raw, as_array=True)
     shape, keys, names = _axes(raw)
     labels = [labelled(n, k) for n,k in zip(shape, keys)]
+    columns = raw['data'] if isinstance(raw, dict) and len(shape) == 1 else []
+    axes = [_axes(c) for c in columns if _is_array(c)]
+    if columns and len(axes) == len(columns) and all(len(s) == 1 and s[0] == axes[0][0][0] for s,_,_ in axes):
+        frame = pd.DataFrame({label: pd.Series(_value(c, as_array=True), index=pd.Index(labelled(s[0], k[0]), name=n[0]))
+            for label, c, (s, k, n) in zip(labels[0], columns, axes)})
+        frame.columns.name = names[0]
+        return frame
+    data = _value(raw, as_array=True)
     if len(shape) < 2: return pd.DataFrame(data.reshape(-1, 1), index=pd.Index(labels[0], name=names[0]) if labels else [0], columns=[0])
     rows = pd.Index(labels[0], name=names[0]) if len(shape) == 2 else pd.MultiIndex.from_product(labels[:-1], names=names[:-1])
     return pd.DataFrame(data.reshape(math.prod(shape[:-1]), shape[-1]), index=rows, columns=pd.Index(labels[-1], name=names[-1]))
@@ -152,20 +152,24 @@ def _text(raw):
 def _raw(raw):
     "`parts` as a dict: a compact array's `_Array` gives its shape, keys, names and items from `tolist`, with no NumPy"
     if not isinstance(raw, _Array): return raw
-    shape, data = list(raw.shape), raw.tolist()
+    shape, keys, names = _axes(raw)
+    data = raw.tolist()
     if not shape: data = [data]
     for _ in shape[1:]: data = [o for row in data for o in row]
     result = dict(shape=shape, data=data)
-    if any(k is not None for k in raw.keys): result['axis_keys'] = list(raw.keys)
-    if any(n is not None for n in raw.names): result['axis_names'] = list(raw.names)
+    if any(k is not None for k in keys): result['axis_keys'] = keys
+    if any(n is not None for n in names): result['axis_names'] = names
     return result
 
-def _array_repr(raw):
+def _array_repr(raw, nested=False):
     if (s := _text(raw)) is not None: return repr(s)
-    raw = _raw(raw)
+    text = _array_body(_raw(raw))
+    return f'Array({text})' if nested else text
+
+def _array_body(raw):
     if 'atom' in raw: return f'Array({raw["atom"]!r})'
     def item(o):
-        if isinstance(o, (dict, _Array)): return repr(t) if (t := _text(o)) is not None else f'Array({_array_repr(o)})'
+        if isinstance(o, (dict, _Array)): return _array_repr(o, nested=True)
         if isinstance(o, tuple): return repr(Fraction(*o))
         text = repr(o)
         return text[:-1] if isinstance(o, float) and text.endswith('.0') else text
@@ -332,7 +336,7 @@ class _Workspace:
         bindings = [(k, v._inner if isinstance(v, Function) else _array(v)) for k,v in bindings.items()]
         return _result(self._session.eval(code=source, bindings=bindings, timeout=self.timeout, echo=echo, show=show))
 
-    def _call(self, function, args, show=None):
+    def _call(self, function, args, show):
         "Call the native `function` with the native `args`, calling `show` with each output event as BPL produces it."
         return _result(self._session.call(function, args, timeout=self.timeout, show=show))
 

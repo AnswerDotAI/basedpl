@@ -146,17 +146,15 @@ def description(row):
             if line.startswith('⍝'): comments.append(line[1:].strip())
             elif line.strip() and not line.startswith('#!'): break
         title = ' '.join(comments)
+    def clean(s): return ' '.join(s.split()).rstrip('.')
     notes = [title] if title else []
     for key in ('reason', 'adaptation'):
         for clause in re.split(r';\s*|(?<=[a-z])\.\s+(?=[A-Z])', row.get(key, '')):
-            clause = ' '.join(clause.split()).rstrip('.')
-            if clause and clause.casefold() not in _BOILERPLATE: notes.append(clause)
-    result, seen = [], set()
-    for note in notes:
-        note = ' '.join(note.split()).rstrip('.')
-        if note.casefold() not in seen: result.append(note)
-        seen.add(note.casefold())
-    return '; '.join(result)
+            note = clean(clause)
+            if note and note.casefold() not in _BOILERPLATE: notes.append(note)
+    unique = {}
+    for note in map(clean, notes): unique.setdefault(note.casefold(), note)
+    return '; '.join(unique.values())
 
 
 def convert(row):
@@ -349,6 +347,16 @@ def _section_setup(section, setup, prefs):
     file_setup, header = speed_setup(section)
     return file_setup, '\n'.join([prefs, header])
 
+def _timing_request(build, limit, settings, **request):
+    with Worker(build, **settings) as w:
+        reply = w.request(request, limit.left())
+        limit.spend(w.ran)
+    if e := reply['error']:
+        limit.reached(e)
+        if 'timing' in request and 'display' in e: raise BplError(e, reply['output'])
+        raise ValueError(e['message'])
+    return reply
+
 @delegates(environment)
 def time_cases(
     cases:Annotated[str, {'nargs':'+'}], # A BPL expression to time, or a list of them
@@ -372,12 +380,7 @@ def time_cases(
     def timed(build):
         rows = Costs()
         for codes in groups:
-            with Worker(build, **kwargs) as w:
-                r = w.request(dict(timing=dict(setup=setup, prefs=prefs, cases=codes, threads=threads)), limit.left())
-                limit.spend(w.ran)
-            if e := r['error']:
-                limit.reached(e)
-                raise BplError(e, r['output']) if 'display' in e else ValueError(e['message'])
+            r = _timing_request(build, limit, kwargs, timing=dict(setup=setup, prefs=prefs, cases=codes, threads=threads))
             if cold and any(field not in c for c in r['costs']): raise ValueError(f'Build {build} does not support cold timing (missing cold_seconds)')
             rows.extend((c['code'], c[field]*1e12/r['n'], None if cold else c['copies']) for c in r['costs'])
         return rows
@@ -480,9 +483,9 @@ def _raise_errors(text):
     for line in text.splitlines():
         if line.strip() and (error := json.loads(line)['result'].get('error')): raise ValueError(f'the counted case failed: {error}')
 
-def _locked(pool, calls, limit=None):
+def _locked(pool, calls, limit):
     "The results of `calls`, each a function and its arguments, run at once on `pool` as one batch, holding the machine's timing lock shared for that batch alone, and spending `limit` (`worker.Limit`) while it runs. A timing that waits for the lock runs between batches. An interrupt or error cancels the calls that haven't started; those running end within `limit` (`basedpl.procs.bounded`)."
-    with timing(shared=True), (limit or Limit(None)).running():
+    with timing(shared=True), limit.running():
         futures = [pool.submit(*call) for call in calls]
         try: return [f.result() for f in futures]
         except BaseException:
@@ -552,14 +555,11 @@ def _perf_counts(text, callers=0):
     "Count sampled leaf symbols from perf script's IP/symbol call-chain blocks."
     stacks = [block.strip().splitlines() for block in text.strip().split('\n\n') if block.strip()]
     if not stacks: raise ValueError(f'perf returned no samples:\n{text}')
-    samples = defaultdict(int)
-    for stack in stacks:
-        frames = []
-        for frame in stack[:callers+1]:
-            fields = frame.split(None, 1)
-            if len(fields) != 2: raise ValueError(f'unrecognized perf sample: {frame!r}')
-            frames.append(fields[1])
-        samples['\t'.join(frames)] += 1
+    def symbol(frame):
+        fields = frame.split(None, 1)
+        if len(fields) != 2: raise ValueError(f'unrecognized perf sample: {frame!r}')
+        return fields[1]
+    samples = Counter('\t'.join(map(symbol, stack[:callers+1])) for stack in stacks)
     if all(name.split('\t', 1)[0] == '[unknown]' for name in samples): raise ValueError('perf returned no symbolized samples; check the executable symbols and DWARF unwinding')
     return samples, len(stacks)
 
@@ -583,7 +583,7 @@ def _annotated(path, within):
     if result.returncode: raise ValueError(f'perf annotate failed:\n{result.stdout}{result.stderr}')
     return _demangle(result.stdout.split('\n Percent |')[0], within)
 
-def _self_samples(command, bpl, seconds, within, settings, callers, annotate=False, out=None):
+def _self_samples(command, bpl, seconds, within, settings, callers, annotate, out):
     "Sample a fresh worker's main thread, then stop it. macOS uses sample; Linux uses perf with DWARF call chains."
     limit = Limit.of(within)
     with limit.running(), tempfile.TemporaryDirectory() as temporary:
@@ -636,6 +636,9 @@ def _self_samples(command, bpl, seconds, within, settings, callers, annotate=Fal
                     perf_map = Path(f'/tmp/perf-{p.pid}.map')
                     if out is None: perf_map.unlink(missing_ok=True)
                     elif perf_map.exists(): shutil.copy2(perf_map, directory/perf_map.name)
+    return _sample_counts(lines, callers, limit)
+
+def _sample_counts(lines, callers, limit):
     start = next((i for i, line in enumerate(lines) if 'com.apple.main-thread' in line), None)
     if start is None: raise ValueError('sample returned no main-thread report')
     total, selfs, stack = int(lines[start].split()[0]), defaultdict(int), []
@@ -903,13 +906,12 @@ class SpeedCosts(list):
     def from_records(cls, records, platform=None):
         "Read measured values; descriptive budget, hold and footprint fields are optional."
         records = list(records)
-        copy_log = '\n'.join(dict.fromkeys(c['copy'] for c in records if c.get('copy'))) + '\n'
-        copies = logged_costs(copy_log, platform=platform)
+        cpu, copies = _copy_info('\n'.join(dict.fromkeys(c['copy'] for c in records if c.get('copy'))))
         footprints = {(c['section'], c['label']): (f['bytes'], f['seconds']*1e9) for c in records if (f := c.get('footprint'))}
         holds = {(c['section'], c['label']): (c['hold'], c['rule'], c['stale']) for c in records if c.get('hold')}
         obligations = {(c['section'], c['label']): c['obligations'] for c in records if c.get('obligations')}
         values = ((c['section'], c['label'], c['cost'], c.get('budget'), c['seconds']*1e9) for c in records)
-        return cls(values, cpu=copies.cpu, platform=platform, copies=copies.copies, footprints=footprints, holds=holds, obligations=obligations)
+        return cls(values, cpu=cpu, platform=platform, copies=copies, footprints=footprints, holds=holds, obligations=obligations)
 
     def __repr__(self):
         fp = {k: f' {b/2**20:8.1f} MiB {ns:6.3f} ns' for k, (b, ns) in self.footprints.items()}
@@ -948,13 +950,7 @@ def speed_costs(
     files = [dict(name=p.name, text=p.read_text()) for p in sorted(_SPEED.glob('*.bpl'))] if speed is None else [dict(name='<input>', text=speed)]
     cases, limit = listify(cases) or None, Limit.of(timeout)
     if wasm is None:
-        with Worker(build, **kwargs) as w:
-            r = w.request(dict(costs=dict(files=files, cases=cases, prefs=prefs)), limit.left())
-            limit.spend(w.ran)
-        if e := r['error']:
-            limit.reached(e)
-            raise ValueError(e['message'])
-        rows = r['costs']
+        rows = _timing_request(build, limit, kwargs, costs=dict(files=files, cases=cases, prefs=prefs))['costs']
     else:
         script = f'import {{ costs }} from {json.dumps(_PKG.as_uri())}; import {{ readFileSync }} from "node:fs"; process.stdout.write(JSON.stringify(costs(JSON.parse(readFileSync(0, "utf8")), {json.dumps(cases)}, {json.dumps(prefs)})))'
         with timing(), limit.running():
@@ -968,25 +964,34 @@ def speed_costs(
 _LOGGED = re.compile(r'^[ \t]*(?:\S*Z )?(?P<tap># )?(?P<section>\w+) (?P<code>\S.*): (?P<cost>[\d.]+|inf|NaN|Infinity), budget (?P<budget>[\d.]+|-)(?: (?P<hold>held|busy) from (?P<rule>[\d.]+))?(?:, (?P<ns>[\d.]+) ns(?:, footprint (?P<mib>[\d.]+) MiB copied at (?P<copy>[\d.]+) ns)?(?:, (?P<counts>(?:instructions|allocated) [\d.]+(?:, allocated [\d.]+)?))?)?(?:(?P<stale>: stale)|: over)?[ \t]*$')
 _COPY = re.compile(r'^[ \t]*(?:\S*Z )?(?:# )?copy of (?P<items>\d+) (?P<bytes>\d+)-byte items: (?P<ns>[\d.]+) ns an item, (?P<source>stored for|measured on) (?P<cpu>[^\r\n]+?)(?:: add it to rustymath_timing::COPIES)?[ \t]*$', re.M)
 
+def _read_log(log):
+    return Path(log).expanduser().read_text() if isinstance(log, Path) or '\n' not in log else log
+
+def _copy_info(log):
+    found = list(_COPY.finditer(log))
+    cpu = next((m['cpu'] for m in found if m['cpu'] != 'a CPU with no name'), None)
+    copies = dict.fromkeys((int(m['items']), int(m['bytes']), float(m['ns']), m['source'] == 'stored for') for m in found)
+    return cpu, list(copies)
+
 def logged_costs(
     log, # What a speed test prints with `<NAME>_COSTS` set, such as the log of a job in the `Test` or `Speed` workflow, or the path of a file that holds it, as a `Path` or a one-line str
     platform='linux' # The platform whose native budgets the log's costs were checked against: 'linux' for CI's runner, 'macos' for a Mac, or `None` for a machine with no budgets, such as Linux on Arm, whose log's budgets don't apply
 ):
     "The rows that `speed_costs` gives, read from `log`, with the CPU that its copy lines name as their `cpu`, `platform`, the log's copy lines as `copies`, the footprints that its case lines give as `footprints`, and the holds that they give as `holds`, where a hold is stale if the log marks the case `stale`. A case that the log times more than once, as after a retry, gives its lowest cost, with that timing's time for each item and footprint where the log prints them."
-    if isinstance(log, Path) or '\n' not in log: log = Path(log).expanduser().read_text()
-    found = list(_COPY.finditer(log))
-    cpu = next((m['cpu'] for m in found if m['cpu'] != 'a CPU with no name'), None)
+    log = _read_log(log)
+    cpu, copies = _copy_info(log)
     rows, footprints, held, stale = {}, {}, {}, set()
     for m in filter(None, map(_LOGGED.match, log.splitlines())):
         code = re.sub(r'\\([\\#])', r'\1', m['code']) if m['tap'] else m['code'] # Node's TAP diagnostics escape `\` and `#`
-        row = (m['section'], code, float(m['cost']), None if platform is None or m['budget'] == '-' else float(m['budget']), m['ns'] and float(m['ns']))
-        if platform is not None and m['hold']: held[row[:2]] = (m['hold'], float(m['rule']))
-        if m['stale']: stale.add(row[:2])
-        if row[:2] not in rows or row[2] < rows[row[:2]][2]:
-            rows[row[:2]] = row
-            if m['mib']: footprints[row[:2]] = (round(float(m['mib']) * 2**20), float(m['copy']))
-            else: footprints.pop(row[:2], None)
-    copies = list(dict.fromkeys((int(m['items']), int(m['bytes']), float(m['ns']), m['source'] == 'stored for') for m in found))
+        key = m['section'], code
+        budget = None if platform is None or m['budget'] == '-' else float(m['budget'])
+        row = (*key, float(m['cost']), budget, m['ns'] and float(m['ns']))
+        if platform is not None and m['hold']: held[key] = (m['hold'], float(m['rule']))
+        if m['stale']: stale.add(key)
+        if key not in rows or row[2] < rows[key][2]:
+            rows[key] = row
+            if m['mib']: footprints[key] = (round(float(m['mib']) * 2**20), float(m['copy']))
+            else: footprints.pop(key, None)
     return SpeedCosts(rows.values(), cpu, platform, copies, footprints, {k: (*hold, k in stale) for k, hold in held.items()})
 
 def table_costs(
@@ -1135,7 +1140,7 @@ def cargo_costs(
     exe = next(m['executable'] for l in out.splitlines() if l.startswith('{') and (m := json.loads(l)).get('reason') == 'compiler-artifact' and m['profile']['test'] and m.get('executable'))
     return _run_costs([exe], path, timeout, **kwargs)
 
-def _python_path(path, build):
+def _python_path(build):
     "The environment variables that put `build`'s Python package before the installed one on `PYTHONPATH`, or none where `build` is None. `build` is a directory holding a Python package (such as `<worktree>/python`)."
     if _installed(build): return {}
     d = Path(build).expanduser()
@@ -1149,7 +1154,7 @@ def pytest_costs(
     timeout:float=LIMIT # Seconds of work that the run gets, or a `Limit` to share (`worker.Limit`); None: no limit
 ):
     "The rows that `logged_costs` reads from what the Python speed test of the package at `path` prints, run with `pytest`. A case over its budget still gives its row."
-    return _run_costs([sys.executable, '-m', 'pytest', '-q', 'tests/test_speed.py'], path, timeout, env=_python_path(path, build), native=native)
+    return _run_costs([sys.executable, '-m', 'pytest', '-q', 'tests/test_speed.py'], path, timeout, env=_python_path(build), native=native)
 
 def run_pytest(
     tests:Annotated[str, {'nargs':'+'}], # A test's `pytest` node ID, such as `tests/test_structure.py::test_edge_modes_pad_take_and_windows`, or a list of them
@@ -1160,7 +1165,7 @@ def run_pytest(
     "What `pytest -q` prints for `tests`, run in the package at `path`."
     limit = Limit.of(timeout)
     with limit.running():
-        p = bounded([sys.executable, '-m', 'pytest', '-q', *listify(tests)], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
+        p = bounded([sys.executable, '-m', 'pytest', '-q', *listify(tests)], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(build))
     return Report(p.stdout + p.stderr)
 
 def run_nbtest(
@@ -1171,7 +1176,7 @@ def run_nbtest(
 ):
     "What `ship-test` prints for `nb`, tracebacks included, run in the package at `path` on `build`'s Python package."
     limit = Limit.of(timeout)
-    with limit.running(): p = bounded([sys.executable, '-c', 'from fastship.test import ship_test; ship_test()', nb], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
+    with limit.running(): p = bounded([sys.executable, '-c', 'from fastship.test import ship_test; ship_test()', nb], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(build))
     return Report(p.stdout + p.stderr)
 
 def regenerate(
@@ -1182,7 +1187,7 @@ def regenerate(
     "What the package's post-develop generator prints, run in the tree at `path` on `build`'s Python package, as `cargo develop` runs it in the tree it builds."
     module = tomllib.loads((Path(path).expanduser()/'pyproject.toml').read_text())['tool']['fastws']['post-develop-module']
     limit = Limit.of(timeout)
-    with limit.running(): p = bounded([sys.executable, '-m', module], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(path, build))
+    with limit.running(): p = bounded([sys.executable, '-m', module], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(build))
     return Report(p.stdout + p.stderr)
 
 class Report(str):
@@ -1293,6 +1298,14 @@ def update_budgets(
         edits.append((span, _footer(is_bpl, code, fields, counts)))
     return replace_spans(text.encode(), edits).decode(), changes
 
+def _update_files(path, update, values, **kwargs):
+    path = Path(path).expanduser()
+    for p in sorted(path.glob('*.bpl')) if path.is_dir() else [path]:
+        text = p.read_text()
+        updated, changes = update(text, values, is_bpl=p.suffix=='.bpl', name=p.name, **kwargs)
+        if updated != text: p.write_text(updated)
+        yield from changes
+
 def set_budgets(
     expected, # Expected costs keyed by case code, in copies or, for widths, as a 32/64-bit ratio
     path=_SPEED, # A BPL file/directory, or Rustymath's speed.txt or speed_python.txt
@@ -1301,14 +1314,9 @@ def set_budgets(
     estimate=False, # True for costs that no run has measured on the selected builds, such as estimates for Linux or wasm, which keep budgets at twice the cost
 ):
     "Replace selected budget footers with the budget for each expected cost, by the rule that `rustymath_timing::budget` holds, leaving source, prose and `held` and `busy` lines unchanged; return the changed budgets. A held column's footer keeps this rule budget, and its line gives the cost it is held at."
-    path = Path(path).expanduser()
-    if path.is_dir(): return Budgets(row for p in sorted(path.glob('*.bpl')) for row in set_budgets(expected, p, builds, sections, estimate))
-    text = path.read_text()
-    updated, changes = update_budgets(text, expected, is_bpl=path.suffix == '.bpl', builds=builds, sections=sections, estimate=estimate, name=path.name)
-    if updated != text: path.write_text(updated)
-    return changes
+    return Budgets(_update_files(path, update_budgets, expected, builds=builds, sections=sections, estimate=estimate))
 
-def _footers(text, is_bpl=True, name=''):
+def _footers(text, is_bpl, name):
     "Return each budgeted case in `text` as `(section, code, label, budgets, counts, span)`. Spans use UTF-8 byte offsets."
     if not is_bpl: return [(s, c, c, b, {(m, col): v for m, col, v in n}, span) for s, c, b, n, span in _budget_lines(text) if b]
     def counts(fields):
@@ -1337,7 +1345,7 @@ def logged_counts(
     log, # What a speed test prints with `<NAME>_COSTS` set, or the path of a file that holds it, as a `Path` or a one-line str
 )->dict:
     "Each case's counts for each item that `log` gives, keyed by its section and label, as `{measure: count}`: from the count tests' lines (`basedpl_testkit::timing::Counted::line`) and from cost lines that end in counts (`rustymath_timing::line`). A case that the log counts more than once gives its last counts."
-    if isinstance(log, Path) or '\n' not in log: log = Path(log).expanduser().read_text()
+    log = _read_log(log)
     found = {}
     for m in filter(None, (_COUNTED.match(line) or _LOGGED.match(line) for line in map(str.lstrip, log.splitlines()))):
         if m['counts']: found[m['section'], m['code']] = {k: float(v) for k, v in re.findall(r'(\w+) ([\d.]+)', m['counts'])}
@@ -1369,12 +1377,8 @@ def set_counts(
     platform:str=None, # The column to write: 'macos' or 'linux'; None: this machine's (`_platform`)
 )->CountChanges:
     "Write each case's counts that `log` gives (`logged_counts`) into its footer's `platform` column, leaving its time budgets and its other columns unchanged; return the changed counts. A footer's counts are measurements: the speed tests apply the margin (`rustymath_timing::Count::over`)."
-    counted, path = log if isinstance(log, dict) else logged_counts(log), Path(path).expanduser()
-    if path.is_dir(): return CountChanges(row for p in sorted(path.glob('*.bpl')) for row in set_counts(counted, p, platform))
-    text = path.read_text()
-    updated, changes = update_counts(text, counted, is_bpl=path.suffix == '.bpl', platform=platform, name=path.name)
-    if updated != text: path.write_text(updated)
-    return changes
+    counted = log if isinstance(log, dict) else logged_counts(log)
+    return CountChanges(_update_files(path, update_counts, counted, platform=platform))
 
 def _speed_batches(files, size=16):
     "Partition timed cases (`testkit::timing::timed`: a non-dash budget in any column) by file and code, keeping repeated code in different sections together for browser selectors."

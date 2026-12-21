@@ -3,6 +3,7 @@ import base64, csv, json, re, subprocess, zlib
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
+from fastcore.xtras import truncstr
 
 _literal = r'"(?:""|[^"])*"' r"|'.'"
 _dyalog_string = r"'(?:''|[^'])*'"
@@ -56,8 +57,7 @@ class Corpus:
                 if reason := row.get('reason'): text += f' ⍝ {reason}'
                 if not re.search(pattern, row['id']+' '+text): continue
                 if limit is not None and len(result) >= limit: return result
-                preview = text.replace('\n', ' ¶ ')
-                result[row['id']] = preview if len(preview) <= 180 else preview[:179]+'…'
+                result[row['id']] = truncstr(text.replace('\n', ' ¶ '), 180)
         return result
 
     def __getitem__(self, key):
@@ -67,11 +67,9 @@ class Corpus:
 
     def get_many(self, ids, *fields):
         'Read a batch with the same field selection as indexing, keyed by ID.'
-        ids, result = set(ids), {}
-        for rows in self._read().values():
-            for row in rows:
-                if row['id'] in ids:
-                    result[row['id']] = row if fields == ('*',) else {k: row[k] for k in fields or ('code', 'status', 'reason') if k in row}
+        ids = set(ids)
+        def select(row): return row if fields == ('*',) else {k: row[k] for k in fields or ('code', 'status', 'reason') if k in row}
+        result = {row['id']: select(row) for rows in self._read().values() for row in rows if row['id'] in ids}
         if missing := ids - result.keys(): raise KeyError(sorted(missing))
         return result
 
@@ -127,6 +125,14 @@ def item(value):
     return value
 
 
+def _lisp_array(rank, row):
+    shape, data = [], [row]
+    for _ in range(rank):
+        shape.append(len(row))
+        row = row[0] if row else []
+        data = [x for r in data for x in r]
+    return array(shape, [item(x) for x in data])
+
 def lisp_expected(text):
     "Read April's literal expectations, not arbitrary Common Lisp expressions."
     tokens = iter(m[0] for m in lisp_tokens(text))
@@ -145,16 +151,7 @@ def lisp_expected(text):
         if token.lower() == '#c':
             real, imag = read()
             return {'complex': [real, imag]} if imag else real
-        if match := re.fullmatch(r'#(\d+)[aA]', token):
-            rank, values = int(match[1]), read()
-            if rank == 0: return array([], [item(values)])
-            shape, data = [], values
-            for _ in range(rank):
-                shape.append(len(data))
-                data = data[0] if data else []
-            data = values
-            for _ in range(rank - 1): data = [x for row in data for x in row]
-            return array(shape, [item(x) for x in data])
+        if match := re.fullmatch(r'#(\d+)[aA]', token): return _lisp_array(int(match[1]), read())
         if token.startswith('#*'): return array([len(token) - 2], [int(c) for c in token[2:]])
         if token.startswith('#\\'):
             name = token[2:]

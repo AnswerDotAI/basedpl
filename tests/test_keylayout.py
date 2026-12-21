@@ -1,10 +1,12 @@
 import json, re
 import xml.etree.ElementTree as ET
 from basedpl.keyboards import (LAYOUT, PLAIN, SHIFT, OPTION, OPTION_SHIFT, CONTROL_OPTION, CONTROL_OPTION_SHIFT,
-    attribute, keylayout, bases, shortcuts, dead_key_table, keyboard_page)
+    attribute, Keyboard, keyboards, dead_key_table)
 
 layout = json.loads(LAYOUT.read_text())
-KEYS = {char: (int(code), i) for code, values in bases()['us']['keys'].items() if int(code) <= 50
+layouts = keyboards(layout)
+us = layouts['us']
+KEYS = {char: (int(code), i) for code, values in us.base['keys'].items() if int(code) <= 50
     for i, char in enumerate(values[:2]) if isinstance(char, str) and len(char) == 1 and char.isprintable()}
 
 
@@ -67,12 +69,12 @@ def test_dead_key_table_hides_only_equivalent_shifted_keys():
 
 def test_macos_follows_the_mapping_rules():
     assert attribute('"&<>') == '"&#x0022;&#x0026;&#x003C;&#x003E;"'
-    parsed = parse(keylayout(layout))
+    parsed = parse(us.keylayout())
     assert simulate(parsed, [(24, OPTION_SHIFT)]) == '≠'
     starts = {v['state']: [('option', k)] for k, v in layout['option'].items() if isinstance(v, dict)}
     while len(starts) < len(layout['states']):
         starts |= {v['state']: starts[n] + [('key', k)] for n in list(starts) for k, v in layout['states'][n]['keys'].items() if isinstance(v, dict)}
-    sequences = [[('option', k)] for k in shortcuts(layout, 'us', bases()['us'])] + [[('key', '^'), ('key', '2')]]
+    sequences = [[('option', k)] for k in us.shortcuts] + [[('key', '^'), ('key', '2')]]
     for name, start in starts.items():
         sequences += [start + [(kind, k)] for k in layout['states'][name]['keys'] for kind in ('key', 'option')]
         if len(start) == 1: sequences += [start + [('key', start[0][1])]]
@@ -86,16 +88,17 @@ def test_macos_follows_the_mapping_rules():
 
 
 def test_regional_layouts_preserve_native_typing_and_bpl():
-    native = bases()
+    parsed_by_lang = {lang: parse(kb.keylayout()) for lang,kb in layouts.items()}
     required = layout | {'option': {k: v for k, v in layout['option'].items() if not (k in layout['optional_shift'] and k.isalpha())}}
-    assert keyboard_page(layout) == keyboard_page(required)
-    for lang, base in native.items():
-        bindings = shortcuts(layout, lang, base)
-        assert bindings.items() >= shortcuts(required, lang, base).items()
+    for lang, kb in layouts.items():
+        minimal = Keyboard(required, lang, kb.base)
+        if lang=='us': assert kb.page() == minimal.page()
+        bindings = kb.shortcuts
+        assert bindings.items() >= minimal.shortcuts.items()
         assert all(index == OPTION_SHIFT for k, (_, index) in bindings.items() if k in layout['optional_shift'])
-        parsed = parse(keylayout(layout, lang))
+        parsed = parsed_by_lang[lang]
         assert simulate(parsed, [(29, OPTION_SHIFT)]) == '⍬', lang
-        for char, chord in shortcuts(layout, lang, base).items():
+        for char, chord in bindings.items():
             value = layout['option'][char]
             presses = [tuple(chord)] + ([(49, PLAIN)] if isinstance(value, dict) else [])
             wanted = layout['states'][value['state']]['terminator'] if isinstance(value, dict) else value
@@ -108,4 +111,4 @@ def test_regional_layouts_preserve_native_typing_and_bpl():
         ('de', [(6, OPTION)], '•'), ('fr', [(12, OPTION)], 'α'), ('fr', [(18, SHIFT), (20, PLAIN)], '1"'), ('fr', [(23, OPTION_SHIFT), (27, OPTION_SHIFT)], '[]'),
         ('fr', [(33, PLAIN), (14, PLAIN)], 'ê'), ('es', [(41, SHIFT), (39, PLAIN), (0, PLAIN)], 'Ñá'), ('us', [(1, OPTION_SHIFT)], 'σ'),
         ('es', [(14, OPTION_SHIFT)], 'ε'), ('es', [(11, OPTION_SHIFT)], 'β')]
-    for lang, presses, wanted in cases: assert simulate(parse(keylayout(layout, lang)), presses) == wanted, lang
+    for lang, presses, wanted in cases: assert simulate(parsed_by_lang[lang], presses) == wanted, lang

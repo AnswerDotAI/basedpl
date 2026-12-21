@@ -68,6 +68,8 @@ def token_patterns(spellings, hanzi=False):
     name = r'[^\s\p{Cc}0-9' + re.escape(''.join(spellings.values()) + extra + _superscripts + _subscripts + ''.join(glyph for glyph, _ in _number_marks) + r'''()[]{}'";$_ₑⱼᵣ''') + ']'
     return patterns | dollars | {'Name': rf'(?:_\d+|_\S|_|{name})+'}
 
+_BPL_PATTERNS = token_patterns({glyph: glyph for glyph in SPELLINGS})
+_HANZI_PATTERNS = token_patterns(SPELLINGS, hanzi=True)
 
 def _xml(root):
     ET.indent(root, space='  ')
@@ -82,7 +84,7 @@ def quarto(text, glyphs):
         normal.find(f'AnyChar[@attribute="{cls}"]').set('String', glyphs[cls])
         root.find(f'./highlighting/itemDatas/itemData[@name="{cls}"]').set('defStyleNum', style)
     if glyphs is BPL:
-        patterns = token_patterns({glyph: glyph for glyph in SPELLINGS})
+        patterns = _BPL_PATTERNS
         next(r for r in normal.findall('RegExpr[@attribute="Name"]') if '$e' not in r.get('String', '')).set('String', patterns['Name'])
         for cls, attr, marker in [('System', 'Function', '•'), ('Number', 'Number', '∞'), ('Empty', 'Number', '⍬'),
             ('DollarNumber', 'Number', '$[tf]'), ('DollarString', 'String', '$[ad]'), ('DollarError', 'Name', '$e')]:
@@ -102,7 +104,7 @@ def quarto(text, glyphs):
 
 def hanzi_grammar(xml):
     "Hanzi-sensitive rules followed by an include of the BPL grammar."
-    root, patterns = ET.fromstring(xml), token_patterns(SPELLINGS, hanzi=True)
+    root, patterns = ET.fromstring(xml), _HANZI_PATTERNS
     root.set('name', 'BPL (Hanzi)')
     root.set('extensions', '*.hpl')
     contexts = root.find('./highlighting/contexts')
@@ -154,7 +156,7 @@ def textmate(xml, language='bpl', base=None):
 def vim(text):
     "The vim syntax with glyph classes and numeric rules regenerated."
     patterns = {cls: pattern.replace('(?:', '%(').replace(r'\p{Cc}', r'\x00-\x1f\x7f-\x9f').replace('/', r'\/')
-        for cls, pattern in token_patterns({glyph: glyph for glyph in SPELLINGS}).items()}
+        for cls, pattern in _BPL_PATTERNS.items()}
     text = _replace(text, r'(?m)^syntax match bplName .*$', rf'syntax match bplName /\v{patterns["Name"]}/')
     for cls in CLASSES:
         glyphs = vim_class(BPL[cls])
@@ -272,16 +274,15 @@ def write():
 
 def _char_pat(s): return '[' + re.escape(s) + ']'
 
-def _bpl_rules(hanzi=False):
-    bpl_pats = {k: v.replace(r'\p{Cc}', r'\x00-\x1f\x7f-\x9f') for k, v in token_patterns({g: g for g in SPELLINGS}).items()}
-    pats = {k: v.replace(r'\p{Cc}', r'\x00-\x1f\x7f-\x9f') for k, v in token_patterns(SPELLINGS, hanzi=True).items()} if hanzi else bpl_pats
+def _bpl_rules(hanzi):
+    rules = _HANZI_PATTERNS if hanzi else _BPL_PATTERNS
+    pats = {k: v.replace(r'\p{Cc}', r'\x00-\x1f\x7f-\x9f') for k,v in rules.items()}
+    if hanzi:
+        for k in ('DollarNumber', 'DollarString', 'DollarError'): pats[k] += '|' + _BPL_PATTERNS[k]
     glyphs = {k: BPL[k] + (HANZI[k] if hanzi else '') for k in CLASSES}
-    dnum = f"{pats['DollarNumber']}|{bpl_pats['DollarNumber']}" if hanzi else pats['DollarNumber']
-    dstr = f"{pats['DollarString']}|{bpl_pats['DollarString']}" if hanzi else pats['DollarString']
-    derr = f"{pats['DollarError']}|{bpl_pats['DollarError']}" if hanzi else pats['DollarError']
     return [(r'[⍝注][^\n]*' if hanzi else r'⍝[^\n]*', 'hl-comment'), (r'"(?:""|[^"\n])*"?', 'hl-string'), (r"'.?'", 'hl-character'),
-        (pats['Name'], 'hl-name'), (pats['System'], 'hl-function'), (f"{pats['Number']}|{pats['Empty']}|{dnum}", 'hl-number'), (dstr, 'hl-string'),
-        (derr, 'hl-name'), (r'(?<=[\])])' + pats['Mark'], 'hl-number'), (_char_pat(glyphs['Function']), 'hl-function'),
+        (pats['Name'], 'hl-name'), (pats['System'], 'hl-function'), ('|'.join(pats[k] for k in ('Number','Empty','DollarNumber')), 'hl-number'),
+        (pats['DollarString'], 'hl-string'), (pats['DollarError'], 'hl-name'), (r'(?<=[\])])' + pats['Mark'], 'hl-number'), (_char_pat(glyphs['Function']), 'hl-function'),
         (pats['Mark'] + '|' + _char_pat(glyphs['MonadicOperator']), 'hl-operator'), (_char_pat(glyphs['DyadicOperator']), 'hl-operator'),
         (_char_pat(glyphs['Argument']), 'hl-variable'), (_char_pat(glyphs['Keyword']), 'hl-keyword')]
 
