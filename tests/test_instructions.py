@@ -1,5 +1,5 @@
 import pytest
-from basedpl.bpltests import _perf_counts
+from basedpl.bpltests import _loops, _perf_counts
 
 
 def test_perf_callchains():
@@ -18,3 +18,9 @@ def test_perf_callchains():
     assert _perf_counts('1 leaf\n 2 caller', callers=1) == ({'leaf\tcaller':1}, 1)
     for bad in ('', 'not-a-frame\n    7851c26b4e74 malloc', '1 [unknown]\n 2 [unknown]'):
         with pytest.raises(ValueError): _perf_counts(bad)
+
+
+def test_arm_test_bit_branch():
+    code = r"""10: add x8, x8, x9
+14: tbnz w8, #0x0, 0x10 <+0x0>"""
+    assert _loops(code)

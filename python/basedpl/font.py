@@ -45,18 +45,16 @@ def compact_subscripts(font):
     "Add optional ss01 spacing for numeric subscripts without changing character-cell metrics."
     cmap, glyf, metrics = font.getBestCmap(), font['glyf'], font['hmtx']
     scripts = [cmap[ord(char)] for char in '₀₁₂₃₄₅₆₇₈₉₋']
-    rules = []
-    for left in scripts:
-        for right in scripts:
-            gap = metrics[left][0] - glyf[left].xMax + glyf[right].xMin
-            rules.append(f'pos {left} {right} {round(gap*(SUBSCRIPT_SPACING-1))};')
     space = cmap[ord(' ')]
-    adjustment = round(metrics[space][0]*(SUBSCRIPT_SPACING-1))
+    def adjustment(gap): return round(gap*(SUBSCRIPT_SPACING-1))
+    def pair(left, right):
+        gap = metrics[left][0] - glyf[left].xMax + glyf[right].xMin
+        return f'pos {left} {right} {adjustment(gap)};'
     features = rf'''languagesystem DFLT dflt;
         @subscripts = [{' '.join(scripts)}];
         feature ss01 {{
-            {' '.join(rules)}
-            pos @subscripts {space}' <0 0 {adjustment} 0> @subscripts;
+            {' '.join(pair(left, right) for left in scripts for right in scripts)}
+            pos @subscripts {space}' <0 0 {adjustment(metrics[space][0])} 0> @subscripts;
         }} ss01;'''
     addOpenTypeFeaturesFromString(font, features, tables=['GPOS'])
 

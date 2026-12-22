@@ -75,26 +75,22 @@ class MacLayouts:
     def capture(self, source):
         "Capture each modifier map and the accent transitions that differ from ordinary termination."
         def value(text, state): return {'state': f'native-{state}', **({'output': text} if text else {})} if state else text
-        keys = {str(code): [value(*self.translate(source, code, mods)) for _, mods in MODIFIERS] for code in range(128)}
-        pending = {v['state'] for values in keys.values() for v in values if isinstance(v, dict)}
+        keys = [[self.translate(source, code, mods) for _, mods in MODIFIERS] for code in range(128)]
+        pending = {n for row in keys for _, n in row if n}
         states = {}
         while pending:
-            name = min(pending)
-            pending.remove(name)
-            number = int(name.removeprefix('native-'))
+            number = pending.pop()
             terminator = self.translate(source, SPACE, state=number)[0]
             transitions = {}
-            for code, values in keys.items():
-                for index, (_, mods) in enumerate(MODIFIERS):
-                    text, nextstate = self.translate(source, int(code), mods, number)
-                    default = values[index]
-                    expected = terminator + (default.get('output', '') if isinstance(default, dict) else default)
-                    expected_state = int(default['state'].removeprefix('native-')) if isinstance(default, dict) else 0
-                    if (text, nextstate) == (expected, expected_state): continue
+            states[number] = dict(terminator=terminator, keys=transitions)
+            for code, row in enumerate(keys):
+                for index, (default, state) in enumerate(row):
+                    text, nextstate = self.translate(source, code, MODIFIERS[index][1], number)
+                    if (text, nextstate) == (terminator + default, state): continue
                     transitions[f'{code}:{index}'] = value(text, nextstate)
-                    if nextstate and f'native-{nextstate}' not in states and nextstate != number: pending.add(f'native-{nextstate}')
-            states[name] = {'terminator': terminator, 'keys': transitions}
-        return dict(source=source, keys=keys, states=states)
+                    if nextstate and nextstate not in states: pending.add(nextstate)
+        return dict(source=source, keys={str(code): [value(*key) for key in row] for code, row in enumerate(keys)},
+            states={f'native-{n}': states[n] for n in sorted(states, key=str)})
 
 
 def data_json(data, indent=0):
@@ -119,38 +115,40 @@ def character(value, base):
     return base['states'][value['state']]['terminator'] if isinstance(value, dict) else value
 
 
+def dead_keys(bindings):
+    "Map each prefix key or chord to the state it starts."
+    return {key: value['state'] for key, value in bindings.items() if isinstance(value, dict)}
+
+
 def shortcuts(layout, lang, base):
     "Assign BPL shortcuts; extra shifted letters can replace native symbols, but not BPL bindings."
     optional = layout['optional_shift']
     keys = {int(code): values for code, values in base['keys'].items() if int(code) <= 50}
-    bindings = {char: (next(code for code, values in keys.items() if character(values[PLAIN], base) == label), index)
-        for char, (label, index) in OVERRIDES.get(lang, {}).items()}
-    used = set(bindings.values())
-    shifted = {character(v[SHIFT], base) for v in keys.values()} - {character(v[PLAIN], base) for v in keys.values()}
-    fallbacks = {OPTION: (OPTION, OPTION_SHIFT, CONTROL_OPTION, CONTROL_OPTION_SHIFT), OPTION_SHIFT: (OPTION_SHIFT, CONTROL_OPTION_SHIFT),
-        CONTROL_OPTION: (CONTROL_OPTION, CONTROL_OPTION_SHIFT), CONTROL_OPTION_SHIFT: (CONTROL_OPTION_SHIFT,)}
-    # Assign shifted BPL shortcuts before another shortcut can claim their chords as a fallback.
-    for char in sorted(layout['option'], key=lambda c: (c in optional, c not in SHIFT_KEYS, c not in shifted)):
-        if char in bindings: continue
+    fallbacks = {PLAIN: (OPTION, OPTION_SHIFT, CONTROL_OPTION, CONTROL_OPTION_SHIFT), SHIFT: (OPTION_SHIFT, CONTROL_OPTION_SHIFT),
+        OPTION: (CONTROL_OPTION, CONTROL_OPTION_SHIFT), OPTION_SHIFT: (CONTROL_OPTION_SHIFT,)}
+    sources = {}
+    for index in fallbacks:
+        for code in sorted(keys): sources.setdefault(character(keys[code][index], base), []).append((code, index))
+    bindings = {char: (sources[label][0][0], index) for char, (label, index) in OVERRIDES.get(lang, {}).items()}
+
+    def choose(char):
         label = optional.get(char, SHIFT_KEYS.get(char, char))
-        indices = (PLAIN, SHIFT) if char in optional else (PLAIN, SHIFT, OPTION, OPTION_SHIFT)
-        sources = [(code, index) for code, values in keys.items() for index in indices if character(values[index], base) == label]
-        sources.sort(key=lambda p: (p[1], p[0]))
-        targets = []
-        for code, index in sources:
-            start = (OPTION_SHIFT if char in SHIFT_KEYS or char in optional
-                else {PLAIN: OPTION, SHIFT: OPTION_SHIFT, OPTION: CONTROL_OPTION, OPTION_SHIFT: CONTROL_OPTION_SHIFT}[index])
-            for dest in (OPTION_SHIFT,) if char in optional else fallbacks[start]:
+        for code, index in sources.get(label, ()):
+            if char in optional and index not in (PLAIN, SHIFT): continue
+            targets = (OPTION_SHIFT,) if char in optional else fallbacks[SHIFT if char in SHIFT_KEYS else index]
+            for dest in targets:
+                if (code, dest) in bindings.values(): continue
                 native = keys[code][dest]
                 accent = isinstance(native, dict) and OPTION_ACCENTS.get(lang, True)
                 ascii_key = isinstance(native, str) and len(native) == 1 and native.isascii() and native.isprintable() and native != ' '
                 if not (char in optional and char.isalpha()) and dest in (OPTION, OPTION_SHIFT) and (accent or ascii_key): continue
-                targets.append((code, dest))
-        target = next((p for p in targets if p not in used), None)
-        if target is None and char in optional: continue
-        if target is None: raise ValueError(f'{lang}: no available chord for {char!r}; add an override')
-        bindings[char] = target
-        used.add(target)
+                return code, dest
+        if char not in optional: raise ValueError(f'{lang}: no available chord for {char!r}; add an override')
+
+    # Assign shifted BPL shortcuts before another shortcut can claim their chords as a fallback.
+    shifted = {label for label, chords in sources.items() if chords[0][1] == SHIFT}
+    for char in sorted(layout['option'], key=lambda c: (c in optional, c not in SHIFT_KEYS, c not in shifted)):
+        if char not in bindings and (target := choose(char)): bindings[char] = target
     return bindings
 
 
@@ -181,12 +179,11 @@ def dead_key_table(layout):
             if isinstance(value, dict): yield from followups(value['state'], prefix + key)
             else: yield prefix + key, value
     rows = ['| Key | Double-tap | Follow-ups |', '|---|---|---|']
-    for key, value in layout['option'].items():
-        if not isinstance(value, dict): continue
+    for key, name in dead_keys(layout['option']).items():
         groups = {}
-        for sequence, result in followups(value['state']): groups.setdefault(result, []).append(sequence)
+        for sequence, result in followups(name): groups.setdefault(result, []).append(sequence)
         following = '; '.join('/'.join(code(k) for k in keys) + ':' + code(result) for result, keys in groups.items())
-        rows.append(f'| {code(key)} | {code(layout["states"][value["state"]]["terminator"])} | {following} |')
+        rows.append(f'| {code(key)} | {code(layout["states"][name]["terminator"])} | {following} |')
     return '\n'.join(rows)
 
 
@@ -203,8 +200,8 @@ class Keyboard:
         states = layout['states'] | base['states']
         bindings = {chord: layout['option'][char] for char, chord in self.shortcuts.items()}
         unmodified = {OPTION: PLAIN, OPTION_SHIFT: SHIFT, CONTROL_OPTION: PLAIN, CONTROL_OPTION_SHIFT: SHIFT}
-        prefixes = {character(base['keys'][str(code)][unmodified[index]], base): value['state']
-            for (code, index), value in bindings.items() if isinstance(value, dict)}
+        prefixes = {character(base['keys'][str(code)][unmodified[index]], base): name
+            for (code, index), name in dead_keys(bindings).items()}
         actions, keymaps, texts = {}, [], []
         for index in range(len(MODIFIERS)):
             keys = []
@@ -285,19 +282,15 @@ class Keyboard:
         bindings = {chord: layout['option'][char] for char, chord in self.shortcuts.items()
             if char not in layout['optional_shift'] or not char.isalpha()}
         def glyph(value): return escape(character(value, layout))
-        rows = []
-        for row in GRID:
-            cells = []
-            for code in row:
-                main, shifted = (bindings.get((code, index), '') for index in (OPTION, OPTION_SHIFT))
-                label = escape(LABELS.get(code, base['keys'][str(code)][PLAIN]))
-                classes = 'dead' if isinstance(main, dict) else ''
-                if code in LABELS: content = f'<span class="key-name">{label}</span>'
-                else:
-                    content = f'<span class="key-shift">{glyph(shifted)}</span><span class="key-option">{glyph(main)}</span><span class="key-label">{label}</span>'
-                cells.append(f'<td class="{classes}" colspan="{SPANS.get(code, 1)}">{content}</td>')
-            rows.append('<tr>' + ''.join(cells) + '</tr>')
-        table = '\n'.join(rows)
+        def cell(code):
+            main, shifted = (bindings.get((code, index), '') for index in (OPTION, OPTION_SHIFT))
+            classes = 'dead' if isinstance(main, dict) else ''
+            if code in LABELS: content = f'<span class="key-name">{escape(LABELS[code])}</span>'
+            else:
+                label = escape(base['keys'][str(code)][PLAIN])
+                content = f'<span class="key-shift">{glyph(shifted)}</span><span class="key-option">{glyph(main)}</span><span class="key-label">{label}</span>'
+            return f'<td class="{classes}" colspan="{SPANS.get(code, 1)}">{content}</td>'
+        table = '\n'.join('<tr>' + ''.join(map(cell, row)) + '</tr>' for row in GRID)
         return r'''<!-- Generated by basedpl.keyboards from layout.json and keyboards.json. Do not edit. -->
 # Keyboard map
 

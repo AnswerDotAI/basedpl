@@ -3,7 +3,7 @@ from contextlib import suppress
 from basedpl.procs import JOB_ENV, kill_group
 
 
-def test_step_cleanup_after_leader_exit(tmp_path):
+def test_step_cleanup_and_failed_dependencies(tmp_path):
     child = '''import fcntl, signal, sys
 f = open(sys.argv[1], 'a')
 fcntl.flock(f, fcntl.LOCK_EX)
@@ -18,15 +18,20 @@ assert p.stdout.readline() == 'ready\\n'
 '''
     runner = f'''from pathlib import Path
 from basedpl.bpltests import _Step, _run
-rows = _run([_Step('child', [{sys.executable!r}, '-c', {command!r}], Path({str(tmp_path)!r}), timeout=.2)], Path({str(tmp_path)!r}), 1, False)
-print(rows[0][1])
+path = Path({str(tmp_path)!r})
+steps = [_Step('child', [{sys.executable!r}, '-c', {command!r}], path, timeout=.2),
+         _Step('build', ['false'], path, ('child',)),
+         _Step('prepare', ['true'], path, ('build',)),
+         _Step('help', ['true'], path, ('prepare',))]
+statuses = [r[1] for r in _run(steps, path, 1, True)]
+assert statuses == ['ok', 'failed', 'not run', 'not run'], statuses
 '''
-    p = subprocess.Popen([sys.executable, '-c', runner], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    p = subprocess.Popen([sys.executable, '-c', runner], stderr=subprocess.PIPE,
         text=True, start_new_session=True, env={k: v for k, v in os.environ.items() if k != JOB_ENV})
     try:
-        out, err = p.communicate(timeout=5)
+        _, err = p.communicate(timeout=5)
         assert p.returncode == 0, err
-        assert out.strip() == 'ok' and pid.exists()
+        assert pid.exists()
         with open(lock) as f: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:
         kill_group(p)

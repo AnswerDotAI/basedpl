@@ -233,6 +233,14 @@ impl Counted {
     pub fn line(&self) -> String { format!("{} {}: {}", self.section, self.label, rustymath_timing::counted(self.measured)) }
 }
 
+/// The log label and recorded counts of a case in a BPL speed file.
+pub fn footer(file: &File, case: &JsonValue) -> (String, Vec<Count>) {
+    let mut counts = Vec::new();
+    for field in case["counts"].as_array().into_iter().flatten() {
+        rustymath_timing::count(field.as_str().unwrap(), &mut counts).expect("`reference::file` checks each field");
+    }
+    (label(file, case), counts)
+}
 /// Counts each selected speed case at its fixture's counted size, on one thread with compiling off. One warm run precedes the measured run, or `n` measured runs in a `steps` section. Instructions and allocated bytes are divided by fixture `n`. A successful measurement retaining a large allocation repeats once to distinguish cache preparation from continued retention, using the reference runner's policy. This takes no timing hold. Allocated bytes are 0 without the `rustymath_timing::Counting` allocator.
 pub fn counts(files: &[File], only: Option<Selection<'_>>, interrupt: &InterruptHandle) -> Result<Vec<Counted>, String> {
     rustymath::memory::set_checks(true);
@@ -253,12 +261,8 @@ pub fn counts(files: &[File], only: Option<Selection<'_>>, interrupt: &Interrupt
         }, Result::is_ok);
         let (bytes, instructions) = measured?;
         if left > 0 { return Err(format!("{code}: each of two runs left {left} or more bytes held in large allocations")); }
-        let mut counts = Vec::new();
-        for field in case["counts"].as_array().into_iter().flatten() {
-            rustymath_timing::count(field.as_str().unwrap(), &mut counts).expect("`reference::file` checks each field");
-        }
-        result.push(Counted { section: section.into(), label: label(file, case),
-            measured: [instructions.map(|i| i as f64 / n), Some(bytes.allocated as f64 / n)], counts });
+        let (label, counts) = footer(file, case);
+        result.push(Counted { section: section.into(), label, measured: [instructions.map(|i| i as f64 / n), Some(bytes.allocated as f64 / n)], counts });
         Ok(())
     })?;
     Ok(result)

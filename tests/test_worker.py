@@ -30,6 +30,7 @@ def test_worker_bindings_calls_and_echo(tmp_path):
         assert w.request(dict(call='{∇ω}', args=[a]), timeout=.01)['error']['kind'] == 'TIMEOUT'
         for value in [float('inf'), float('-inf'), float('nan')]:
             with pytest.raises(ValueError): w.request(dict(bindings=dict(x=dict(shape=[], data=[value], prototype=0))))
+        with pytest.raises(TypeError): w.request(dict(bindings=dict(x=0)), timeout=1, grace=None)
         assert w.eval('x', timeout=2)['value'] == a
         w.eval('•prefs ["kinds":"static"]')
         assert w.request(dict(bindings=dict(z={'complex': [1, 0]}), code='⎕←(•storage z).kind'))['output'][0]['data']['text/plain'] == '"complex128"'
