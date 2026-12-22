@@ -67,7 +67,7 @@ class Worker:
             encoding='utf-8', bufsize=1, env=environment(**kwargs), cwd=self.cwd)
         self._replies, self._stderr = queue.Queue(), deque(maxlen=stderr_limit)
         self._write_lock, self._request_lock = threading.Lock(), threading.Lock()
-        self._id, self._active, self._heard, self._started, self._waiting, self.ran = 0, None, time.monotonic(), time.monotonic(), False, None
+        self._id, self._active, self.ran = 0, None, None
         self._readers = [threading.Thread(target=self._read, daemon=True), threading.Thread(target=self._read_errors, daemon=True)]
         for t in self._readers: t.start()
 
@@ -89,20 +89,22 @@ class Worker:
 
     def _reply(self, within, stall):
         "The next reply, which must arrive within `within` seconds of the request, or of the worker's `started` note where a timing request writes one once it holds the timing lock (`host::timing_lock`), and within `stall` seconds of the worker's last line of stderr or of the request, or else `TimeoutError`. While the worker waits for the lock, as its `waiting for … to release` note says, neither limit runs: the lock gives up after 5 minutes itself. `None` sets no limit. `ran` then holds the seconds from that start to the reply."
-        self._started = self._heard = time.monotonic()
-        self._waiting = False
         while True:
             if self._waiting: left = .25
             else:
-                ends = [t for t in (None if within is None else self._started+within, None if stall is None else self._heard+stall) if t is not None]
-                left = min(ends) - time.monotonic() if ends else None
+                now = time.monotonic()
+                left = min((t + d - now for t, d in ((self._started, within), (self._heard, stall)) if d is not None), default=None)
                 if left is not None and left <= 0:
-                    late = within is not None and time.monotonic() >= self._started+within
-                    raise TimeoutError(f'worker {"did not stop before the deadline" if late else f"wrote nothing for {stall} seconds"}; its session is lost')
+                    why = 'did not stop before the deadline' if within is not None and now >= self._started + within else f'wrote nothing for {stall} seconds'
+                    raise TimeoutError(f'worker {why}; its session is lost')
             try: reply = self._replies.get(timeout=left)
             except queue.Empty: continue
             self.ran = time.monotonic() - self._started
-            return reply
+            if isinstance(reply, Exception):
+                if isinstance(reply, EOFError) and self.diagnostics: raise EOFError(f'{reply}\n{self.diagnostics.rstrip()}')
+                raise reply
+            if reply.get('id') != self._id: raise RuntimeError('worker response id mismatch')
+            return reply['result']
 
     @property
     def diagnostics(self): return ''.join(self._stderr)
@@ -133,6 +135,7 @@ class Worker:
         "Send one request to the worker and return its result. A Ctrl-C interrupts the request and re-raises with its partial `output` and `events`. If no reply arrives within `timeout` plus `grace`, or within `stall` seconds of the worker's last line of stderr, the worker closes and its session is lost, since a deadlocked worker never takes the interrupt. The call then raises `TimeoutError`. A worker that exits, as a crash ends it, raises `EOFError` with its last lines of stderr."
         for name, seconds in [('timeout', timeout), ('grace', grace), ('stall', stall)]:
             if seconds is not None and (not math.isfinite(seconds) or seconds < 0): raise ValueError(f'{name} must be finite and nonnegative')
+        within = None if timeout is None else timeout+grace
         with self._request_lock, (timing(shared=True) if self.lock and not {'timing', 'costs'} & payload.keys() else nullcontext()):
             if self.process.poll() is not None: raise RuntimeError('worker is closed; its session is lost')
             self._id += 1
@@ -140,33 +143,26 @@ class Worker:
             if timeout is not None: message['timeout_ms'] = math.ceil(timeout*1000)
             message = json.dumps(message, ensure_ascii=False, allow_nan=False)+'\n'
             try:
+                with self._write_lock:
+                    self._active = self._id
+                    self._started = self._heard = time.monotonic()
+                    self._waiting = False
+                    self.process.stdin.write(message)
+                    self.process.stdin.flush()
+                return self._reply(within, stall)
+            except KeyboardInterrupt as e:
+                e.output, e.events = [], []
+                self.interrupt()
                 try:
-                    with self._write_lock:
-                        self._active = self._id
-                        self.process.stdin.write(message)
-                        self.process.stdin.flush()
-                    reply = self._reply(None if timeout is None else timeout+grace, stall)
-                except KeyboardInterrupt as e:
-                    e.output, e.events = [], []
-                    self.interrupt()
-                    try:
-                        reply = self._replies.get(timeout=grace)
-                        if isinstance(reply, dict):
-                            e.events = reply['result'].get('output', [])
-                            e.output = _output_text(e.events)
-                    except queue.Empty: self.close()
-                    raise
-                except TimeoutError:
-                    self.close()
-                    raise
-                if isinstance(reply, Exception):
-                    self.close()
-                    if isinstance(reply, EOFError) and self.diagnostics: raise EOFError(f'{reply}\n{self.diagnostics.rstrip()}')
-                    raise reply
-                if reply.get('id') != self._id:
-                    self.close()
-                    raise RuntimeError('worker response id mismatch')
-                return reply['result']
+                    reply = self._replies.get(timeout=grace)
+                    if isinstance(reply, dict):
+                        e.events = reply['result'].get('output', [])
+                        e.output = _output_text(e.events)
+                except queue.Empty: self.close()
+                raise
+            except Exception:
+                self.close()
+                raise
             finally:
                 with self._write_lock: self._active = None
 

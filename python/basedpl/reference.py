@@ -3,6 +3,7 @@ import base64, csv, json, re, subprocess, zlib
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
+from fastcore.basics import groupby
 from fastcore.xtras import truncstr
 
 _literal = r'"(?:""|[^"])*"' r"|'.'"
@@ -44,20 +45,22 @@ def library_dependencies(definitions, code):
 class Corpus:
     def __init__(self, directory='provenance'): self.directory = Path(directory).expanduser()
 
-    def _read(self): return {p: [json.loads(line) for line in p.read_text().splitlines()] for p in sorted(self.directory.glob('*.jsonl'))}
+    def _rows(self, source=''):
+        for path in sorted(self.directory.glob('*.jsonl')):
+            if source and path.stem != source: continue
+            with path.open() as f:
+                for row in map(json.loads, f): yield path, row
 
     def find(self, pattern='', status='', source='', limit=20):
         'Search full IDs/code/reasons; return 180-character previews. Index by ID for full fields; limit=None returns all matches.'
         result = {}
-        for path, rows in self._read().items():
-            if source and path.stem != source: continue
-            for row in rows:
-                if status and row['status'] != status: continue
-                text = f"{row['status']}: {row['code']}"
-                if reason := row.get('reason'): text += f' ⍝ {reason}'
-                if not re.search(pattern, row['id']+' '+text): continue
-                if limit is not None and len(result) >= limit: return result
-                result[row['id']] = truncstr(text.replace('\n', ' ¶ '), 180)
+        for _, row in self._rows(source):
+            if limit is not None and len(result) >= limit: return result
+            if status and row['status'] != status: continue
+            text = f"{row['status']}: {row['code']}"
+            if reason := row.get('reason'): text += f' ⍝ {reason}'
+            if not re.search(pattern, row['id']+' '+text): continue
+            result[row['id']] = truncstr(text.replace('\n', ' ¶ '), 180)
         return result
 
     def __getitem__(self, key):
@@ -69,7 +72,7 @@ class Corpus:
         'Read a batch with the same field selection as indexing, keyed by ID.'
         ids = set(ids)
         def select(row): return row if fields == ('*',) else {k: row[k] for k in fields or ('code', 'status', 'reason') if k in row}
-        result = {row['id']: select(row) for rows in self._read().values() for row in rows if row['id'] in ids}
+        result = {row['id']: select(row) for _, row in self._rows() if row['id'] in ids}
         if missing := ids - result.keys(): raise KeyError(sorted(missing))
         return result
 
@@ -79,7 +82,7 @@ class Corpus:
 
     def update_many(self, changes, remove=()):
         'Patch {ID: fields} against fresh files; return changed field names. Unknown IDs write nothing.'
-        files = self._read()
+        files = groupby(self._rows(), 0, 1)
         known = {row['id'] for rows in files.values() for row in rows}
         if missing := changes.keys() - known: raise KeyError(sorted(missing))
         if 'id' in remove or any('id' in fields for fields in changes.values()): raise ValueError('case IDs are stable')
@@ -387,27 +390,24 @@ def scan(directory='provenance', source='', match='', timeout=.25, report=REPORT
     rows, inventory = [], Counter()
     worker = Worker()
     try:
-        for path in sorted(Path(directory).glob('*.jsonl')):
-            if source and path.stem != source: continue
-            for line in path.read_text().splitlines():
-                case = json.loads(line)
-                if match and not re.search(match, case['id']+' '+case['code']): continue
-                if case['status'] != 'pending':
-                    inventory[case['status']] += 1
-                    continue
-                if 'expected' not in case and not case.get('expected_code') and not case.get('expected_error'):
-                    inventory['needs expectation'] += 1
-                    continue
-                clean = re.sub(_dyalog_string+r"|⍝[^\n]*", '', case['code'])
-                if '?' in clean:
-                    inventory['random: review separately'] += 1
-                    continue
-                try: result = worker.request(dict(case=case), timeout=timeout)
-                except (TimeoutError, EOFError, BrokenPipeError) as e:
-                    result = dict(status='worker failure', message=str(e), diagnostics=worker.diagnostics)
-                    worker.close()
-                    worker = Worker()
-                rows.append(dict(file=str(path), case=case, **result))
+        for path, case in Corpus(directory)._rows(source):
+            if match and not re.search(match, case['id']+' '+case['code']): continue
+            if case['status'] != 'pending':
+                inventory[case['status']] += 1
+                continue
+            if 'expected' not in case and not case.get('expected_code') and not case.get('expected_error'):
+                inventory['needs expectation'] += 1
+                continue
+            clean = re.sub(_dyalog_string+r"|⍝[^\n]*", '', case['code'])
+            if '?' in clean:
+                inventory['random: review separately'] += 1
+                continue
+            try: result = worker.request(dict(case=case), timeout=timeout)
+            except (TimeoutError, EOFError, BrokenPipeError) as e:
+                result = dict(status='worker failure', message=str(e), diagnostics=worker.diagnostics)
+                worker.close()
+                worker = Worker()
+            rows.append(dict(file=str(path), case=case, **result))
     finally: worker.close()
     result = dict(inventory=dict(inventory), results=rows)
     path = Path(report)

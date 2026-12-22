@@ -126,6 +126,9 @@ def test_set_budgets():
     rm_out, _ = update_budgets(rm, {'neg': 1.2}, is_bpl=False)
     assert rm_out == '[float64]\nneg\t2.4\t2.4\n'
     with pytest.raises(ValueError): update_budgets(rm, {'neg': 1}, is_bpl=False, builds='wasm')
+    text = '[float64]\nneg\t1\tinstructions macos 1.234567\nabs\t1\t2\t3\n'
+    text, _ = update_budgets(text, {'neg': 1}, is_bpl=False, builds='wasm')
+    assert 'neg\t1\t-\t2\tinstructions macos 1.234567' in text
 
 
 def test_set_counts():

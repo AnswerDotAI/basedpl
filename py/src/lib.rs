@@ -712,16 +712,24 @@ fn _reference_accounting(py: Python<'_>, results: &str) -> PyResult<Py<PyAny>> {
 #[pyo3(signature = (section, cost, estimate=false))]
 fn _budget(section: &str, cost: f64, estimate: bool) -> String { rustymath_timing::budget(section, cost, estimate).to_string() }
 
-/// Each case of a budget file, such as rustymath's `tests/speed.txt`, as `(section, code, budgets, counts, span)`, where `counts` holds each count as `(measure, column, count)` and `span` holds the byte offsets of its line, as `rustymath_timing::cases` reads it.
+/// Budgeted cases as (section, code, log label, budgets, counts, byte span). Supply a file name for BPL, or omit it for Rustymath.
 #[pyfunction]
-#[allow(clippy::type_complexity)]
-fn _budget_lines(text: &str) -> PyResult<Vec<(String, String, Vec<String>, Vec<(String, String, f64)>, (usize, usize))>> {
-    use rustymath_timing::{COLUMNS, MEASURES};
-    let cases = rustymath_timing::cases(text).map_err(PyValueError::new_err)?;
-    Ok(cases.into_iter().map(|c| {
-        let counts = c.counts.iter().map(|n| (MEASURES[n.measure].into(), COLUMNS[n.column].into(), n.value)).collect();
-        (c.section.into(), c.code.into(), c.budgets.into_iter().map(Into::into).collect(), counts, c.span)
-    }).collect())
+#[pyo3(signature = (text, name = None))]
+fn _budget_lines(py: Python<'_>, text: &str, name: Option<&str>) -> PyResult<Py<PyAny>> {
+    use rustymath_timing::{COLUMNS, Count, MEASURES};
+    use serde_json::json;
+    let named = |ns: Vec<Count>| ns.iter().map(|n| (MEASURES[n.measure], COLUMNS[n.column], n.value)).collect::<Vec<_>>();
+    let rows = if let Some(name) = name {
+        let file = basedpl_testkit::reference::file(name, text).map_err(PyValueError::new_err)?;
+        file.cases.iter().filter(|c| c["budgets"].is_array()).map(|c| {
+            let (label, counts) = basedpl_testkit::timing::footer(&file, c);
+            json!([c["section"], c["code"], label, c["budgets"], named(counts), c["budget_span"]])
+        }).collect()
+    } else {
+        let cases = rustymath_timing::cases(text).map_err(PyValueError::new_err)?;
+        cases.into_iter().filter(|c| !c.budgets.is_empty()).map(|c| json!([c.section, c.code, c.code, c.budgets, named(c.counts), c.span])).collect()
+    };
+    python(py, &rows)
 }
 
 /// The character offset of each byte offset in `text` that starts a character or ends the text. Python indexes strings by character.
