@@ -17,7 +17,7 @@ from fastcore.basics import listify
 from fastcore.meta import delegates
 from fastcore.tools import replace_spans
 from ._core import _captured_literal, _reference_file, _reference_accounting, _retry_pauses, _budget, _budget_lines, _budget_columns as _BUDGETS
-from .reference import Corpus, _dyalog_string
+from .reference import Corpus, source_title
 from . import BplError, _value
 from .worker import LIMIT, Limit, Worker, environment, resolved, _commented, _installed
 from .syntax import linear
@@ -37,8 +37,8 @@ class Case:
     expect: str | None = None
     id: str = ''
     comment: str = ''
-    rtol: float = 0
-    atol: float = 0
+    rtol: float | None = None
+    atol: float | None = None
     unfused: bool = False
     batched: bool = False
     mixed: bool = False
@@ -50,6 +50,24 @@ class Case:
     prefs: str | None = None
     budgets: tuple = ()
 
+    def render(self):
+        "One reference record without its section or preference header."
+        if self.expect is None or self.budgets: raise ValueError('edit timed files in place, not through render')
+        options = [f'{k}={v}' for k,v in (('rtol', self.rtol), ('atol', self.atol)) if v is not None]
+        options.extend(k for k in FLAGS if getattr(self,k))
+        comment = self.comment + (f' [{" ".join(options)}]' if options else '')
+        header = '⍝ ' + (self.id+' ' if self.id else '') + '—' + (f' {comment.lstrip()}' if comment else '')
+        fixtures = ''.join('\n'+marker+(' '+_escaped(s) if s else '') for marker,s in ((INPUT, self.input), (OUTPUT, self.output)) if s is not None)
+        def record(sep): return header+'\n'+self.code+sep+self.expect+fixtures+'\n\n'
+        last = self.code.rsplit('\n', 1)[-1]
+        short = len(last)+len(self.expect) < (40 if '\n' in self.code else 65)
+        if short and not fixtures and not self.expect.startswith('⍝'):
+            inline = record('   ⍝ ')
+            if _reads_back(inline, self): return inline
+        return record(f'\n{SEPARATOR}\n' if '\n' in self.code or '\n' in self.expect else '\n')
+
+def _tolerances(row): return dict(rtol=row.get('relative_tolerance'), atol=row.get('absolute_tolerance'))
+
 
 def _escaped(text): return text.replace('\\', '\\\\').replace('\n', '\\n')
 
@@ -57,7 +75,7 @@ def _escaped(text): return text.replace('\\', '\\\\').replace('\n', '\\n')
 def parse(text):
     "The records of `text`, as the shared native BPL parser reads them. Malformed files raise `ValueError`."
     return [Case(code=c['code'], expect=c.get('expected_code', ERROR+c['expected_error'] if 'expected_error' in c else None), id=c['id'], comment=c['comment'],
-        rtol=c.get('relative_tolerance', 0), atol=c.get('absolute_tolerance', 0), **{key: c.get(key, False) for key in FLAGS}, line=c['line'],
+        **_tolerances(c), **{key: c.get(key, False) for key in FLAGS}, line=c['line'],
         section=c['section'], output=c.get('expected_output'), input=c.get('input'), prefs=c.get('prefs'), budgets=tuple(c.get('budgets', ()))) for c in _reference_file(text)['cases']]
 
 
@@ -73,20 +91,10 @@ def render(cases):
     if len({case.prefs for case in cases}) > 1: raise ValueError('cases from files with different `•prefs` headers')
     result, section = [cases[0].prefs+'\n\n'] if cases and cases[0].prefs else [], ''
     for case in cases:
-        if case.expect is None or case.budgets: raise ValueError('edit timed files in place, not through render')
         if case.section != section:
             result.append(f'⍝⍝ {case.section}\n\n')
             section = case.section
-        options = ' '.join([f'{key}={getattr(case, key)}' for key in ('rtol', 'atol') if getattr(case, key)] + [key for key in FLAGS if getattr(case, key)])
-        comment = case.comment + (f' [{options}]' if options else '')
-        header = '⍝ ' + (case.id+' ' if case.id else '') + '—' + (f' {comment.lstrip()}' if comment else '')
-        fixtures = ''.join('' if text is None else '\n'+marker+(' '+_escaped(text) if text else '') for marker,text in ((INPUT, case.input), (OUTPUT, case.output)))
-        def record(separator): return header+'\n'+case.code+separator+case.expect+fixtures+'\n\n'
-        separator = f'\n{SEPARATOR}\n' if '\n' in case.code or '\n' in case.expect else '\n'
-        last = case.code.rsplit('\n', 1)[-1]
-        short = len(last)+len(case.expect)<40 if '\n' in case.code else len(case.code)+len(case.expect)+5<70
-        if short and case.output is None and case.input is None and not case.expect.startswith('⍝') and _reads_back(record('   ⍝ '), case): separator = '   ⍝ '
-        result.append(record(separator))
+        result.append(case.render())
     text = ''.join(result)
     if (read := parse(text)) != list(cases):
         case = next((c for c, r in zip(cases, read) if c != r), cases[-1])
@@ -127,35 +135,18 @@ _BOILERPLATE = {'reviewed independent reference expectation', 'reviewed independ
     'operand aliases standardised', 'fixed origin one and standard operand aliases',
     'fixed origin one, standard ∧ and operand aliases', 'origin one', 'no library definitions required'}
 _BOILERPLATE = {s.casefold() for s in _BOILERPLATE}
-_BPL_PARTS = re.compile(_dyalog_string+r"|⍝[^\n]*|\s+|[^'⍝\s]+")
-
-
-def _compact(code): return ''.join(m[0] for m in _BPL_PARTS.finditer(code) if not m[0].isspace() and not m[0].startswith('⍝'))
 
 
 def description(row):
     "Extract existing prose and remove recognized import bookkeeping without paraphrasing."
-    title = row.get('description', '').strip()
-    if not title and row['id'].startswith('ngn:'):
-        original = re.split(r'←→|!!', row.get('upstream', ''), maxsplit=1)[0]
-        if _compact(original)==_compact(row['code']):
-            parts = re.finditer(_dyalog_string+r"|#([^\n]*)", row.get('expected_apl', ''))
-            title = next((m[1] for m in parts if m[1] is not None), '')
-    if not title and '/examples/' in row['id']:
-        comments = []
-        for line in row.get('original_code', '').splitlines():
-            if line.startswith('⍝'): comments.append(line[1:].strip())
-            elif line.strip() and not line.startswith('#!'): break
-        title = ' '.join(comments)
     def clean(s): return ' '.join(s.split()).rstrip('.')
-    notes = [title] if title else []
+    notes = {}
+    if title := clean(source_title(row)): notes[title.casefold()] = title
     for key in ('reason', 'adaptation'):
         for clause in re.split(r';\s*|(?<=[a-z])\.\s+(?=[A-Z])', row.get(key, '')):
             note = clean(clause)
-            if note and note.casefold() not in _BOILERPLATE: notes.append(note)
-    unique = {}
-    for note in map(clean, notes): unique.setdefault(note.casefold(), note)
-    return '; '.join(unique.values())
+            if note and note.casefold() not in _BOILERPLATE: notes.setdefault(note.casefold(), note)
+    return '; '.join(notes.values())
 
 
 def convert(row):
@@ -164,7 +155,7 @@ def convert(row):
     elif 'expected_code' in row: expect = row['expected_code']
     elif 'expected' in row: expect = literal(row['expected'])
     else: raise ValueError(f"{row['id']}: missing independent expectation")
-    return Case(row['code'], expect, row['id'], description(row), row.get('relative_tolerance', 0), row.get('absolute_tolerance', 0), output=row.get('expected_output'), input=row.get('input'))
+    return Case(row['code'], expect, row['id'], description(row), **_tolerances(row), output=row.get('expected_output'), input=row.get('input'))
 
 
 def _load(path): return parse(path.read_text())
@@ -575,7 +566,7 @@ def _perf_samples(pid, seconds, limit, directory, callers):
     scripted = bounded([*perf, 'script', '-i', path, '-F', 'ip,sym', '--demangle'], limit.left())
     if scripted.returncode: raise ValueError(f'perf script failed:\n{scripted.stdout}{scripted.stderr}')
     (Path(directory)/'samples.txt').write_text(scripted.stdout)
-    return _perf_counts(_demangle(scripted.stdout, limit), callers)
+    return _perf_counts(scripted.stdout, callers)
 
 def _annotated(path, limit):
     "The hottest sampled function's instructions, each with its share of that function's samples, from `perf annotate` on the recording at `path`, which lists functions hottest first."
@@ -632,15 +623,20 @@ def _self_samples(command, bpl, seconds, limit, settings, callers, annotate, out
     "Sample a fresh worker's main thread, then stop it. macOS uses sample; Linux uses perf with DWARF call chains."
     with _profiled(command, bpl, limit, settings, out) as (pid, directory):
         if sys.platform == 'linux':
-            return (*_perf_samples(pid, seconds, limit, directory, callers), _annotated(directory/'perf.data', limit) if annotate else None)
-        report = directory/'sample.txt'
-        try: s = subprocess.run(['sample', str(pid), str(seconds), '-file', report], capture_output=True, text=True, timeout=limit.left())
-        except subprocess.TimeoutExpired: raise TimeoutError("sample did not finish before the call's deadline; check Developer Tools authorization") from None
-        if s.returncode: raise ValueError(s.stdout + s.stderr)
-        lines = report.read_text().splitlines()
-    return _sample_counts(lines, callers, limit)
+            selfs, total = _perf_samples(pid, seconds, limit, directory, callers)
+        else:
+            report = directory/'sample.txt'
+            try: s = subprocess.run(['sample', str(pid), str(seconds), '-file', report], capture_output=True, text=True, timeout=limit.left())
+            except subprocess.TimeoutExpired: raise TimeoutError("sample did not finish before the call's deadline; check Developer Tools authorization") from None
+            if s.returncode: raise ValueError(s.stdout + s.stderr)
+            lines = report.read_text().splitlines()
+            selfs, total = _sample_counts(lines, callers)
+        annotated = _annotated(directory/'perf.data', limit) if annotate else None
+    named = defaultdict(int)
+    for name, n in zip(_demangle('\n'.join(selfs), limit).splitlines(), selfs.values()): named[name] += n
+    return named, total, annotated
 
-def _sample_counts(lines, callers, limit):
+def _sample_counts(lines, callers):
     start = next((i for i, line in enumerate(lines) if 'com.apple.main-thread' in line), None)
     if start is None: raise ValueError('sample returned no main-thread report')
     total, selfs, stack = int(lines[start].split()[0]), defaultdict(int), []
@@ -656,10 +652,8 @@ def _sample_counts(lines, callers, limit):
         if stack: stack[-1][3] += n
         stack.append([depth, m[3], n, 0])
     while stack: pop()
-    named = defaultdict(int)
-    for name, n in zip(_demangle('\n'.join(selfs), limit).splitlines(), selfs.values()): named[name] += n
-    if not named or total <= 0: raise ValueError('sample returned no symbolized main-thread samples')
-    return named, total, None
+    if not selfs or total <= 0: raise ValueError('sample returned no symbolized main-thread samples')
+    return selfs, total
 
 def _estimates(case, setup, prefs, build, seconds, limit, settings, counts, runs, callers, annotate=False, out=None):
     "Each function's estimated instructions per step of `N` for `case` on `build`, and the build's instructions per step, as `profile` describes, under the settings that `worker.environment` takes."
@@ -898,31 +892,57 @@ def jit_disasm(
 def _or_dash(x, spec): return '-' if x is None else format(x, spec)
 def _over(cost, budget): return budget is not None and cost > budget
 
-class SpeedCosts(list):
-    "Each case's cost and the budget that limits it, as `(section, code, cost, budget, ns)` rows. A cost is in copies, except in `[widths]`, where it is the 32-bit time as a fraction of the 64-bit time. A case with no budget has `None`. `ns` is the case's time for each item in nanoseconds, or `None` where the timing doesn't give it. Times compare across a change to `rustymath_timing::COPIES`, where costs don't. A case over its budget needs study, which finds either a speed bug or something its expected cost missed. `cpu` is the CPU model that a CI log reports, or `None`. `platform` is the platform whose native budgets the costs were checked against, 'macos' or 'linux', or `None` for a browser build or a machine with no budgets. `copies` holds the copy lines that a log gives, as `(items, bytes, ns per item, stored)` rows, which say whether `rustymath_timing::COPIES` held that machine's copy time or the test measured it. `footprints` maps the `(section, code)` of each case whose footprint passes one core's cache (`rustymath_timing::footprint`) to that footprint in bytes and the time for each item, in nanoseconds, of a copy of it measured beside the case. A case's `ns` divided by that time is its cost in copies of its footprint. `holds` maps the `(section, code)` of each case whose budget a `held` or `busy` line raises to `(hold, rule, stale)`: `'held'` for a gap in the code or `'busy'` for CI's busy hosts, the rule budget that its footer gives, and whether a gap's hold has outlived the gap, as `rustymath_timing::Budget::stale` decides. The display marks each case `over`, `stale`, `held` or `busy`, in that order of precedence. `obligations` maps each `(section, code)` to its full-size warm-up route obligations."
-    def __init__(self, rows=(), cpu=None, platform=None, copies=(), footprints=None, holds=None, obligations=None):
+@dataclass
+class Measurement:
+    """One speed case. Cost is in copies, except in widths where it is the 32-bit time divided by the 64-bit time.
+
+    Compare nanoseconds per item (`ns`) across changes to the copy baseline. Where reported, `footprint` is the size in bytes and the ns per item to copy that much data. A hold raises the rule budget to `budget`: `held` for a gap in the code, `busy` for CI hosts. A stale hold has outlived the gap. Warm-up route obligations remain separate from timings.
+    """
+    cost: float | None
+    budget: float | None = None
+    ns: float | None = None
+    footprint: tuple | None = None
+    hold: str | None = None
+    rule: float | None = None
+    stale: bool = False
+    obligations: list = field(default_factory=list)
+
+    def change(self, old):
+        if self.ns and old.ns: return self.ns/old.ns - 1
+        if old.cost and self.cost is not None: return self.cost/old.cost - 1
+
+    def mark(self): return 'over' if _over(self.cost, self.budget) else 'stale' if self.stale else self.hold or ''
+
+class SpeedCosts(dict):
+    """Map each `(section, label)` to its `Measurement`. A label is the file-qualified case ID or the code on one line.
+
+    `cpu` names the processor in the copy log. `platform` selects the native budgets or is `None` if they don't apply. Each entry in `copies` gives the item count, bytes per item, ns per item and whether the time came from the stored copy table rather than this run.
+    """
+    def __init__(self, rows=(), *, cpu=None, platform=None, copies=()):
         super().__init__(rows)
-        self.cpu, self.platform, self.copies, self.footprints, self.holds = cpu, platform, list(copies), dict(footprints or {}), dict(holds or {})
-        self.obligations = dict(obligations or {})
+        self.cpu, self.platform, self.copies = cpu, platform, copies
+
     @classmethod
     def from_records(cls, records, platform=None):
-        "Read measured values; descriptive budget, hold and footprint fields are optional."
-        records = list(records)
-        cpu, copies = _copy_info('\n'.join(dict.fromkeys(c['copy'] for c in records if c.get('copy'))))
-        footprints = {(c['section'], c['label']): (f['bytes'], f['seconds']*1e9) for c in records if (f := c.get('footprint'))}
-        holds = {(c['section'], c['label']): (c['hold'], c['rule'], c['stale']) for c in records if c.get('hold')}
-        obligations = {(c['section'], c['label']): c['obligations'] for c in records if c.get('obligations')}
-        values = ((c['section'], c['label'], c['cost'], c.get('budget'), c['seconds']*1e9) for c in records)
-        return cls(values, cpu=cpu, platform=platform, copies=copies, footprints=footprints, holds=holds, obligations=obligations)
+        "Read native or browser measurements."
+        rows, copies = cls(platform=platform), {}
+        for r in records:
+            if r.get('copy'): copies[r['copy']] = None
+            fp = r.get('footprint')
+            m = Measurement(r['cost'], r.get('budget'), r['seconds']*1e9, (fp['bytes'], fp['seconds']*1e9) if fp else None)
+            if r.get('hold'): m.hold, m.rule, m.stale = r['hold'], r['rule'], r['stale']
+            if r.get('obligations'): m.obligations = r['obligations']
+            rows[r['section'], r['label']] = m
+        rows.cpu, rows.copies = _copy_info('\n'.join(copies))
+        return rows
 
     def __repr__(self):
-        fp = {k: f' {b/2**20:8.1f} MiB {ns:6.3f} ns' for k, (b, ns) in self.footprints.items()}
+        fp = {k: f' {m.footprint[0]/2**20:8.1f} MiB {m.footprint[1]:6.3f} ns' for k, m in self.items() if m.footprint}
         pad = ' ' * max(map(len, fp.values()), default=0)
-        def mark(s, c, cost, b):
-            hold, _, stale = self.holds.get((s, c), ('', None, False))
-            return 'over' if _over(cost, b) else 'stale' if stale else hold
-        rows = [f'{cost:>9.2f} {_or_dash(b, "g"):>9} {_or_dash(ns, ".3f"):>9} {mark(s, c, cost, b):5}{fp.get((s, c), pad)}  {s} {c}' for s, c, cost, b, ns in self]
-        return '\n'.join([*rows, *(f'route obligation [{s}] {c}: {v}' for (s, c), vs in self.obligations.items() for v in vs)])
+        rows = [f'{_or_dash(m.cost, ".2f"):>9} {_or_dash(m.budget, "g"):>9} {_or_dash(m.ns, ".3f"):>9} {m.mark():5}{fp.get((s, c), pad)}  {s} {c}'
+            for (s, c), m in self.items()]
+        rows.extend(f'route obligation [{s}] {c}: {v}' for (s, c), m in self.items() for v in m.obligations)
+        return '\n'.join(rows)
 
 def _node():
     "The Node binary for basedpl's browser and editor tests, of the major version that `.node-version` names for CI: `node` on `PATH` where it has that version or where there's no `.node-version`, else Homebrew's `node@N`. Raises `ValueError` where neither runs."
@@ -963,11 +983,22 @@ def speed_costs(
     return SpeedCosts.from_records(rows, platform=None if wasm else _platform())
 
 
-_LOGGED = re.compile(r'^[ \t]*(?:\S*Z )?(?P<tap># )?(?P<section>\w+) (?P<code>\S.*): (?P<cost>[\d.]+|inf|NaN|Infinity), budget (?P<budget>[\d.]+|-)(?: (?P<hold>held|busy) from (?P<rule>[\d.]+))?(?:, (?P<ns>[\d.]+) ns(?:, footprint (?P<mib>[\d.]+) MiB copied at (?P<copy>[\d.]+) ns)?(?:, (?P<counts>(?:instructions|allocated) [\d.]+(?:, allocated [\d.]+)?))?)?(?:(?P<stale>: stale)|: over)?[ \t]*$')
+_CASE_LINE = r'^[ \t]*(?:\S*Z )?(?P<tap># )?(?P<section>\w+) (?P<label>\S.*): '
+_COUNTS = r'(?P<counts>(?:instructions|allocated) [\d.]+(?:, allocated [\d.]+)?)'
+_COUNTED = re.compile(_CASE_LINE + _COUNTS + r'[ \t]*$')
+_LOGGED = re.compile(_CASE_LINE + r'(?P<cost>[\d.]+|inf|NaN|Infinity), budget (?P<budget>[\d.]+|-)(?: (?P<hold>held|busy) from (?P<rule>[\d.]+))?'
+    r'(?:, (?P<ns>[\d.]+) ns(?:, footprint (?P<mib>[\d.]+) MiB copied at (?P<copy>[\d.]+) ns)?(?:, '+_COUNTS+r')?)?(?:(?P<stale>: stale)|: over)?[ \t]*$')
 _COPY = re.compile(r'^[ \t]*(?:\S*Z )?(?:# )?copy of (?P<items>\d+) (?P<bytes>\d+)-byte items: (?P<ns>[\d.]+) ns an item, (?P<source>stored for|measured on) (?P<cpu>[^\r\n]+?)(?:: add it to rustymath_timing::COPIES)?[ \t]*$', re.M)
 
 def _read_log(log):
     return Path(log).expanduser().read_text() if isinstance(log, Path) or '\n' not in log else log
+
+def _log_rows(log, counts=False):
+    for line in log.splitlines():
+        m = _LOGGED.match(line) or counts and _COUNTED.match(line)
+        if not m: continue
+        label = re.sub(r'\\([\\#])', r'\1', m['label']) if m['tap'] else m['label']
+        yield (m['section'], label), m
 
 def _copy_info(log):
     found = list(_COPY.finditer(log))
@@ -979,41 +1010,40 @@ def logged_costs(
     log, # What a speed test prints with `<NAME>_COSTS` set, such as the log of a job in the `Test` or `Speed` workflow, or the path of a file that holds it, as a `Path` or a one-line str
     platform='linux' # The platform whose native budgets the log's costs were checked against: 'linux' for CI's runner, 'macos' for a Mac, or `None` for a machine with no budgets, such as Linux on Arm, whose log's budgets don't apply
 ):
-    "The rows that `speed_costs` gives, read from `log`, with the CPU that its copy lines name as their `cpu`, `platform`, the log's copy lines as `copies`, the footprints that its case lines give as `footprints`, and the holds that they give as `holds`, where a hold is stale if the log marks the case `stale`. A case that the log times more than once, as after a retry, gives its lowest cost, with that timing's time for each item and footprint where the log prints them."
+    "Return `SpeedCosts` from a timing log. Keep the fastest attempt with its own time and footprint. Any attempt can report a hold or mark it stale."
     log = _read_log(log)
     cpu, copies = _copy_info(log)
-    rows, footprints, held, stale = {}, {}, {}, set()
-    for m in filter(None, map(_LOGGED.match, log.splitlines())):
-        code = re.sub(r'\\([\\#])', r'\1', m['code']) if m['tap'] else m['code'] # Node's TAP diagnostics escape `\` and `#`
-        key = m['section'], code
-        budget = None if platform is None or m['budget'] == '-' else float(m['budget'])
-        row = (*key, float(m['cost']), budget, m['ns'] and float(m['ns']))
-        if platform is not None and m['hold']: held[key] = (m['hold'], float(m['rule']))
-        if m['stale']: stale.add(key)
-        if key not in rows or row[2] < rows[key][2]:
-            rows[key] = row
-            if m['mib']: footprints[key] = (round(float(m['mib']) * 2**20), float(m['copy']))
-            else: footprints.pop(key, None)
-    return SpeedCosts(rows.values(), cpu, platform, copies, footprints, {k: (*hold, k in stale) for k, hold in held.items()})
+    rows = SpeedCosts(cpu=cpu, platform=platform, copies=copies)
+    for key, m in _log_rows(log):
+        row = rows.setdefault(key, Measurement(None))
+        cost = float(m['cost'])
+        if row.cost is None or cost < row.cost:
+            row.cost, row.ns = cost, m['ns'] and float(m['ns'])
+            row.budget = None if platform is None or m['budget']=='-' else float(m['budget'])
+            row.footprint = (round(float(m['mib']) * 2**20), float(m['copy'])) if m['mib'] else None
+        if platform is not None:
+            if m['hold']: row.hold, row.rule = m['hold'], float(m['rule'])
+            if m['stale']: row.stale = True
+    return rows
 
 def table_costs(
     path, # A tab-separated table with `file`, `section`, `code`, `cost` and `budget` columns, such as `meta/pre-rewrite-costs.tsv` (expands `~`)
     file:str=None, # Only the rows of this speed file, named without `.bpl`; None: every row
 )->SpeedCosts:
     "The rows that `speed_costs` gives, read from a costs table, as `compare_costs` takes them. Costs are in copies; a table gives no time for each item."
-    rows = list(csv.reader(Path(path).expanduser().read_text().splitlines()[1:], delimiter='\t'))
-    return SpeedCosts((s, c, float(cost), float(b) if b else None, None) for f, s, c, cost, b in rows if file in (None, f))
+    rows = csv.reader(Path(path).expanduser().read_text().splitlines()[1:], delimiter='\t')
+    return SpeedCosts(((s, c), Measurement(float(cost), float(b) if b else None)) for f, s, c, cost, b in rows if file in (None, f))
 
 CHANGE = 0.2
 class CostChanges(list):
-    "The cases that `compare_costs` reports, as `(section, code, before, after, budget, change)` rows. `before` and `after` are costs, or `None` for a case that `time_cases` found too quick to time. `change` is the fractional change in the case's time for each item where both runs give one, and in its cost otherwise, so it holds across a change to `rustymath_timing::COPIES`. Cases over their budget in `after` come first, then cases whose change is more than `CHANGE`, largest first, then cases that only one run timed, as when a case's code changed between the runs. `before` is `None` for a case that only the later run timed, and `after` for one that only the earlier run timed, and `change` is `None` for both. `budget` is `None` for a case with no budget."
+    "The cases that `compare_costs` reports, as `(section, label, before, after, budget, change)` rows. `before` and `after` are costs, or `None` for a case that `time_cases` found too quick to time. `change` is the fractional change in the case's time for each item where both runs give one, and in its cost otherwise, so it holds across a change to `rustymath_timing::COPIES`. Cases over their budget in `after` come first, then cases whose change is more than `CHANGE`, largest first, then cases that only one run timed, as when a case's code changed between the runs. `before` is `None` for a case that only the later run timed, and `after` for one that only the earlier run timed, and `change` is `None` for both. `budget` is `None` for a case with no budget."
     def __repr__(self):
         return '\n'.join(f'{_or_dash(b, ".2f"):>9} {_or_dash(a, ".2f"):>9} {_or_dash(d, "+.0%"):>6} {_or_dash(budget, "g"):>9} {"over" if _over(a, budget) else "":4}  {s + " " if s else ""}{c}'
             for s, c, b, a, budget, d in self)
 
 def _comparable(x, platform):
     "`x`, in any of `compare_costs`'s forms, as `SpeedCosts`. `time_cases`'s rows have no section or budget."
-    if isinstance(x, Costs): return SpeedCosts((None, code, copies, None, ps/1e3) for code, ps, copies in x)
+    if isinstance(x, Costs): return SpeedCosts(((None, code), Measurement(copies, ns=ps/1e3)) for code, ps, copies in x)
     return x if isinstance(x, SpeedCosts) else logged_costs(x, platform)
 
 def compare_costs(
@@ -1023,19 +1053,16 @@ def compare_costs(
 ):
     "Each case over its budget in `after`, each case whose time for each item moved by more than `CHANGE` from `before` in either direction, or whose cost did where either run doesn't give the time, and each case that only one of the runs timed."
     before, after = (_comparable(x, platform) for x in (before, after))
-    old = {(s, c): (cost, ns) for s, c, cost, _, ns in before}
-    rows, only = [], []
-    for s, c, cost, budget, ns in after:
-        if (s, c) not in old:
-            only.append((s, c, None, cost, budget, None))
-            continue
-        cost0, ns0 = old.pop((s, c))
-        rows.append((s, c, cost0, cost, budget, ns/ns0 - 1 if ns and ns0 else cost/cost0 - 1 if cost0 else None))
-    only += [(s, c, cost0, None, None, None) for (s, c), (cost0, _) in old.items()]
-    def moved(row): return abs(row[5] or 0)
-    def over(row): return _over(row[3], row[4])
-    changed = [r for r in rows if over(r) or moved(r) > CHANGE] + [r for r in only if over(r)]
-    return CostChanges(sorted(changed, key=lambda r: (not over(r), -moved(r))) + [r for r in only if not over(r)])
+    changed, only = [], []
+    for key, new in after.items():
+        old = before.get(key)
+        change = new.change(old) if old is not None else None
+        row = (*key, old.cost if old else None, new.cost, new.budget, change)
+        if _over(new.cost, new.budget) or abs(change or 0)>CHANGE: changed.append(row)
+        elif old is None: only.append(row)
+    only.extend((*key, old.cost, None, None, None) for key, old in before.items() if key not in after)
+    changed.sort(key=lambda r: (not _over(r[3], r[4]), -abs(r[5] or 0)))
+    return CostChanges(changed + only)
 
 _LONG = ('listing', 'site') # Columns that `ExplainDiff` shows on lines of their own and never pairs rows by
 _VARIES = ('site', 'microseconds') # Columns that vary between runs of one build, which a `~` row never reports
@@ -1268,34 +1295,32 @@ def target_builds(
     return Report('\n'.join(rows))
 
 class Budgets(list):
-    "Each budget that `set_budgets` changed, as `(section, code, build, old, new)` rows."
+    "Each budget that `set_budgets` changed, as `(section, label, build, old, new)` rows."
     def __repr__(self): return '\n'.join(f'{old:>9} -> {new:<9} {build:6}  {s} {c}' for s, c, build, old, new in self)
 
 def update_budgets(
     text:str, # Contents of a BPL speed file or Rustymath budget file
-    expected, # Expected costs keyed by case code, in copies or, for widths, as a 32/64-bit ratio
+    expected, # Expected costs keyed by (section, label), in copies or, for widths, as a 32/64-bit ratio
     *, is_bpl:bool=True, # True for `.bpl` footers, False for Rustymath tab-separated budget lines
-    builds=None, # macos, linux or wasm, or a list; None: every column present
-    sections=None, # Section names to update; None: all
+    builds=None, # macos, linux or (BPL only) wasm, or a list; None: all platforms
     estimate:bool=False, # True for costs that no run has measured on the selected builds, such as estimates for Linux or wasm, which keep budgets at twice the cost
     name:str='', # Optional file basename for error messages and case labels
 )->tuple[str, Budgets]:
     "Return `(updated_text, changes)` with selected budget footers replaced for each expected cost."
     if isinstance(builds, str): builds = [builds]
-    if isinstance(sections, str): sections = [sections]
-    for code, cost in expected.items():
-        if not math.isfinite(cost) or cost < 0: raise ValueError(f'{code} should cost {cost}')
-    records = _footers(text, is_bpl, name)
-    available = _BUDGETS[:max((len(row.budgets) for row in records), default=0)]
+    for key, cost in expected.items():
+        if not math.isfinite(cost) or cost < 0: raise ValueError(f'{key} should cost {cost}')
+    available = _BUDGETS if is_bpl else _BUDGETS[:2]
     if builds and (unknown := set(builds) - set(available)): raise ValueError(f'{name or "input"} has no budget column {", ".join(sorted(unknown))}')
     columns = [(i, b) for i, b in enumerate(available) if builds is None or b in builds]
     changes, edits = Budgets(), []
-    for row in records:
-        if (cost := expected.get(row.code)) is None or sections is not None and row.section not in sections: continue
+    for row in _footers(text, is_bpl, name):
+        if (cost := expected.get((row.section, row.label))) is None: continue
+        if len(row.budgets) != len(available):
+            raise ValueError(f'{row.section} {row.label}: expected {len(available)} budget columns, use - for no budget')
         new = _budget(row.section, cost, estimate)
         for i, build in columns:
-            if i >= len(row.budgets): row.budgets.extend(['-'] * (i+1-len(row.budgets)))
-            if row.budgets[i] != new: changes.append((row.section, row.code, build, row.budgets[i], new))
+            if row.budgets[i] != new: changes.append((row.section, row.label, build, row.budgets[i], new))
             row.budgets[i] = new
         edits.append(_edit(row, is_bpl))
     return replace_spans(text.encode(), edits).decode(), changes
@@ -1309,43 +1334,37 @@ def _update_files(path, update, values, **kwargs):
         yield from changes
 
 def set_budgets(
-    expected, # Expected costs keyed by case code, in copies or, for widths, as a 32/64-bit ratio
+    expected, # Expected costs keyed by (section, label), in copies or, for widths, as a 32/64-bit ratio
     path=_SPEED, # A BPL file/directory, or Rustymath's speed.txt or speed_python.txt
-    builds=None, # macos, linux or wasm, or a list; None: every column present
-    sections=None, # Section names to update; None: all
+    builds=None, # macos, linux or (BPL only) wasm, or a list; None: all platforms
     estimate=False, # True for costs that no run has measured on the selected builds, such as estimates for Linux or wasm, which keep budgets at twice the cost
 ):
     "Replace selected budget footers with the budget for each expected cost, by the rule that `rustymath_timing::budget` holds, leaving source, prose and `held` and `busy` lines unchanged; return the changed budgets. A held column's footer keeps this rule budget, and its line gives the cost it is held at."
-    return Budgets(_update_files(path, update_budgets, expected, builds=builds, sections=sections, estimate=estimate))
+    return Budgets(_update_files(path, update_budgets, expected, builds=builds, estimate=estimate))
 
-_Footer = namedtuple('_Footer', 'section code label budgets counts span')
+_Footer = namedtuple('_Footer', 'section label budgets counts span')
 
 def _footers(text, is_bpl, name):
-    return [_Footer(section, code, label, budgets, {(m, col): v for m, col, v in counts}, span)
-        for section, code, label, budgets, counts, span in _budget_lines(text, name if is_bpl else None)]
+    return [_Footer(section, label, budgets, {(m, col): v for m, col, v in counts}, span)
+        for section, _, label, budgets, counts, span in _budget_lines(text, name if is_bpl else None)]
 
 def _edit(row, is_bpl):
     "Write each measure in its original order, with its counts in platform order."
     def figure(v): return str(v).removesuffix('.0')
     def field(m): return ' '.join([m, *(f'{col} {figure(row.counts[m, col])}' for col in _BUDGETS if (m, col) in row.counts)])
     fields = [*row.budgets, *map(field, dict.fromkeys(m for m, _ in row.counts))]
-    return row.span, (('⍝⍝: ' if is_bpl else row.code+'\t') + '\t'.join(fields)).encode()
+    return row.span, (('⍝⍝: ' if is_bpl else row.label+'\t') + '\t'.join(fields)).encode()
 
 class CountChanges(list):
-    "Each count that `set_counts` changed, as `(section, code, measure, old, new)` rows, where `old` is None for a new count."
+    "Each count that `set_counts` changed, as `(section, label, measure, old, new)` rows, where `old` is None for a new count."
     def __repr__(self): return '\n'.join(f'{_or_dash(old, ",.3f"):>14} -> {new:<14,.3f} {m:12}  {s} {c}' for s, c, m, old, new in self)
-
-_COUNTED = re.compile(r'^(?:\S*Z )?(?:# )?(?P<section>\w+) (?P<code>\S.*): (?P<counts>(?:instructions|allocated) [\d.]+(?:, allocated [\d.]+)?)$')
 
 def logged_counts(
     log, # What a speed test prints with `<NAME>_COSTS` set, or the path of a file that holds it, as a `Path` or a one-line str
 )->dict:
     "Each case's counts for each item that `log` gives, keyed by its section and label, as `{measure: count}`: from the count tests' lines (`basedpl_testkit::timing::Counted::line`) and from cost lines that end in counts (`rustymath_timing::line`). A case that the log counts more than once gives its last counts."
-    log = _read_log(log)
-    found = {}
-    for m in filter(None, (_COUNTED.match(line) or _LOGGED.match(line) for line in map(str.lstrip, log.splitlines()))):
-        if m['counts']: found[m['section'], m['code']] = {k: float(v) for k, v in re.findall(r'(\w+) ([\d.]+)', m['counts'])}
-    return found
+    return {key: {k: float(v) for k, v in re.findall(r'(\w+) ([\d.]+)', m['counts'])}
+        for key,m in _log_rows(_read_log(log), counts=True) if m['counts']}
 
 def update_counts(
     text:str, # Contents of a BPL speed file or Rustymath budget file
@@ -1362,7 +1381,7 @@ def update_counts(
     for row in _footers(text, is_bpl, name):
         if (new := counted.get((row.section, row.label))) is None: continue
         for m, v in new.items():
-            if (old := row.counts.get((m, platform))) != v: changes.append((row.section, row.code, m, old, v))
+            if (old := row.counts.get((m, platform))) != v: changes.append((row.section, row.label, m, old, v))
             row.counts[m, platform] = v
         edits.append(_edit(row, is_bpl))
     return replace_spans(text.encode(), edits).decode(), changes

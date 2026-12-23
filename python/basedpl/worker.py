@@ -196,11 +196,11 @@ def _commented(code, lines=()):
     if '\n' in code or len(head) > 80: return '\n'.join([code, *(f'⍝ {n}' for n in notes)])
     return '\n'.join([head, *(f'{" "*(len(code)+2)}⍝ {n}' for n in notes[1:])])
 
+def _output_row(code, output, error=None): return _commented(code, '\n'.join(filter(None, [output, error and str(error)])).splitlines())
+
 class Outputs(list):
     "Each expression's printed text and error, as `Output` rows with fields `code`, `output` and `error`, where `error` is the `BplError`, `TimeoutError` or `EOFError` it raised, or `None`. Each row displays as BPL: its code, then comments that hold the code's linear form (`syntax.linear`) and its output or error, beside short code and below long code."
-    def __repr__(self):
-        def row(code, output, error): return _commented(code, '\n'.join(filter(None, [output, error and str(error)])).splitlines())
-        return '\n'.join(row(*r) for r in self)
+    def __repr__(self): return '\n'.join(_output_row(*r) for r in self)
 
 class Printed(str):
     "The text that `fresh` gives for one expression. It displays as a row of `Outputs` does, with the code's linear form before the text."
@@ -208,7 +208,7 @@ class Printed(str):
         self = super().__new__(cls, text)
         self.code = code
         return self
-    def __repr__(self): return repr(Outputs([Output(self.code, str(self), None)]))
+    def __repr__(self): return _output_row(self.code, self)
 
 def _outcome(code, limit, prefs, kwargs):
     "What `code` prints in a fresh worker after `prefs` runs, and the `BplError`, `TimeoutError` or `EOFError` it raised, or `None`. Both evaluations spend `limit`. An error in `prefs` raises."

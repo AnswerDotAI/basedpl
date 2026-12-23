@@ -3027,8 +3027,8 @@ Parameters are finite real units or vectors. Scale, shape, rate and degrees of f
 |--- |--- |--- |
 | `"normal"` | μ σ: mean, standard deviation | 0 1 |
 | `"uniform"` | a b: lower and upper bounds, a \< b | 0 1 |
-| `"bernoulli"` | p ∈ \[0,1\] |  |
-| `"binomial"` | n p: integer trials n ≥ 0, p ∈ \[0,1\] |  |
+| `"bernoulli"` | p ∈ $\displaystyle 0,1$ |  |
+| `"binomial"` | n p: integer trials n ≥ 0, p ∈ $\displaystyle 0,1$ |  |
 | `"poisson"` | λ ≥ 0: mean |  |
 | `"beta"` | α β: shapes |  |
 | `"gamma"` | k θ: shape, scale, with mean kθ |  |
@@ -3041,7 +3041,7 @@ Parameters are finite real units or vectors. Scale, shape, rate and degrees of f
 | `"lognormal"` | μ σ: mean and standard deviation of log(X) | 0 1 |
 | `"weibull"` | k λ: shape, scale |  |
 
-Errors: `DOMAIN` for an unknown name, a name that isn't a string, a monadic call for a distribution with no standard parameters, invalid parameters (binomial trials or a Poisson rate past 2⁵³ among them) or non-real inputs; `LENGTH` for the wrong number of parameters; `RANK` for matrix parameters or shapes; `SYNTAX` for a dyadic call to `density`, `cdf` or `quantile`; `LIMIT` for oversized shapes. A `quantile` of a probability outside \[0,1\] gives NaN.
+Errors: `DOMAIN` for an unknown name, a name that isn't a string, a monadic call for a distribution with no standard parameters, invalid parameters (binomial trials or a Poisson rate past 2⁵³ among them) or non-real inputs; `LENGTH` for the wrong number of parameters; `RANK` for matrix parameters or shapes; `SYNTAX` for a dyadic call to `density`, `cdf` or `quantile`; `LIMIT` for oversized shapes. A `quantile` of a probability outside $\displaystyle 0,1$ gives NaN.
 
 Construct a distribution with `params •distribution name`, then sample or evaluate it. Leave out `params` to use the distribution's standard parameters. For the normal distribution they're mean 0 and standard deviation 1:
 
@@ -7816,7 +7816,13 @@ Page { name: r#"glyphs/star-diaeresis"#, title: r#"⍣ — Power"#, aliases: &[]
 
 Dyadic operator. Keys: `Alt-1 8`. Hanzi: `次/止`
 
-`f⍣N Y` applies `f` `N` times. For nonnegative whole counts, the exact rules are:
+`f⍣N Y` applies `f` `N` times. In `f⍣g Y`, BPL calls `g` once on `Y` to determine how many times to apply `f`.
+
+```bpl
+≥⍣{ω×2}3    ⍝ 9
+```
+
+For nonnegative whole counts, the exact rules are:
 
 | Call | Equivalent |
 |--- |--- |
@@ -10073,11 +10079,13 @@ Statements before a predicate run first. After it, a body can run several statem
 
 `C` must be one truth value (`$t`, `$f`, 1 or 0), or an array holding one. A body that ends after its predicate returns no result. If every predicate fails, the call raises `DOMAIN`. See [Dfns](/dfns).
 
+## See also
+
+[Braces `{ }`](/glyphs/braces) enclose the bodies of a dfn. An [error guard `::`](/glyphs/error-guard) handles an error instead of testing a condition.
+
 In the BPL kernel, press Shift-Tab to inspect the name or glyph at the cursor. Press Tab to complete user names, system names and glyph names typed after a backtick, such as `` `iota ``.
 
-`]help` and Shift-Tab read definitions without executing them. For a dfn, the help shows both call forms, `f Y` and `X f Y`, whether or not the dfn takes a left argument.
-
-[Python](/python) covers help and completion for Python `Function` objects in IPython."# },
+`]help` and Shift-Tab read definitions without executing them. For a dfn, the help shows both call forms, `f Y` and `X f Y`, whether or not the dfn takes a left argument."# },
 Page { name: r#"keyboard"#, title: r#"Keyboard map"#, aliases: &[], text: r#"# Keyboard map
 
 Hold Option (Alt) for the large character. Add Shift for the small character above it. The small label at the bottom is the ordinary key. Option-Shift-1–9 types `¹²³⁴⁵⁶⁷⁸⁹` and Option-Shift-Minus types [`⁻`](/glyphs/superscript-minus) unless the layout already uses that key combination. Option-Shift-0 remains [`⍬`](/glyphs/zilde). In the browser, Option-Shift-3 remains [`#`](/glyphs/hash), so type `³` with the superscript dead key: Option-6, then 3.
@@ -11242,8 +11250,6 @@ Each call to `%bpl` or `%%bpl` displays a JavaScript snippet that calls the page
 
 `%bpl` displays any explicit output as BPL produces it, and returns the expression's native value. Ending a `%%bpl` cell with `;` suppresses all of its display while still evaluating the cell. Output produced before an error is displayed before the error is raised.
 
-Press Tab to complete user and system names in `%bpl` and `%%bpl`. Tab completion reads the workspace without evaluating anything.
-
 `%%bpl` displays the result of each expression. Assignments are [shy](/terms#term-shy) and display nothing.
 
 ```python
@@ -11321,22 +11327,6 @@ assert 'Double the argument' in cap.outputs[-1].data['text/markdown']
 with capture_output() as cap: magic.bpl('', ']help double -source')
 assert '⎕←"called"' in cap.outputs[-1].data['text/markdown']
 test_eq(len(cap.outputs), 2)
-```
-
-Because tab completion reads the `basedpl.bpl` workspace, it includes names defined after the magics were registered. Tab does not complete BPL names inside quoted text or comments.
-
-```python
-from IPython.core.completer import provisionalcompleter
-```
-
-```python
-shell = get_ipython()
-for text, expected in [('%bpl dou', 'double'), ('v = %bpl dou', 'double'), ('%%bpl\n1+•sr', '•src'), ("%%bpl\n''' dou", 'double')]:
-    with provisionalcompleter(): matches = list(shell.Completer.completions(text, len(text)))
-    assert expected in [m.text for m in matches]
-for text in ['%%bpl\n"dou', '%%bpl\n⍝ dou', 'ordinary_python']:
-    with provisionalcompleter(): matches = list(shell.Completer.completions(text, len(text)))
-    assert not any(m.type == 'BPL name' for m in matches)
 ```
 
 ## Errors and workspace state
@@ -15339,7 +15329,7 @@ aggs.fn.rank(1)([[1, 2, 4], [3, 3, 3]])
 
 `f.source` shows a function's BPL spelling. For a function constructed from Python parts, evaluating this text does not always rebuild the function. A native function with no BPL spelling, such as a generator's `roll`, prints as `⟨…⟩`, and a number prints the same whether it is [weak or strong](/numbers#weak-and-strong-numbers). Keep the function object to keep those values. The single-string `fn('...')` form still takes BPL source.
 
-`f.inspect()` returns the source and help. `bpl.names(prefix, classes)` returns the sorted visible names that start with `prefix` and have a [name class](/system/nc) in `classes`: 2 for values, 3 for functions and 4 for operators, all three by default. `bpl.inspect(name)` returns the `kind`, `source` and `help` of a name or glyph without evaluating it, or `None` when the name is absent. IPython supports `f?`, `f??` and name completion in `bpl` strings. See [names and help](/introspection).
+`f.inspect()` returns the source and help. `bpl.names(prefix, classes)` returns the sorted visible names that start with `prefix` and have a [name class](/system/nc) in `classes`: 2 for values, 3 for functions and 4 for operators, all three by default. `bpl.inspect(name)` returns the `kind`, `source` and `help` of a name or glyph without evaluating it, or `None` when the name is absent. See [names and help](/introspection).
 
 A user operator comes back as an `Operator`, whether it's a workspace name or a field of a record from `•load`. Call it with its operand, or both operands of a dyadic operator, to get a `Function`. Bind an `Operator` like any other value:
 
@@ -17723,7 +17713,7 @@ Roll gives a random integer from 0 up to, but not including, its argument. With 
 ```
 
 ```output
-4 0 4 2 3
+3 2 3 4 1
 ```
 
 ```bpl
@@ -17731,7 +17721,7 @@ Roll gives a random integer from 0 up to, but not including, its argument. With 
 ```
 
 ```output
-0.1081384478 0.738507799
+0.1190446696 0.4851037957
 ```
 
 #### Dyadic [`¿`](/glyphs/inverted-question) (Deal)
@@ -17743,7 +17733,7 @@ Deal draws without replacement. `13¿52` gives 13 distinct integers from 0 to 51
 ```
 
 ```output
-28 43 34 15 6 23 16 10 19 27 32 47 22
+29 12 43 31 10 0 50 44 33 19 18 41 20
 ```
 
 ### [`π`](/glyphs/pi) (Pi Times)
