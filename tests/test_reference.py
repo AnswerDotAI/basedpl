@@ -8,7 +8,10 @@ def test_library_definitions():
     assert library_dependencies(defs, 'g 1 "f" ⍝ ignored') == defs
     assert library_dependencies(defs, "'g' ⍝ f") == {}
     assert source_definitions('f←{"[⋄}"⍝ }\n ⍵}\nf 2\ng←f ⋄ g 3') == {'f': 'f←{"[⋄}"\n ⍵}', 'g': 'g←f'}
-    assert [row['status'] for row in april_source('(provision "f←{⍵+1}") (is "f 4" 5)', 'april/demo')] == ['setup', 'pending']
+    setup, bare, titled = april_source('(provision "f←{⍵+1}") (is "f 4" 5) (for "inc" "f 4" 5)', 'april/demo')
+    assert setup['status']=='setup' and bare['status']=='pending'
+    assert titled['description']=='inc' and bare['code']==titled['code']=='f 4'
+    assert bare['expected']==titled['expected']==lisp_expected('5')
     assert lisp_expected('#2A((#0A1 2)(3 4))') == dict(shape=[2, 2], data=[1, 2, 3, 4], prototype=0)
 
 

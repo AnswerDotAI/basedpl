@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from basedpl.reference import Corpus
 from basedpl.bpltests import Case, parse, render, convert, add, description, literal, update_budgets, update_counts, check_file, SpeedCosts, _speed_batches
-from basedpl.bpltests import logged_costs
+from basedpl.bpltests import Measurement, logged_costs, logged_counts, compare_costs
 from basedpl.worker import Worker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,20 +13,26 @@ def test_cost_records_keep_values_and_route_reports():
     row = dict(section='copies', label='v', cost=1.234567, seconds=1.234567e-9)
     violation = 'required route fusion was not taken'
     costs = SpeedCosts.from_records([row, dict(row, label='v+w', budget=2, obligations=[violation])])
-    assert costs[0][:4] == ('copies', 'v', 1.234567, None) and costs[0][4] == pytest.approx(1.234567)
-    assert costs[1][3] == 2 and costs.holds == {} and costs.footprints == {}
-    assert costs.obligations == {('copies', 'v+w'): [violation]}
+    assert costs['copies', 'v'] == Measurement(1.234567, ns=pytest.approx(1.234567))
+    m = costs['copies', 'v+w']
+    assert m.budget == 2 and m.obligations == [violation]
     assert f'route obligation [copies] v+w: {violation}' in repr(costs)
 
-    costs = logged_costs(r'''
+    log = r'''
     copy of 16384 8-byte items: 0.1 ns an item, measured on native
     copies ⍷b: 3.47, budget 2, 0.416 ns: over
-2026-11-10T00:00:00Z # copies +\\v: 1, budget 2 held from 1.5, 0.2 ns: stale
+2026-11-10T00:00:00Z # copies +\\v: 1, budget 2 held from 1.5, 0.2 ns, footprint 2 MiB copied at 0.3 ns: stale
+    copies +\v: 0.5, budget 2, 0.1 ns
+    # copies +\\v: instructions 5.2
         "copies false: 99, budget 1, 1 ns: over",
-''')
-    assert costs == [('copies', '⍷b', 3.47, 2., 0.416), ('copies', r'+\v', 1., 2., 0.2)]
+'''
+    costs = logged_costs(log)
     assert costs.cpu == 'native' and costs.copies == [(16384, 8, 0.1, False)]
-    assert costs.holds == {('copies', r'+\v'): ('held', 1.5, True)}
+    assert costs == {('copies', '⍷b'): Measurement(3.47, 2, 0.416),
+        ('copies', r'+\v'): Measurement(0.5, 2, 0.1, hold='held', rule=1.5, stale=True)}
+    assert logged_counts(log) == {('copies', r'+\v'): {'instructions':5.2}}
+    before = SpeedCosts({('copies', r'+\v'): Measurement(0.5, ns=0.2)})
+    assert compare_costs(before, costs) == [('copies', '⍷b', None, 3.47, 2, None), ('copies', r'+\v', 0.5, 0.5, 2, -0.5)]
 
 
 
@@ -49,9 +55,9 @@ def test_speed_batches_keep_files_sections_and_all_rows():
 
 
 def test_records_and_boundaries():
-    row = dict(id='curated:1', code='1+2', expected_code='3')
-    assert convert(row).expect == '3'
-    cases = [Case('1+2', '3', 'ngn:1', 'addition'),
+    row = dict(id='curated:1', code='1+2', expected_code='3', description='addition', relative_tolerance=0)
+    assert convert(row) == Case('1+2', '3', 'curated:1', 'addition', rtol=0)
+    cases = [convert(row),
         Case("f←{\n\nω+1\n}\nf 2\n", '(\n3\n)', comment='multiline', rtol=1e-14, atol=1e-15),
         Case('"unfinished', '⍝ error: SYNTAX ERROR'), Case('', '⍝ error: SYNTAX ERROR')]
     text = render(cases)
@@ -117,18 +123,17 @@ def test_incremental_export(tmp_path):
 
 def test_set_budgets():
     text = '⍝⍝ setup\nn←4\n⍝⍝ copies\n⍝ Negation\n-v\n⍝⍝: 2.8\t2.8\t3.4\n\n⌽v\n⍝⍝: 3\t3\t4.8\n\n⍝⍝ widths •prefs ["float":32]\n-v\n⍝⍝: 0.83\t0.83\t0.79\n'
-    text, changes = update_budgets(text, {'-v': 1.37, '⌽v': 0.1}, sections='copies')
+    text, changes = update_budgets(text, {('copies', '-v'): 1.37, ('copies', '⌽v'): 0.1})
     assert '⍝ Negation\n-v\n⍝⍝: 2.8\t2.8\t2.8\n\n⌽v\n⍝⍝: 0.5\t0.5\t0.5\n' in text
     assert len(changes) == 4
-    text, _ = update_budgets(text, {'-v': 0.5}, builds='linux', sections='widths')
+    text, _ = update_budgets(text, {('widths', '-v'): 0.5}, builds='linux')
     assert '⍝⍝ widths •prefs ["float":32]\n-v\n⍝⍝: 0.83\t0.75\t0.79\n' in text
     rm = '[float64]\nneg\t1\t1\n'
-    rm_out, _ = update_budgets(rm, {'neg': 1.2}, is_bpl=False)
+    rm_out, _ = update_budgets(rm, {('float64','neg'): 1.2}, is_bpl=False)
     assert rm_out == '[float64]\nneg\t2.4\t2.4\n'
-    with pytest.raises(ValueError): update_budgets(rm, {'neg': 1}, is_bpl=False, builds='wasm')
     text = '[float64]\nneg\t1\tinstructions macos 1.234567\nabs\t1\t2\t3\n'
-    text, _ = update_budgets(text, {'neg': 1}, is_bpl=False, builds='wasm')
-    assert 'neg\t1\t-\t2\tinstructions macos 1.234567' in text
+    with pytest.raises(ValueError, match='wasm'): update_budgets(text, {('float64','neg'): 1}, is_bpl=False, builds='wasm')
+    with pytest.raises(ValueError, match='2 budget'): update_budgets(text, {('float64','neg'): 1}, is_bpl=False)
 
 
 def test_set_counts():
@@ -137,7 +142,7 @@ def test_set_counts():
     assert len(changes) == 4
     assert '-v\n⍝⍝: 2.8\t2.8\t3.4\tinstructions macos 1.5 linux 2.125\tallocated linux 8\n' in text
     assert 'fib 6ₓ\n⍝⍝: -\t-\t-\tinstructions linux 115000.5\tallocated linux 0\n' in text
-    text, _ = update_budgets(text, {'-v': 1.37}, sections='copies')
+    text, _ = update_budgets(text, {('copies', '-v'): 1.37})
     assert '-v\n⍝⍝: 2.8\t2.8\t2.8\tinstructions macos 1.5 linux 2.125\tallocated linux 8\n' in text
     rm = '[float64]\nneg\t1\t1\n'
     rm_out, _ = update_counts(rm, 'float64 neg: 1.10, budget 2.4, 0.200 ns, instructions 3.500, allocated 0.000\n', is_bpl=False, platform='linux')

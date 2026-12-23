@@ -4971,7 +4971,8 @@ r←["method":"nelder-mead" "evaluations":10 "report":$t] {+/⊼ω-3}⇄ 1 2
 
 ⍝ — A method that uses no derivative never differentiates the cost, so a call with two arguments of a function with a rule doesn't stop the search [atol=1e-4]
 r←{ω×ω} ◇ r∂←{α×2×ω}
-["method":"nelder-mead"] {+/(10 r ω-2)}⇄ 0 0   ⍝ 2 2
+cost←{+/(10 r ω-2)}
+(["method":"nelder-mead"] cost⇄ 0 0) , ["lower":0 "upper":5] cost⇄ ¯1 ¯1   ⍝ 2 2 2 2
 
 ⍝ — A start of 32-bit floats searches and answers in 32-bit floats
 (•storage {⊼ω-0.5}⇄ 1ₛ).kind   ⍝ "float32"
@@ -4982,6 +4983,10 @@ r←{ω×ω} ◇ r∂←{α×2×ω}
 
 ⍝ — L-BFGS needs a gradient, which ∂ can't take through a system function. The •ucs round trip is there only as two numeric system functions with no rule under ∂. It gives back its whole numbers unchanged
 ["method":"l-bfgs"] {+/⊼•ucs •ucs ω}⇄ 1 2
+⍝ error: DOMAIN ERROR
+
+⍝ — L-BFGS rejects bounds before the cost can fail on mismatched lengths
+["method":"l-bfgs" "lower":0] {+/ω+1 2 3}⇄ 1 2
 ⍝ error: DOMAIN ERROR
 
 ⍝ — Differential evolution needs finite bounds

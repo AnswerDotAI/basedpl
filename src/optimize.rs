@@ -41,24 +41,26 @@ fn run<F: Native + Float + Factor>(f: &Function, options: &Options, start: &Valu
     let settings = optimize::Options { method, bounds: bounds.as_ref().map(|(lower, upper)| Bounds { lower, upper }), tolerance: tolerance.map(F::narrow),
         evaluations: count(options, "evaluations", 1)?, population: count(options, "population", 1)?, seed: count(options, "seed", 0)?.unwrap_or(0) as u64 };
     let report = options.boolean("report", false)?;
+    let batch = options.boolean("batch", false)?;
     let check = |task| settings.check(task, n).map_err(Error::from);
-    let start = point.value(&x)?;
+    let start = || point.value(&x);
     // A method that can use a derivative linearises once at the start, which finds whether `∂` differentiates `f`, and gives its value there.
-    let derivatives = matches!(settings.method, None | Some(Method::Lbfgs | Method::LevenbergMarquardt | Method::Cg | Method::Minres));
+    let derivatives = if solve { matches!(method, None | Some(Method::LevenbergMarquardt | Method::Cg | Method::Minres)) } else {
+        let task = Task::Minimize { gradient: true };
+        check(task)?;
+        settings.method_for(task, n) == Method::Lbfgs
+    };
     let last = if !derivatives { None } else {
-        match crate::derivative::linearized(f, None, &start, span) {
+        match crate::derivative::linearized(f, None, &start()?, span) {
             Ok(lin) => Some((point_key(&x), lin)), Err(e) if matches!(e.kind, ErrorKind::Unsupported) => None, Err(e) => return Err(e)
         }
     };
     let differentiable = last.is_some();
     let found = if !solve {
-        let task = Task::Minimize { gradient: differentiable };
-        check(task)?;
-        let batch = options.boolean("batch", false)?;
-        let gradient = settings.method_for(task, n) == Method::Lbfgs;
-        optimize::minimize(&mut Goal { cost: f, gradient, last, shape: point, batch, span }, &x, &settings)?
+        if derivatives && !differentiable { check(Task::Minimize { gradient: false })?; }
+        optimize::minimize(&mut Goal { cost: f, last, shape: point, batch, span }, &x, &settings)?
     } else {
-        let r0 = match &last { Some((_, lin)) => lin.value.clone(), None => f.call_array(None, &start, span)? };
+        let r0 = match &last { Some((_, lin)) => lin.value.clone(), None => f.call_array(None, &start()?, span)? };
         let first = reals::<F>(&r0)?;
         let m = first.len();
         // A square linear system takes no products with the transpose, so it's solved directly, not through normal equations that would square A's condition number.
@@ -121,13 +123,13 @@ fn linearized_at<'a, F: Native>(
 fn point_key<F: Native>(x: &[F]) -> Vec<f64> { x.iter().map(|v| v.wide()).collect() }
 
 /// The operand as `rustymath::optimize` minimizes it. Where `∂` differentiates it and the search runs L-BFGS, each value comes from a linearisation that also gives the gradient there.
-struct Goal<'a> { cost: &'a Function, gradient: bool, last: Option<(Vec<f64>, Linearized)>, shape: Point<'a>, batch: bool, span: &'a crate::Span }
+struct Goal<'a> { cost: &'a Function, last: Option<(Vec<f64>, Linearized)>, shape: Point<'a>, batch: bool, span: &'a crate::Span }
 
 impl<F: Native + Float> Objective<F> for Goal<'_> {
     type Error = Error;
 
     fn value(&mut self, x: &[F]) -> Result<F, Error> {
-        let y = if self.gradient { linearized_at(&mut self.last, self.cost, &self.shape, x, false, self.span)?.value.clone() }
+        let y = if self.last.is_some() { linearized_at(&mut self.last, self.cost, &self.shape, x, false, self.span)?.value.clone() }
         else { self.cost.call_array(None, &self.shape.value(x)?, self.span)? };
         real(&y).map(F::narrow).map_err(|_| Error::domain("⇄ needs its function to give one real number"))
     }
@@ -140,7 +142,7 @@ impl<F: Native + Float> Objective<F> for Goal<'_> {
         fill(out, &ys, "⇄ needs its function to give one value for each candidate")
     }
 
-    fn has_gradient(&self) -> bool { self.gradient }
+    fn has_gradient(&self) -> bool { self.last.is_some() }
 
     fn gradient(&mut self, x: &[F], g: &mut [F]) -> Result<(), Error> {
         let gradient = linearized_at(&mut self.last, self.cost, &self.shape, x, false, self.span)?.gradient(self.span)?;
