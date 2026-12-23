@@ -104,20 +104,22 @@ def _python_name(name):
     name = normalize('NFKC', name.replace('-', '_'))
     return name+'_' if iskeyword(name) else name
 
+def _symbol_names(s): return tuple(_python_name(s[k]) for k in ('name', 'monad', 'dyad'))
 # Every documented name of an operator is a property, in Python spelling. Its glyph name gives the derived function with both
 # valences, and each name for what it does gives the valences that name covers. A dyadic operator's property waits for its right
 # operand. `f.axis(axes)` spells `⍠`, `f.undo` spells `⁻`, and number-marker properties use their native word names.
 # `f.undo(g)` and `f.derivative(g)` attach `g` as an inverse or derivative.
 _marks = dict(_number_marks)
 _operators = {'undo': ('⁻', False, 0)} | {name: (glyph, False, 0) for glyph, name in _marks.items()}  # Python name: glyph, whether the operator is dyadic, and the derived function's valence
-_operator_names = {}  # An operator's glyph: its glyph name, then its names with one argument and with two, in Python spelling
+_operator_names = {}  # An operator's glyph: its default name, then its names with one argument and with two, in Python spelling
 for _s in symbols:
     if not _s['kind'].endswith('-operator'): continue
     _glyph, _dyadic = _s['glyph'], _s['kind'] == 'dyadic-operator'
-    _operator_names[_glyph] = tuple(map(_python_name, (_s['name'], _s['monad'], _s['dyad'] or _s['monad'])))
-    _operators[_python_name(_s['name'])] = (_glyph, _dyadic, 0)
-    for _valence, _name in enumerate((_s['monad'], _s['dyad']), 1):
-        if _name: _operators[_python_name(_name)] = (_glyph, _dyadic, _valence if _s['dyad'] else 0)
+    _name, _monad, _dyad = _symbol_names(_s)
+    _operators[_name] = (_glyph, _dyadic, 0)
+    for _valence, _alias in enumerate((_monad, _dyad), 1):
+        if _alias: _operators[_alias] = (_glyph, _dyadic, _valence if _dyad else 0)
+    _operator_names[_glyph] = (_name if _dyad and _dyad != _monad else _monad, _monad, _dyad or _monad)
 _ATTACHING = dict(undo='with_inverse', derivative='with_derivative')
 
 def _operator(name, glyph, dyadic, valence):

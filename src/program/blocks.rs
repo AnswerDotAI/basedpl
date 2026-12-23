@@ -675,7 +675,7 @@ impl Blocks {
             let end = range.end.min(start + block);
             let mut from = start;
             while from < end {
-                let to = run.reads.iter().fold(end, |to, r| r.ends(run.compiled).map_or(to, |r| to.min((from / r + 1) * r)));
+                let to = run.reads.iter().fold(end, |to, r| to.min(r.end(from, run.compiled)));
                 let n = to - from;
                 tally.run();
                 #[cfg(native_jit)] let got = if run.compiled { self.prepared(run, &mut copies, from, n) } else { None };
@@ -734,7 +734,7 @@ impl Blocks {
                 if !code.takes(block) { return None; }
                 let takes = |from: usize| {
                     let n = block.min(range.end - from);
-                    inner == 1 && from % len + n <= len && run.reads.iter().all(|r| r.ends(true).is_none_or(|r| (from / r + 1) * r >= from + n))
+                    inner == 1 && from % len + n <= len && run.reads.iter().all(|r| r.end(from, true) >= from + n)
                 };
                 let mut to = range.start;
                 while to < range.end && (self.plain || to == range.start) && takes(to) { to = range.end.min(to + block); }
@@ -956,8 +956,8 @@ enum Reading {
 }
 
 impl Reading {
-    /// The period at which a compiled run ends to read a repeat or long cycle in place. Native kernels split their own reads.
-    fn ends(self, compiled: bool) -> Option<usize> { match self { Self::Runs(r) if compiled => r, _ => None } }
+    /// Where the compiled run that holds item `from` ends, so that it reads a repeat or long cycle in place. Native kernels split their own reads.
+    fn end(self, from: usize, compiled: bool) -> usize { match self { Self::Runs(Some(r)) if compiled => (from / r + 1) * r, _ => usize::MAX } }
 }
 
 /// How a block stage reads an input through `m` in blocks of `block` items. Compiled runs end at each repeat of at least `run` items (`Mapping::repeats`) and each cycle of at least `block` items, so that each reads one repeat, or a stretch of one cycle, in place. A shorter repeat copies. A map of steps copies where `Mapping::copies` says most blocks would.

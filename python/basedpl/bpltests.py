@@ -1,9 +1,10 @@
 "Read BPL test cases, convert reference inventories, activate reviewed cases, time BPL as the speed test does, and set the budgets of basedpl's and rustymath's speed tests."
 import csv, difflib, json, math, os, re, selectors, shutil, statistics, subprocess, sys, tempfile, time, tomllib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from collections import Counter, defaultdict, namedtuple
-from itertools import accumulate
+from functools import partial
+from itertools import accumulate, pairwise
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated
@@ -13,14 +14,14 @@ try:
 except ModuleNotFoundError as e: raise ModuleNotFoundError(f"{e.name} isn't installed. bpl-tests is basedpl's contributor tool and needs its dev dependencies: pip install 'basedpl[dev]'", name=e.name) from e
 from .procs import JOB_ENV, bounded, kill_group
 from fastcore.script import parse_cli
-from fastcore.basics import listify
+from fastcore.basics import chunked, listify
 from fastcore.meta import delegates
 from fastcore.tools import replace_spans
 from ._core import _captured_literal, _reference_file, _reference_accounting, _retry_pauses, _budget, _budget_lines, _budget_columns as _BUDGETS
 from .reference import Corpus, source_title
 from . import BplError, _value
 from .worker import LIMIT, Limit, Worker, environment, resolved, _commented, _installed
-from .syntax import linear
+from .syntax import linear, parse as parse_bpl
 
 SEPARATOR = '⍝ =>'
 INPUT = '⍝ input:'
@@ -349,6 +350,11 @@ def _timing_request(build, limit, settings, **request):
         raise ValueError(e['message'])
     return reply
 
+def _builds(build):
+    "Keep the build names for display and resolve each binary once before the first run."
+    builds = listify(build) or [None]
+    return builds, [resolved(b) for b in builds]
+
 @delegates(environment)
 def time_cases(
     cases:Annotated[str, {'nargs':'+'}], # A BPL expression to time, or a list of them
@@ -376,8 +382,8 @@ def time_cases(
             if cold and any(field not in c for c in r['costs']): raise ValueError(f'Build {build} does not support cold timing (missing cold_seconds)')
             rows.extend((c['code'], c[field]*1e12/r['n'], None if cold else c['copies']) for c in r['costs'])
         return rows
-    builds = listify(build) or [None]
-    runs, paths = [[] for _ in builds], [resolved(b) for b in builds]
+    builds, paths = _builds(build)
+    runs = [[] for _ in builds]
     for r in range(rounds):
         for i in (range(len(builds)) if r % 2 == 0 else reversed(range(len(builds)))): runs[i].append(timed(paths[i]))
     fastest = [Costs(min(rows, key=lambda row: row[1]) for rows in zip(*each)) for each in runs]
@@ -413,12 +419,12 @@ def thread_scaling(
     serial = _SCALING | (_ACCELERATED if sys.platform == 'darwin' else {})
     threads = min(_SCALING_THREADS, _physical_cores())
     least = lambda s: 1 + (1 / (s + (1 - s) / threads) - 1) / 2 if s < 1 else 0.9
-    build, timeout = resolved(build), Limit.of(timeout)
+    measure = partial(time_cases, setup=setup, build=resolved(build), timeout=Limit.of(timeout))
     def timed(codes):
-        one = time_cases(codes, setup, threads=1, build=build, timeout=timeout)
+        one = measure(codes)
         # Warm the worker's Rayon pool before timing so pool creation and CPU ramp don't skew scaling.
-        many = (time_cases(['*262144ρ1.0', *codes], setup, threads=threads, build=build, timeout=timeout)[1:] if threads > 1
-            else time_cases(codes, setup, threads=1, build=build, timeout=timeout))
+        warmup = ['*262144ρ1.0'] if threads > 1 else []
+        many = measure(warmup + codes, threads=threads)[len(warmup):]
         return {code: (code, a, b, a / b, least(serial[code])) for (code, a, _), (_, b, _) in zip(one, many)}
     rows = timed(listify(cases) or list(serial))
     for pause in _retry_pauses:
@@ -448,7 +454,7 @@ def _retired(command, bpl, settings, limit):
     with tempfile.NamedTemporaryFile('r') as report:
         counter = ['/usr/bin/time', '-l', '-o', report.name] if sys.platform == 'darwin' else [
             'perf', 'stat', '-x,', '-e', 'instructions:u', '-o', report.name, '--', 'env', '-u', 'PERF_BUILDID_DIR']
-        p = bounded([*counter, resolved(bpl), *args], limit.left(), input=requests, env=environment(**settings))
+        p = bounded([*counter, bpl, *args], limit.left(), input=requests, env=environment(**settings))
         text = report.read()
         if p.returncode: raise ValueError(f'{counter[0]} exited {p.returncode}:\n{p.stdout}{p.stderr}{text}')
         _counted_reply(p.stdout)
@@ -461,12 +467,9 @@ _SETTLE, _SPAN = 5e8, 5e8
 # A case's rough count compares 2s steps with s steps, from s = 2, multiplying s by 100, up to 10⁶, until the difference passes this many instructions. Neither the first two calls, which can trace and compile, nor the setup's few million instructions of noise can then stand in for a step's cost.
 _ROUGH = 1e8
 
-# A case that names N outside its strings supplies its own repetition and reads.
-_NAMES_N, _QUOTED = re.compile(r'(?<!\w)N(?!\w)'), re.compile(r'"(?:[^"]|"")*"|\'.\'')
-
 def _command(case, n, setup, prefs, forever=False):
     "The `bpl --worker` arguments and standard input for one instruction-count or sampling process. A `steps` request runs `setup` with `N` set to `n`, then each step evaluates `case` at top level and forces its value. A case that doesn't name `N` runs `n` steps; one that names it runs once and makes its own repetition. With `forever`, one `profile` request prepares and forces two warm runs, signals readiness, then repeats in that same Session until the process is killed."
-    named = _NAMES_N.search(_QUOTED.sub('', case))
+    named = not forever and any(t.kind=='Name' and t.text=='N' for t in parse_bpl(case).walk())
     spec = dict(prefs=prefs, setup=f'{setup}\nN←{n}', cases=[case], steps=10**12 if forever else 1 if named else n)
     return ['--worker'], json.dumps({'profile' if forever else 'steps': spec})+'\n'
 
@@ -475,10 +478,10 @@ def _counted_reply(line):
     if error := result.get('error'): raise ValueError(f'the counted case failed: {error}')
     return result
 
-def _locked(pool, calls, limit):
-    "The results of `calls`, each a function and its arguments, run at once on `pool` as one batch, holding the machine's timing lock shared for that batch alone, and spending `limit` (`worker.Limit`) while it runs. A timing that waits for the lock runs between batches. An interrupt or error cancels the calls that haven't started; those running end within `limit` (`basedpl.procs.bounded`)."
+def _locked(pool, fn, calls, limit):
+    "The results of `fn` for each argument tuple in `calls`, run at once on `pool` as one batch, holding the machine's timing lock shared for that batch alone, and spending `limit` (`worker.Limit`) while it runs. A timing that waits for the lock runs between batches. An interrupt or error cancels the calls that haven't started; those running end within `limit` (`basedpl.procs.bounded`)."
     with timing(shared=True), limit.running():
-        futures = [pool.submit(*call) for call in calls]
+        futures = [pool.submit(fn, *args) for args in calls]
         try: return [f.result() for f in futures]
         except BaseException:
             for f in futures: f.cancel()
@@ -500,29 +503,37 @@ def instructions(
     "The instructions that each case retires per unit of `N`, on one thread. Each step evaluates the case at top level and forces its value, as the speed suite's timings do (`timing::time`), through the worker's `steps` request; a case that names `N` runs once per process and makes its own repetition. A build without that request, such as the release's, can't be counted. For each pair of successive values of `N`, the difference between fresh `bpl` processes, divided by the difference in `N`, cancels startup and `setup`. The result is the median of those slopes. The median drops a one-off cost that starts once `N` passes some size, because such a cost falls between only one pair. Unlike timings, instruction counts don't vary with load or code layout, so they show per-call changes of a few percent, and its processes run at once, one for each core. A case that names `N` must make one call per step of `N`, as `⍣` does: a map such as `f¨Nρ0` calls a dfn once on all its cells, so it gives no per-call cost. Given several builds, it gives `ByBuild`, counting each case at the same values of `N` on every build. Each build is resolved once, as the count starts."
     cases = listify(cases)
     setup, prefs = _section_setup(section, setup, prefs)
-    builds = listify(build) or [None]
-    def slope(ns, cs): return statistics.median((c1-c0)/(n1-n0) for n0, n1, c0, c1 in zip(ns, ns[1:], cs, cs[1:]))
-    paths, limit = [resolved(b) for b in builds], Limit.of(timeout)
+    builds, paths = _builds(build)
+    each = _instructions(cases, setup, prefs, paths, counts, runs, Limit.of(timeout), kwargs)
+    return each[0] if len(builds) == 1 else ByBuild(each, builds)
+
+def _instructions(cases, setup, prefs, paths, counts, runs, limit, settings):
+    width = len(counts) if counts else 4
+    def slope(steps, cs): return statistics.median((c1-c0)/(n1-n0) for (n0,c0), (n1,c1) in pairwise(zip(steps, cs)))
+
+    def lowest(build, commands, runs):
+        "Run one batch of processes. For each command take the lowest instruction count from its `runs` repetitions."
+        got = _locked(pool, _retired, [(cmd, build, settings, limit) for cmd in commands for _ in range(runs)], limit)
+        return map(min, chunked(got, runs))
+
+    def calibrated():
+        per, size = [None]*len(cases), 2
+        while todo := [i for i, p in enumerate(per) if p is None]:
+            got = lowest(paths[0], (_command(cases[i], n, setup, prefs) for i in todo for n in (2*size, size)), runs=1)
+            for i, (c1, c0) in zip(todo, chunked(got, 2)):
+                if c1 - c0 > _ROUGH or size >= 10**6: per[i] = max(1, (c1 - c0)/size)
+            size = min(10**6, size*100)
+        # Each value is at least one more than the last, for a case that retires more than `_SPAN` instructions a step, whose warm-up is then a small share of a step.
+        return [list(accumulate((round((_SETTLE + i*_SPAN)/p) for i in range(width)), lambda last, n: max(n, last + 1))) for p in per]
+
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        def lowest(jobs, runs=runs):
-            "The lowest count of `runs` processes for each `(code, n, build)` in `jobs`, from processes that run at once as one batch (`_locked`)."
-            got = _locked(pool, [(_retired, _command(code, n, setup, prefs), build, kwargs, limit) for code, n, build in jobs for _ in range(runs)], limit)
-            return [min(got[i:i+runs]) for i in range(0, len(got), runs)]
-        if counts: ns = [counts]*len(cases)
-        else:
-            per, steps = [None]*len(cases), [2]*len(cases)
-            while todo := [i for i, p in enumerate(per) if p is None]:
-                got = lowest([(cases[i], n, paths[0]) for i in todo for n in (2*steps[i], steps[i])], runs=1)
-                for i, c1, c0 in zip(todo, got[::2], got[1::2]):
-                    if c1 - c0 > _ROUGH or steps[i] >= 10**6: per[i] = max(1, (c1 - c0)/steps[i])
-                    else: steps[i] = min(10**6, steps[i]*100)
-            # Each value is at least one more than the last, for a case that retires more than `_SPAN` instructions a step, whose warm-up is then a small share of a step.
-            ns = [list(accumulate((round((_SETTLE + i*_SPAN)/p) for i in range(4)), lambda last, n: max(n, last + 1))) for p in per]
+        ns = [counts]*len(cases) if counts else calibrated()
+        commands = [_command(code, n, setup, prefs) for code, steps in zip(cases, ns) for n in steps]
         each = []
         for build in paths:
-            cs = iter(lowest([(code, n, build) for code, steps in zip(cases, ns) for n in steps]))
-            each.append(Instructions((case, slope(steps, [next(cs) for _ in steps])) for case, steps in zip(cases, ns)))
-    return each[0] if len(builds) == 1 else ByBuild(each, builds)
+            by_case = chunked(lowest(build, commands, runs), width)
+            each.append(Instructions((case, slope(steps, cs)) for case, steps, cs in zip(cases, ns, by_case)))
+    return each
 
 class FunctionCounts(list):
     "Instructions by function: `(function, count)` rows for one build, largest first, or `(function, before, after)` rows for two, largest change first. The rows of `totals`, in the same form, show above them. One build's rows show each count's share of the first total. `annotated`, where present, follows the rows."
@@ -546,7 +557,7 @@ def _demangle(text, limit):
 
 def _perf_counts(text, callers=0):
     "Count sampled leaf symbols from perf script's IP/symbol call-chain blocks."
-    stacks = (block.strip().split('\n', callers+1) for block in text.split('\n\n') if block.strip())
+    stacks = (block.split('\n', callers+1) for block in map(str.strip, text.split('\n\n')) if block)
     def symbol(frame):
         fields = frame.split(None, 1)
         if len(fields) != 2: raise ValueError(f'unrecognized perf sample: {frame!r}')
@@ -557,22 +568,24 @@ def _perf_counts(text, callers=0):
     return samples, samples.total()
 
 
-def _perf_samples(pid, seconds, limit, directory, callers):
-    "Main-thread self samples from Linux perf, rejecting failed or empty recordings."
-    path = Path(directory)/'perf.data'
-    perf = ['perf', '--buildid-dir', str(Path(directory)/'buildid')]
-    recorded = bounded([*perf, 'record', '-q', '-e', 'cycles:u', '-F', '199', '--call-graph', 'dwarf,16384', '-t', str(pid), '-o', path, '--', 'sleep', str(seconds)], limit.left())
-    if recorded.returncode: raise ValueError(f'perf record failed; check perf_event_paranoid and access to cycles:u:\n{recorded.stdout}{recorded.stderr}')
-    scripted = bounded([*perf, 'script', '-i', path, '-F', 'ip,sym', '--demangle'], limit.left())
-    if scripted.returncode: raise ValueError(f'perf script failed:\n{scripted.stdout}{scripted.stderr}')
-    (Path(directory)/'samples.txt').write_text(scripted.stdout)
-    return _perf_counts(scripted.stdout, callers)
+def _perf(directory, limit, action, *args):
+    p = bounded(['perf', '--buildid-dir', directory/'buildid', action, *args], limit.left())
+    if p.returncode:
+        hint = '; check perf_event_paranoid and access to cycles:u' if action=='record' else ''
+        raise ValueError(f'perf {action} failed{hint}:\n{p.stdout}{p.stderr}')
+    return p.stdout
 
-def _annotated(path, limit):
-    "The hottest sampled function's instructions, each with its share of that function's samples, from `perf annotate` on the recording at `path`, which lists functions hottest first."
-    result = bounded(['perf', '--buildid-dir', str(Path(path).parent/'buildid'), 'annotate', '-i', path, '--stdio', '--no-source'], limit.left())
-    if result.returncode: raise ValueError(f'perf annotate failed:\n{result.stdout}{result.stderr}')
-    return _demangle(result.stdout.split('\n Percent |')[0], limit)
+def _record(pid, seconds, directory, limit):
+    "Record the worker's main thread with Linux perf and DWARF call chains or macOS sample."
+    if sys.platform == 'linux':
+        _perf(directory, limit, 'record', '-q', '-e', 'cycles:u', '-F', '199', '--call-graph', 'dwarf,16384',
+              '-t', str(pid), '-o', directory/'perf.data', '--', 'sleep', str(seconds))
+    else:
+        try: p = bounded(['sample', str(pid), str(seconds), '-file', directory/'sample.txt'], limit.left())
+        except TimeoutError as e:
+            e.add_note('Check Developer Tools authorization.')
+            raise
+        if p.returncode: raise ValueError(p.stdout + p.stderr)
 
 def _profile_ready(p, limit, errors, printed):
     with selectors.DefaultSelector() as waiting:
@@ -584,18 +597,20 @@ def _profile_ready(p, limit, errors, printed):
     if not _counted_reply(printed.partition(b'\n')[0]).get('ready'): raise ValueError('profiling needs an updated worker that signals readiness')
 
 @contextmanager
-def _profiled(command, bpl, limit, settings, out):
-    "Yield a worker's pid and artifact directory between its warm-up and shutdown."
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary) if out is None else Path(out).expanduser().absolute()
-        if out is not None: directory.mkdir(parents=True)
+def _profiled(command, bpl, seconds, limit, settings, out):
+    "Stop the worker after recording. Keep its files and JIT map until symbolization finishes."
+    with ExitStack() as files:
+        if out is None: directory = Path(files.enter_context(tempfile.TemporaryDirectory()))
+        else:
+            directory = Path(out).expanduser().absolute()
+            directory.mkdir(parents=True)
         env = environment(**settings)
         if sys.platform == 'linux':
             (directory/'buildid').mkdir()
             env['PERF_BUILDID_DIR'] = str(directory/'buildid')
         args, requests = command
         errors = directory/'stderr.txt'
-        with errors.open('w') as stderr, subprocess.Popen([resolved(bpl), *args],
+        with errors.open('w') as stderr, subprocess.Popen([bpl, *args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, env=env) as p:
             printed = bytearray()
             try:
@@ -605,7 +620,7 @@ def _profiled(command, bpl, limit, settings, out):
                 p.stdin.write(requests.encode())
                 p.stdin.close()
                 _profile_ready(p, limit, errors, printed)
-                yield p.pid, directory
+                _record(p.pid, seconds, directory, limit)
                 if p.poll() is not None:
                     printed += p.stdout.read()
                     if final := printed.partition(b'\n')[2]: _counted_reply(final)
@@ -613,25 +628,24 @@ def _profiled(command, bpl, limit, settings, out):
             finally:
                 p.kill()
                 p.wait()
-                (directory/'stdout.txt').write_bytes(printed)
+                if out is not None: (directory/'stdout.txt').write_bytes(printed)
                 if sys.platform == 'linux':
                     perf_map = Path(f'/tmp/perf-{p.pid}.map')
-                    if out is None: perf_map.unlink(missing_ok=True)
+                    if out is None: files.callback(perf_map.unlink, missing_ok=True)
                     elif perf_map.exists(): shutil.copy2(perf_map, directory/perf_map.name)
+        yield directory
 
-def _self_samples(command, bpl, seconds, limit, settings, callers, annotate, out):
-    "Sample a fresh worker's main thread, then stop it. macOS uses sample; Linux uses perf with DWARF call chains."
-    with _profiled(command, bpl, limit, settings, out) as (pid, directory):
-        if sys.platform == 'linux':
-            selfs, total = _perf_samples(pid, seconds, limit, directory, callers)
-        else:
-            report = directory/'sample.txt'
-            try: s = subprocess.run(['sample', str(pid), str(seconds), '-file', report], capture_output=True, text=True, timeout=limit.left())
-            except subprocess.TimeoutExpired: raise TimeoutError("sample did not finish before the call's deadline; check Developer Tools authorization") from None
-            if s.returncode: raise ValueError(s.stdout + s.stderr)
-            lines = report.read_text().splitlines()
-            selfs, total = _sample_counts(lines, callers)
-        annotated = _annotated(directory/'perf.data', limit) if annotate else None
+def _self_samples(directory, limit, callers, annotate, save):
+    "Read the worker's main-thread samples from macOS sample or Linux perf. With `annotate`, include the hottest function and each instruction's share of its samples."
+    annotated = None
+    if sys.platform == 'linux':
+        samples = _perf(directory, limit, 'script', '-i', directory/'perf.data', '-F', 'ip,sym', '--demangle')
+        if save: (directory/'samples.txt').write_text(samples)
+        selfs, total = _perf_counts(samples, callers)
+        if annotate:
+            listing = _perf(directory, limit, 'annotate', '-i', directory/'perf.data', '--stdio', '--no-source')
+            annotated = _demangle(listing.split('\n Percent |')[0], limit)
+    else: selfs, total = _sample_counts((directory/'sample.txt').read_text().splitlines(), callers)
     named = defaultdict(int)
     for name, n in zip(_demangle('\n'.join(selfs), limit).splitlines(), selfs.values()): named[name] += n
     return named, total, annotated
@@ -655,16 +669,18 @@ def _sample_counts(lines, callers):
     if not selfs or total <= 0: raise ValueError('sample returned no symbolized main-thread samples')
     return selfs, total
 
-def _estimates(case, setup, prefs, build, seconds, limit, settings, counts, runs, callers, annotate=False, out=None):
-    "Each function's estimated instructions per step of `N` for `case` on `build`, and the build's instructions per step, as `profile` describes, under the settings that `worker.environment` takes."
+def _estimates(case, setup, prefs, builds, seconds, limit, settings, counts, runs, callers, annotate=False, out=None):
+    "Each build's per-function estimates, total instructions per step and optional annotated listing."
     if callers < 0: raise ValueError('callers must be nonnegative')
     if sys.platform not in ('darwin', 'linux'): raise ValueError(f'no sampling profiler on {sys.platform}')
     if annotate and sys.platform != 'linux': raise ValueError('annotate needs Linux perf')
-    bpl = resolved(build)
-    [(_, per_step)] = instructions(case, setup, prefs=prefs, build=bpl, counts=counts, runs=runs, timeout=limit, **settings)
-    command = _command(case, max(1, round(1e8/per_step)), setup, prefs, forever=True)
-    with timing(shared=True), limit.running(): samples, total, annotated = _self_samples(command, bpl, seconds, limit, settings, callers, annotate, out)
-    return {f: per_step*n/total for f, n in samples.items()}, per_step, annotated
+    _, paths = _builds(builds)
+    totals = _instructions([case], setup, prefs, paths, counts, runs, limit, settings)
+    for bpl, [(_, per_step)] in zip(paths, totals):
+        command = _command(case, max(1, round(_ROUGH/per_step)), setup, prefs, forever=True)
+        with timing(shared=True), limit.running(), _profiled(command, bpl, seconds, limit, settings, out) as directory:
+            samples, total, annotated = _self_samples(directory, limit, callers, annotate, out is not None)
+        yield {f: per_step*n/total for f, n in samples.items()}, per_step, annotated
 
 @delegates(environment)
 def profile(
@@ -688,7 +704,7 @@ def profile(
     `out` retains the recording and symbolized IPs, command/build path, build-ID cache and worker stderr. Set `BASEDPL_JIT_DISASM=1` to retain generated code in stderr. Linux also keeps `/tmp/perf-PID.map`, where perf looks for JIT symbols regardless of `--symfs`. Restore the archived map there with `cp -n OUT/perf-PID.map /tmp/` if absent. Read the recording after worker exit with `perf --buildid-dir OUT/buildid script -i OUT/perf.data -F ip,sym --demangle`.
     """
     setup, prefs = _section_setup(section, setup, prefs)
-    estimates, total, annotated = _estimates(case, setup, prefs, build, seconds, Limit.of(timeout), kwargs, counts, runs, callers, annotate, out)
+    [(estimates, total, annotated)] = _estimates(case, setup, prefs, [build], seconds, Limit.of(timeout), kwargs, counts, runs, callers, annotate, out)
     return FunctionCounts(sorted(estimates.items(), key=lambda r: -r[1])[:rows], [('total', total)], annotated)
 
 @delegates(environment)
@@ -710,7 +726,7 @@ def profile_diff(
     "Where `case`'s instructions per step of `N` moved between two builds, by function, from `profile`'s estimates for each build. A function that only one build calls out of line, such as one that stopped being inlined, appears in that build alone. Both workers need the profiling request; use `time_cases` to compare older builds."
     setup, prefs = _section_setup(section, setup, prefs)
     limit = Limit.of(timeout)
-    (before, tb, _), (after, ta, _) = (_estimates(case, setup, prefs, b, seconds, limit, kwargs, counts, runs, callers) for b in (base, build))
+    (before, tb, _), (after, ta, _) = _estimates(case, setup, prefs, (base, build), seconds, limit, kwargs, counts, runs, callers)
     fs = sorted(before.keys() | after.keys(), key=lambda f: -abs(after.get(f, 0) - before.get(f, 0)))
     return FunctionCounts([(f, before.get(f, 0), after.get(f, 0)) for f in fs[:rows]], [('total', tb, ta)])
 
@@ -948,7 +964,9 @@ def _node():
     "The Node binary for basedpl's browser and editor tests, of the major version that `.node-version` names for CI: `node` on `PATH` where it has that version or where there's no `.node-version`, else Homebrew's `node@N`. Raises `ValueError` where neither runs."
     pin = _ROOT/'.node-version'
     want = pin.read_text().strip().lstrip('v').split('.')[0] if pin.exists() else None
-    for node in ['node', *([f'/opt/homebrew/opt/node@{want}/bin/node', f'/usr/local/opt/node@{want}/bin/node'] if want else [])]:
+    candidates = ['node']
+    if want: candidates.extend(f'{prefix}/opt/node@{want}/bin/node' for prefix in ('/opt/homebrew', '/usr/local'))
+    for node in candidates:
         try: ran = subprocess.run([node, '--version'], capture_output=True, text=True)
         except FileNotFoundError: continue
         if not ran.returncode and want in (None, ran.stdout.lstrip('v').split('.')[0]): return node
@@ -957,6 +975,8 @@ def _node():
 def _wasm_env(wasm):
     "The environment in which `tests/wasm-pkg.mjs` loads the browser build that `cargo wasm --out` wrote to `wasm`."
     return os.environ | dict(BASEDPL_WASM=str(Path(wasm).expanduser()))
+
+def _speed_files(): return [dict(name=p.name, text=p.read_text()) for p in sorted(_SPEED.glob('*.bpl'))]
 
 @delegates(environment)
 def speed_costs(
@@ -969,7 +989,7 @@ def speed_costs(
     **kwargs
 ):
     "Time the BPL speed records, with their budgets, through the shared native/browser runner."
-    files = [dict(name=p.name, text=p.read_text()) for p in sorted(_SPEED.glob('*.bpl'))] if speed is None else [dict(name='<input>', text=speed)]
+    files = _speed_files() if speed is None else [dict(name='<input>', text=speed)]
     cases, limit = listify(cases) or None, Limit.of(timeout)
     if wasm is None:
         rows = _timing_request(build, limit, kwargs, costs=dict(files=files, cases=cases, prefs=prefs))['costs']
@@ -1230,14 +1250,16 @@ def wasm_test(
 ):
     "Run browser correctness or every speed selector batch under Node, printing and flushing each completed report (no return value). Explicit `BASEDPL_SPEED_BATCH` selects one batch. Each batch gets `timeout` while holding the timing lock (exclusive for speed, shared for correctness); a supplied `Limit` shares its budget. Nonzero exits are collected before raising; timeout and cancellation propagate immediately. Completed reports survive a later failure or termination in the caller's log."
     test = _SPEED.with_name('wasm-speed.mjs' if speed else 'wasm.mjs')
-    batches = _speed_batches([dict(name=p.name, text=p.read_text()) for p in sorted(_SPEED.glob('*.bpl'))]) if speed and 'BASEDPL_SPEED_BATCH' not in os.environ else [None]
+    batches = _speed_batches(_speed_files()) if speed and 'BASEDPL_SPEED_BATCH' not in os.environ else [None]
+    cmd = [_node(), *(['--no-liftoff'] if speed else []), '--test', str(test)]
+    env = _wasm_env(wasm)
+    if speed: env['BASEDPL_COSTS'] = '1'
     failed = False
     for batch in batches:
-        env = _wasm_env(wasm) | (dict(BASEDPL_COSTS='1') if speed else {})
         if batch is not None: env['BASEDPL_SPEED_BATCH'] = json.dumps(batch)
         limit = Limit.of(timeout)
         with timing(shared=not speed), limit.running():
-            p = bounded([_node(), *(['--no-liftoff'] if speed else []), '--test', str(test)], limit.left(), cwd=_ROOT, env=env)
+            p = bounded(cmd, limit.left(), cwd=_ROOT, env=env)
         print(p.stdout + p.stderr, end='', flush=True)
         failed |= p.returncode != 0
     if failed: raise ValueError('WASM tests failed; see the completed batch reports above')
@@ -1260,18 +1282,21 @@ def wasm_stack(
         if p.returncode: raise ValueError(p.stderr)
         return json.loads(p.stdout)
     with timing(shared=True), limit.running(): full = depths(most)
+    if full is None: raise ValueError(f'The browser build failed to load with {most} KB of worker stack')
     if short := [name for name, (n, reached, *_) in full.items() if reached != n]: raise ValueError(f'With {most} KB of stack, {", ".join(short)} fall short of their depths')
-    jobs = [(name, d) for name, (n, *_) in full.items() for d in (n//2, n)]
     # Each bisection searches for the least worker stack at which its shape reaches its depth, from the 192 KB that Node keeps in reserve.
-    bounds = {job: (192, most) for job in jobs}
+    bounds = {(name, d): (192, most) for name, (n, *_) in full.items() for d in (n//2, n)}
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        while trials := {job: (lo+hi)//2 for job, (lo, hi) in bounds.items() if hi - lo > 1}:
-            for (job, mid), got in zip(trials.items(), _locked(pool, [(depths, mid, *job) for job, mid in trials.items()], limit)):
-                lo, hi = bounds[job]
-                bounds[job] = (lo, mid) if got and got[job[0]][1] == job[1] else (mid, hi)
-    kb = {job: hi for job, (lo, hi) in bounds.items()}
-    per = {name: (kb[name, n] - kb[name, n//2])/(n - n//2) for name, (n, *_) in full.items()}
-    return StackUse((name, per[name], kb[name, n] - per[name]*n) for name, (n, *_) in full.items())
+        while trials := [((lo+hi)//2, name, n) for (name, n), (lo, hi) in bounds.items() if hi-lo > 1]:
+            for (mid, name, n), got in zip(trials, _locked(pool, depths, trials, limit)):
+                lo, hi = bounds[name, n]
+                bounds[name, n] = (lo, mid) if got and got[name][1] == n else (mid, hi)
+    result = StackUse()
+    for name, (n, *_) in full.items():
+        full_kb, half_kb = bounds[name, n][1], bounds[name, n//2][1]
+        per = (full_kb-half_kb)/(n-n//2)
+        result.append((name, per, full_kb-per*n))
+    return result
 
 def _timed_build(name, cmd, env):
     "The seconds that the build `cmd` takes in basedpl's root with `env` added. A failed build raises `ValueError` with its output."
@@ -1313,17 +1338,15 @@ def update_budgets(
     available = _BUDGETS if is_bpl else _BUDGETS[:2]
     if builds and (unknown := set(builds) - set(available)): raise ValueError(f'{name or "input"} has no budget column {", ".join(sorted(unknown))}')
     columns = [(i, b) for i, b in enumerate(available) if builds is None or b in builds]
-    changes, edits = Budgets(), []
-    for row in _footers(text, is_bpl, name):
-        if (cost := expected.get((row.section, row.label))) is None: continue
+    changes = Budgets()
+    def update(row, cost):
         if len(row.budgets) != len(available):
             raise ValueError(f'{row.section} {row.label}: expected {len(available)} budget columns, use - for no budget')
         new = _budget(row.section, cost, estimate)
         for i, build in columns:
             if row.budgets[i] != new: changes.append((row.section, row.label, build, row.budgets[i], new))
             row.budgets[i] = new
-        edits.append(_edit(row, is_bpl))
-    return replace_spans(text.encode(), edits).decode(), changes
+    return _update_footers(text, is_bpl, name, expected, update), changes
 
 def _update_files(path, update, values, **kwargs):
     path = Path(path).expanduser()
@@ -1344,9 +1367,14 @@ def set_budgets(
 
 _Footer = namedtuple('_Footer', 'section label budgets counts span')
 
-def _footers(text, is_bpl, name):
-    return [_Footer(section, label, budgets, {(m, col): v for m, col, v in counts}, span)
-        for section, _, label, budgets, counts, span in _budget_lines(text, name if is_bpl else None)]
+def _update_footers(text, is_bpl, name, values, update):
+    edits = []
+    for section, _, label, budgets, counts, span in _budget_lines(text, name if is_bpl else None):
+        if (value := values.get((section, label))) is None: continue
+        row = _Footer(section, label, budgets, {(m, col): v for m, col, v in counts}, span)
+        update(row, value)
+        edits.append(_edit(row, is_bpl))
+    return replace_spans(text.encode(), edits).decode()
 
 def _edit(row, is_bpl):
     "Write each measure in its original order, with its counts in platform order."
@@ -1360,9 +1388,10 @@ class CountChanges(list):
     def __repr__(self): return '\n'.join(f'{_or_dash(old, ",.3f"):>14} -> {new:<14,.3f} {m:12}  {s} {c}' for s, c, m, old, new in self)
 
 def logged_counts(
-    log, # What a speed test prints with `<NAME>_COSTS` set, or the path of a file that holds it, as a `Path` or a one-line str
+    log, # Counts from `logged_counts`, what a speed test prints with `<NAME>_COSTS` set, or the path of a file that holds it, as a `Path` or a one-line str
 )->dict:
     "Each case's counts for each item that `log` gives, keyed by its section and label, as `{measure: count}`: from the count tests' lines (`basedpl_testkit::timing::Counted::line`) and from cost lines that end in counts (`rustymath_timing::line`). A case that the log counts more than once gives its last counts."
+    if isinstance(log, dict): return log
     return {key: {k: float(v) for k, v in re.findall(r'(\w+) ([\d.]+)', m['counts'])}
         for key,m in _log_rows(_read_log(log), counts=True) if m['counts']}
 
@@ -1376,15 +1405,12 @@ def update_counts(
     "Return `(updated_text, changes)` with each case's counts from `log` written into its `platform` column."
     platform = platform or _platform()
     if platform not in _BUDGETS[:2]: raise ValueError(f'counts have no column {platform}')
-    counted = log if isinstance(log, dict) else logged_counts(log)
-    changes, edits = CountChanges(), []
-    for row in _footers(text, is_bpl, name):
-        if (new := counted.get((row.section, row.label))) is None: continue
+    changes = CountChanges()
+    def update(row, new):
         for m, v in new.items():
             if (old := row.counts.get((m, platform))) != v: changes.append((row.section, row.label, m, old, v))
             row.counts[m, platform] = v
-        edits.append(_edit(row, is_bpl))
-    return replace_spans(text.encode(), edits).decode(), changes
+    return _update_footers(text, is_bpl, name, logged_counts(log), update), changes
 
 def set_counts(
     log, # Counts from `logged_counts`, speed-test output (including nextest), or the path of its log
@@ -1392,8 +1418,7 @@ def set_counts(
     platform:str=None, # The column to write: 'macos' or 'linux'; None: this machine's (`_platform`)
 )->CountChanges:
     "Write each case's counts that `log` gives (`logged_counts`) into its footer's `platform` column, leaving its time budgets and its other columns unchanged; return the changed counts. A footer's counts are measurements: the speed tests apply the margin (`rustymath_timing::Count::over`)."
-    counted = log if isinstance(log, dict) else logged_counts(log)
-    return CountChanges(_update_files(path, update_counts, counted, platform=platform))
+    return CountChanges(_update_files(path, update_counts, logged_counts(log), platform=platform))
 
 def _speed_batches(files, size=16):
     "Partition timed cases (`testkit::timing::timed`: a non-dash budget in any column) by file and code, keeping repeated code in different sections together for browser selectors."
@@ -1418,6 +1443,13 @@ class _Step:
     env: dict = field(default_factory=dict)
     timeout: float | None = 1800
     timing: bool = False
+
+    def launch(self, logs, owner):
+        slug = re.sub(r'\W+', '-', self.name).strip('-')
+        with (logs/f'{slug}.log').open('w') as f:
+            p = subprocess.Popen(self.cmd, cwd=self.cwd, env=os.environ | self.env | {JOB_ENV: '1'},
+                                 stdout=f, stderr=subprocess.STDOUT, start_new_session=owner)
+        return p, f.name, time.monotonic(), self.timeout
 
 def _cargo_test(cargo_profile, *args, profile='default'):
     "The `cargo nextest run` command using `.config/nextest.toml`'s execution budget."
@@ -1470,33 +1502,25 @@ def _run(steps, logs, jobs, keep_going):
     rows, running, pending = {}, {}, list(steps)
     owner = not os.environ.get(JOB_ENV)
     def end(name, status):
-        p, f, start, _ = running.pop(name)
+        p, log, start, _ = running.pop(name)
         if owner: kill_group(p)
         elif p.poll() is None:
             p.kill()
             p.wait()
-        f.close()
-        rows[name] = (name, status, time.monotonic()-start, f.name)
-    def launch(s):
-        slug = re.sub(r'\W+', '-', s.name).strip('-')
-        f = open(logs/f'{slug}.log', 'w')
-        try: p = subprocess.Popen(s.cmd, cwd=s.cwd, env=os.environ | s.env | {JOB_ENV: '1'}, stdout=f, stderr=subprocess.STDOUT, start_new_session=owner)
-        except BaseException:
-            f.close()
-            raise
-        running[s.name] = (p, f, time.monotonic(), s)
+        rows[name] = (name, status, time.monotonic()-start, log)
     try:
         while pending or running:
-            for name, (p, _, start, s) in list(running.items()):
+            for name, (p, _, start, timeout) in list(running.items()):
                 if p.poll() is not None: end(name, 'failed' if p.returncode else 'ok')
-                elif s.timeout is not None and time.monotonic()-start > s.timeout: end(name, 'timed out')
-            failed = [r for r in rows.values() if r[1] != 'ok']
-            if failed and not owner: raise RuntimeError(f'{failed[0][0]} {failed[0][1]}; stopping the containing job')
+                elif timeout is not None and time.monotonic()-start > timeout: end(name, 'timed out')
+            failed = next((r for r in rows.values() if r[1] != 'ok'), None)
+            if failed and not owner: raise RuntimeError(f'{failed[0]} {failed[1]}; stopping the containing job')
             if failed and not keep_going: break
-            ready = [s for s in pending if all(a in rows and rows[a][1] == 'ok' for a in s.after)]
+            passed = {name for name, status, *_ in rows.values() if status == 'ok'}
+            ready = [s for s in pending if passed.issuperset(s.after)]
             for s in [s for s in ready if not s.timing] or ready[:1]:
                 if (s.timing and running) or (jobs and len(running) >= jobs): break
-                launch(s)
+                running[s.name] = s.launch(logs, owner)
                 pending.remove(s)
             if not running: break
             time.sleep(0.5)
@@ -1535,8 +1559,10 @@ def prerelease(
     rows += cleaned
     result = Prerelease(rows, notes)
     if bad := [r for r in rows if r[1] != 'ok']:
-        name, _, _, log = next((r for r in bad if r[3]), bad[0])
-        raise ValueError(f'\n{result!r}' + (f'\n\nThe end of the log of {name}, {log}:\n' + '\n'.join(Path(log).read_text().splitlines()[-40:]) if log else ''))
+        name, _, _, log = next((r for r in bad if r[1] in ('failed', 'timed out')), bad[0])
+        if not log: raise ValueError(f'\n{result!r}')
+        tail = '\n'.join(Path(log).read_text().splitlines()[-40:])
+        raise ValueError(f'\n{result!r}\n\nThe end of the log of {name}, {log}:\n{tail}')
     return result
 
 _COMMANDS = 'check_file check_page reference_summary time_cases instructions profile profile_diff call_profile disasm jit_disasm speed_costs thread_scaling cargo_costs pytest_costs run_pytest run_nbtest regenerate compare_costs explain_diff wasm_test wasm_stack target_builds prerelease'.split()

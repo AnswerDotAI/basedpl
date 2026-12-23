@@ -122,8 +122,8 @@ impl Axis {
         (self.lo, self.hi) = (lo - pad, hi + pad);
     }
 
-    /// Tick positions and labels. `count` is the default number of ticks.
-    fn ticks(&self, count: f64) -> Result<Vec<(f64, String)>, Error> {
+    /// Tick positions and labels for an axis of `pixels`, which by default come about `apart` pixels apart.
+    fn ticks(&self, pixels: u32, apart: f64) -> Result<Vec<(f64, String)>, Error> {
         let ticks = match &self.ticks {
             Some(t) if t.keys(0).is_some() => keyed::pairs(t).described("invalid •plot ticks")?.into_iter()
                 .map(|(name, v)| Ok((self.map(real(&v)?)?, name.to_string()))).collect::<Result<Vec<_>, Error>>()?,
@@ -136,7 +136,7 @@ impl Axis {
                     .collect()
             }
             given => {
-                let count = given.as_ref().map_or(Ok(count), |c| real(c))?;
+                let count = given.as_ref().map_or(Ok((pixels as f64 / apart).max(2.)), |c| real(c))?;
                 let raw = (self.hi - self.lo) / count.max(1.);
                 let magnitude = 10f64.powf(raw.log10().floor());
                 let step = [1., 2., 5., 10.].into_iter().map(|m| m * magnitude).find(|&s| s >= raw).unwrap_or(raw);
@@ -201,9 +201,10 @@ struct Series { name: Option<String>, raw: Vec<f64>, y: Vec<f64>, mark: Mark, co
 #[derive(Clone)]
 enum Legend { Box(SeriesLabelPosition), End }
 
+/// `gap` is the smallest distance between x values, which sets the width of bars and cells.
 struct Chart {
-    title: String, x: Axis, y: Axis, xs: Vec<f64>, series: Vec<Series>, flip: bool, grid: bool, legend: Option<Legend>, border: bool, legend_title: String,
-    colorbar: Option<Axis>, palette: Box<dyn ColorMap<RGBColor, f64>>
+    title: String, x: Axis, y: Axis, xs: Vec<f64>, gap: f64, series: Vec<Series>, flip: bool, grid: bool, legend: Option<Legend>, border: bool,
+    legend_title: String, colorbar: Option<Axis>, palette: Box<dyn ColorMap<RGBColor, f64>>
 }
 
 impl Chart {
@@ -248,15 +249,16 @@ impl Chart {
             s.y = if cells { vec![r as f64; s.raw.len()] } else { s.raw.iter().map(|&v| y.map(v)).collect::<Result<_, _>>()? };
         }
         let xs = data.x.iter().map(|&v| x.map(v)).collect::<Result<Vec<_>, _>>()?;
+        let gap = spacing(&xs);
         let flip = opts.boolean("flip", false)?;
         if cells {
             // Cells fill their positions exactly, and rows run down the plot, as a matrix prints.
-            x.fit(xs.iter(), false, 0., spacing(&xs) / 2.);
+            x.fit(xs.iter(), false, 0., gap / 2.);
             y.fit(series.iter().filter_map(|s| s.y.first()), false, 0., 0.5);
             (x.reverse, y.reverse) = (flip, !flip);
         } else {
             let bars = series.iter().any(|s| s.mark == Mark::Bar);
-            x.fit(xs.iter(), false, 0.05, if bars { spacing(&xs) / 2. } else { 0. });
+            x.fit(xs.iter(), false, 0.05, if bars { gap / 2. } else { 0. });
             let labelled = series.iter().any(|s| s.labels.is_some());
             y.fit(series.iter().flat_map(|s| &s.y), bars, if labelled { 0.12 } else { 0.05 }, 0.);
         }
@@ -271,7 +273,7 @@ impl Chart {
         };
         Ok(Self { title: opts.text("title", Some(""))?, flip, grid: opts.boolean("grid", !cells)?,
             legend: position.filter(|_| !cells && series.iter().any(|s| s.name.is_some())), border: legend.boolean("border", true)?,
-            legend_title: data.legend_title, colorbar: (opts.boolean("colorbar", false)? && shaded).then_some(scale), palette, x, y, xs, series })
+            legend_title: data.legend_title, colorbar: (opts.boolean("colorbar", false)? && shaded).then_some(scale), palette, x, y, xs, gap, series })
     }
 
     /// The horizontal and vertical axes.
@@ -281,13 +283,13 @@ impl Chart {
         let area = titled(area, &self.title)?;
         let (h, v) = if self.flip { (&self.y, &self.x) } else { (&self.x, &self.y) };
         let (width, height) = area.dim_in_pixel();
-        let (h_ticks, v_ticks) = (h.ticks((width as f64 / 100.).max(2.))?, v.ticks((height as f64 / 60.).max(2.))?);
+        let (h_ticks, v_ticks) = (h.ticks(width, 100.)?, v.ticks(height, 60.)?);
         let font = ("sans-serif", 12).into_font();
         let size = |text: &str| font.box_size(text).map_or((0, 0), |(w, h)| (w as i32, h as i32));
         let boxed = match &self.legend { Some(Legend::Box(position)) => Some(position.clone()), _ => None };
         let end = matches!(self.legend, Some(Legend::End));
         let right = if end { self.series.iter().filter_map(|s| s.name.as_deref()).map(|n| size(n).0 + 18).max().unwrap_or(10) } else { 10 };
-        let bar_ticks = self.colorbar.as_ref().map(|s| s.ticks((height as f64 / 60.).max(2.))).transpose()?;
+        let bar_ticks = self.colorbar.as_ref().map(|s| s.ticks(height, 60.)).transpose()?;
         let bar = bar_ticks.as_ref().map_or(0, |t| 32 + t.iter().map(|(_, l)| size(l).0).max().unwrap_or(0));
         let mut chart = drawn(
             ChartBuilder::on(&area).margin(10).margin_right(right + bar).x_label_area_size(if h.inner { 0 } else { 40 })
@@ -306,7 +308,7 @@ impl Chart {
         }
         let at = |x: f64, y: f64| if self.flip { (y, x) } else { (x, y) };
         let bars = self.series.iter().filter(|s| s.mark == Mark::Bar).count();
-        let slot = 0.8 * spacing(&self.xs) / bars.max(1) as f64;
+        let slot = 0.8 * self.gap / bars.max(1) as f64;
         let base = if self.y.log { self.y.lo } else { 0. };
         let mut bar = 0;
         let (mut labels, mut ends) = (Vec::new(), Vec::new());
@@ -335,7 +337,7 @@ impl Chart {
                 }
                 Mark::Cell => {
                     // One rectangle per run of neighbouring cells with the same colour keeps large matrices to fewer SVG elements.
-                    let (w, row) = (spacing(&self.xs), s.y.first().copied().unwrap_or(0.));
+                    let (w, row) = (self.gap, s.y.first().copied().unwrap_or(0.));
                     let cells: Vec<usize> = (0..self.xs.len()).collect();
                     let runs = cells.chunk_by(|&a, &b| s.colors[a] == s.colors[b] && self.xs[b] - self.xs[a] == w);
                     drawn(chart.draw_series(runs.map(|run| {

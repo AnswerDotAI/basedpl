@@ -1,7 +1,7 @@
 use crate::cancel::check;
 use crate::{Described, Error, Number, Span, Value, array::generated_len, data::{Columns, text as string}, keyed, number::Numeric};
 use rustymath::{buffer::DType, error::Kind};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 enum Fill { Number(Number), Text(String) }
 
@@ -75,7 +75,7 @@ impl Options {
     }
 
     fn number(&self, field: &str) -> Option<Number> {
-        let mut field = field.to_owned();
+        let mut field = Cow::Borrowed(field);
         if let Some(sep) = self.thousands {
             if field.contains(sep) {
                 let integer_end = field.find([self.decimal, 'e', 'E']).unwrap_or(field.len());
@@ -83,12 +83,12 @@ impl Options {
                 let groups: Vec<_> = integer.split(sep).collect();
                 if groups[0].is_empty() || groups[0].len() > 3 || groups.iter().any(|s| !s.bytes().all(|b| b.is_ascii_digit()))
                     || groups[1..].iter().any(|s| s.len() != 3) || field[integer_end..].contains(sep) { return None; }
-                field = field.replace(sep, "");
+                field = Cow::Owned(field.replace(sep, ""));
             }
         }
         if self.decimal != '.' {
             if field.contains('.') { return None; }
-            field = field.replace(self.decimal, ".");
+            field = Cow::Owned(field.replace(self.decimal, "."));
         }
         let digits = field.trim_start_matches(['+', '-']);
         if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) { return Number::decimal(&field).map(|n| Number::data_integer(n, self.width)); }
@@ -115,27 +115,28 @@ fn import(source: &str, opts: &Options) -> Result<Value, Error> {
     builder.has_headers(false).delimiter(opts.separator).quoting(opts.quote.is_some()).quote(opts.quote.unwrap_or(b'"')).escape(opts.escape)
         .double_quote(opts.double_quote).trim(if opts.trim { csv::Trim::All } else { csv::Trim::None });
     let mut reader = builder.from_reader(source.as_bytes());
-    let mut headers = None;
-    let mut columns: Vec<Vec<String>> = Vec::new();
-    for (row, record) in reader.records().enumerate() {
+    // Each record's fields one after another, and where each field starts. Every record has as many fields as the first.
+    let (mut fields, mut starts, mut count, mut record) = (String::new(), vec![0], 0, csv::StringRecord::new());
+    while reader.read_record(&mut record).map_err(|e| Error::new(Kind::Length, format!("CSV {e}")))? {
         check()?;
-        let record = record.map_err(|e| Error::new(Kind::Length, format!("CSV {e}")))?;
-        if row == 0 {
-            columns = vec![Vec::new(); record.len()];
-            if header { headers = Some(record.iter().map(Arc::<str>::from).collect::<Vec<_>>()); continue; }
+        count = record.len();
+        for field in &record {
+            fields.push_str(field);
+            starts.push(fields.len());
         }
-        generated_len(&[columns[0].len() + 1, columns.len()])?;
-        for (column, s) in columns.iter_mut().zip(record.iter()) { column.push(s.to_owned()); }
     }
-    let names: Vec<_> = (0..columns.len()).map(|j| headers.as_ref().map(|h| &*h[j])).collect();
+    let rows = generated_len(&[starts.len() - 1])?.checked_div(count).unwrap_or(0);
+    let field = |row: usize, j: usize| &fields[starts[row * count + j]..starts[row * count + j + 1]];
+    let names: Vec<_> = (0..count).map(|j| header.then(|| field(0, j))).collect();
     let types = opts.columns("types", &names)?;
     let fills = opts.columns("fills", &names)?;
-    let mut result = Vec::with_capacity(columns.len());
-    for (j, ((cells, typed), specified)) in columns.into_iter().zip(types).zip(fills).enumerate() {
+    let mut result = Vec::with_capacity(count);
+    for (j, (typed, specified)) in types.into_iter().zip(fills).enumerate() {
         check()?;
-        let name = headers.as_ref().map_or_else(|| (j + 1).to_string(), |h| h[j].to_string());
+        let cells: Vec<&str> = (usize::from(header)..rows).map(|i| field(i, j)).collect();
+        let name = names[j].map_or_else(|| (j + 1).to_string(), str::to_string);
         let text = typed.as_ref().is_some_and(|t| keyed::name(t).is_some());
-        let absent: Vec<bool> = cells.iter().map(|s| missing.contains(s)).collect();
+        let absent: Vec<bool> = cells.iter().map(|s| missing.iter().any(|m| m == s)).collect();
         let parsed: Vec<_> = cells.iter().zip(&absent).map(|(s, &a)| if text || a { None } else { opts.number(s) }).collect();
         let is_numeric = !text && (typed.is_some() || (parsed.iter().any(Option::is_some) && parsed.iter().zip(&absent).all(|(n, &a)| n.is_some() || a)));
         let integer = opts.ifill.is_some() && specified.is_none() && typed.as_ref().map_or_else(
@@ -146,13 +147,10 @@ fn import(source: &str, opts: &Options) -> Result<Value, Error> {
             let fill = match fill {
                 Some(Fill::Number(n)) => n, None => default_fill.clone(), _ => return Err(Error::domain(format!("CSV column {name:?} needs a numeric fill")))
             };
-            let mut numbers = Vec::with_capacity(cells.len());
-            for (i, (s, n)) in cells.iter().zip(parsed).enumerate() {
-                numbers.push(Value::Number(match n {
-                    Some(n) => n, None if absent[i] => fill.clone(),
-                    None => return Err(Error::domain(format!("CSV row {}, column {}: invalid number {s:?}", i + 1 + usize::from(header), j + 1)))
-                }));
-            }
+            let numbers = parsed.into_iter().zip(&cells).enumerate().map(|(i, (n, s))| match n {
+                Some(n) => Ok(Value::Number(n)), None if absent[i] => Ok(Value::Number(fill.clone())),
+                None => Err(Error::domain(format!("CSV row {}, column {}: invalid number {s:?}", i + 1 + usize::from(header), j + 1)))
+            }).collect::<Result<Vec<_>, _>>()?;
             crate::data::typed_column(
                 "•csv", &name, crate::data::imported(vec![cells.len()], numbers, |i| absent[i], Value::integer(0)).described("invalid CSV column")?,
                 typed.as_ref(), absent.contains(&true))?
@@ -166,9 +164,8 @@ fn import(source: &str, opts: &Options) -> Result<Value, Error> {
         };
         result.push(column);
     }
-    match headers {
-        Some(names) => keyed::vector(names, result), None => Value::from_parts(vec![result.len()], result, keyed::text(""))
-    }.described("CSV headers must be unique")
+    if !header || count == 0 { return Value::from_parts(vec![count], result, keyed::text("")).described("invalid CSV table"); }
+    keyed::vector(names.into_iter().flatten().map(Arc::from).collect(), result).described("CSV headers must be unique")
 }
 
 fn export(table: &Value, opts: &Options) -> Result<Value, Error> {
@@ -229,23 +226,23 @@ fn export(table: &Value, opts: &Options) -> Result<Value, Error> {
 }
 
 fn field(v: &Value, opts: &Options, fill: Option<&Fill>) -> Result<String, Error> {
-    let mut s = if let Some(s) = keyed::name(v) {
+    let invalid = || Error::domain("CSV cells must be real floats, integers or strings");
+    if let Some(s) = keyed::name(v) {
         if matches!(fill, Some(Fill::Text(f)) if &*s == f) { return Ok(String::new()); }
-        if opts.trim { s.trim().to_owned() } else { s.to_string() }
-    } else if let Value::Number(n) = v {
-        if n.is_nan() || matches!(fill, Some(Fill::Number(f)) if n.grade_order(f).is_eq()) { return Ok(String::new()); }
-        if let Some(t) = n.integer_text() { t }
-        else if let Some(n) = n.as_float() { let s = n.to_string(); if n.is_finite() && !s.contains(['.', 'e', 'E']) { format!("{s}.0") }
-        else { s } }
-        else { return Err(Error::domain("CSV cells must be real floats, integers or strings")); }
-    } else { return Err(Error::domain("CSV cells must be real floats, integers or strings")); };
-    if matches!(v, Value::Number(_)) {
-        if opts.decimal != '.' { s = s.replace('.', &opts.decimal.to_string()); }
-        if let Some(sep) = opts.thousands {
-            let end = s.find([opts.decimal, 'e', 'E']).unwrap_or(s.len());
-            let start = usize::from(s.starts_with('-'));
-            if s[start..end].bytes().all(|b| b.is_ascii_digit()) { for pos in (start + 1..end).rev().filter(|&p| (end - p) % 3 == 0) { s.insert(pos, sep); } }
-        }
+        return Ok(if opts.trim { s.trim().to_owned() } else { s.to_string() });
+    }
+    let Value::Number(n) = v else { return Err(invalid()) };
+    if n.is_nan() || matches!(fill, Some(Fill::Number(f)) if n.grade_order(f).is_eq()) { return Ok(String::new()); }
+    let mut s = if let Some(t) = n.integer_text() { t } else {
+        let x = n.as_float().ok_or_else(invalid)?;
+        let s = x.to_string();
+        if x.is_finite() && !s.contains(['.', 'e', 'E']) { format!("{s}.0") } else { s }
+    };
+    if opts.decimal != '.' { s = s.replace('.', &opts.decimal.to_string()); }
+    if let Some(sep) = opts.thousands {
+        let end = s.find([opts.decimal, 'e', 'E']).unwrap_or(s.len());
+        let start = usize::from(s.starts_with('-'));
+        if s[start..end].bytes().all(|b| b.is_ascii_digit()) { for pos in (start + 1..end).rev().filter(|&p| (end - p) % 3 == 0) { s.insert(pos, sep); } }
     }
     Ok(s)
 }
