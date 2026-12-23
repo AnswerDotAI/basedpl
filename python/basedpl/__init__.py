@@ -61,14 +61,15 @@ def _value(raw, as_array=False):
         import numpy as np
         return np.array(result, dtype=_dtype([result]))
     keys = None if as_array else raw.get('axis_keys')
-    shape = tuple(raw['shape'])
-    if keys is not None and len(shape) > 1: return _dataframe(raw)
-    data = [_item(o) for o in raw['data']]
-    if keys is not None: return dict(zip(_labels(keys[0]), data))
-    items = raw['data'] or [raw['prototype']]
-    if not as_array and len(shape) == 1 and all(isinstance(o, str) for o in items): return ''.join(data)
+    shape, items = raw['shape'], raw['data']
+    if keys is not None:
+        if len(shape) > 1: return _dataframe(raw)
+        return dict(zip(_labels(keys[0]), map(_item, items)))
+    sample = items or [raw['prototype']]
+    if not as_array and len(shape) == 1 and all(isinstance(o, str) for o in sample): return ''.join(items)
     import numpy as np
-    dtype = object if any(map(_is_array, items)) else _dtype(data or [_item(raw['prototype'])])
+    data = list(map(_item, items))
+    dtype = object if any(map(_is_array, sample)) else _dtype(data or [_item(raw['prototype'])])
     return np.fromiter(data, dtype=dtype, count=len(data)).reshape(shape)
 
 def _axes(raw):
@@ -80,21 +81,20 @@ def _axes(raw):
 def _dataframe(raw):
     try: import pandas as pd
     except ImportError: raise ImportError('DataFrame conversion requires pandas: pip install pandas') from None
-    def labelled(n, keys): return list(range(n)) if keys is None else _labels(keys)
-    # A vector of columns of one length, as `•csv` and a frame's `Array` give, is a frame by columns, each keeping its own kind.
+    def index(n, keys, name): return pd.Index(range(n) if keys is None else _labels(keys), name=name)
     shape, keys, names = _axes(raw)
-    labels = [labelled(n, k) for n,k in zip(shape, keys)]
+    axes = [index(*axis) for axis in zip(shape, keys, names)]
+    # A vector of columns of one length, as `•csv` and a frame's `Array` give, is a frame by columns, each keeping its own kind.
     columns = raw['data'] if isinstance(raw, dict) and len(shape) == 1 else []
-    axes = [_axes(c) for c in columns if _is_array(c)]
-    if columns and len(axes) == len(columns) and all(len(s) == 1 and s[0] == axes[0][0][0] for s,_,_ in axes):
-        frame = pd.DataFrame({label: pd.Series(_value(c, as_array=True), index=pd.Index(labelled(s[0], k[0]), name=n[0]))
-            for label, c, (s, k, n) in zip(labels[0], columns, axes)})
-        frame.columns.name = names[0]
-        return frame
+    specs = [_axes(c) for c in columns if _is_array(c)]
+    if columns and len(specs) == len(columns) and all(len(s) == 1 and s == specs[0][0] for s,_,_ in specs):
+        data = {label: pd.Series(_value(c, as_array=True), index=index(s[0], k[0], n[0]))
+                for label, c, (s, k, n) in zip(axes[0], columns, specs)}
+        return pd.DataFrame(data, columns=axes[0])
     data = _value(raw, as_array=True)
-    if len(shape) < 2: return pd.DataFrame(data.reshape(-1, 1), index=pd.Index(labels[0], name=names[0]) if labels else [0], columns=[0])
-    rows = pd.Index(labels[0], name=names[0]) if len(shape) == 2 else pd.MultiIndex.from_product(labels[:-1], names=names[:-1])
-    return pd.DataFrame(data.reshape(math.prod(shape[:-1]), shape[-1]), index=rows, columns=pd.Index(labels[-1], name=names[-1]))
+    if len(shape) < 2: return pd.DataFrame(data.reshape(-1, 1), index=axes[0] if axes else [0], columns=[0])
+    rows = axes[0] if len(shape) == 2 else pd.MultiIndex.from_product(axes[:-1])
+    return pd.DataFrame(data.reshape(math.prod(shape[:-1]), shape[-1]), index=rows, columns=axes[-1])
 
 def _array(value):
     "The native value of `value`: an `Array`'s own, or the array the session imports from Python data"
@@ -213,10 +213,7 @@ class Array(_Operators):
     @property
     def is_atom(self): return self._inner.is_atom
     @property
-    def py(self):
-        keyed = any(k is not None for k in self._inner.keys)
-        if not (self.is_atom or keyed) and self._inner.text is None and (result := _numpy(self._inner)) is not None: return result
-        return _value(self._inner.parts())
+    def py(self): return _value(self._inner.parts())
     @property
     def np(self):
         result = _numpy(self._inner)

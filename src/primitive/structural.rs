@@ -376,7 +376,7 @@ fn catenated(left: &CoreLayout, right: &CoreLayout, axis: Option<usize>, first: 
     let axis = axis.unwrap_or(if first { 0 } else { rank - 1 });
     if axis >= rank { return Err(Error::domain("catenate axis is outside result rank")); }
     let (ln, rn) = (left.count(), right.count());
-    let along = |a: &CoreLayout| a.shape().iter().zip(strides(a.shape())).map(|(&n, s)| Steps::along(n, s)).collect::<Vec<_>>();
+    let along = |a: &CoreLayout| Steps::row_major(a.shape(), 1, 0).collect::<Vec<_>>();
     // An argument as `rank` axes, with the steps that reach each of its positions in its own items.
     let promoted = |a: &CoreLayout, other: &CoreLayout| -> Result<(CoreLayout, Vec<Steps>), Error> {
         if a.shape().len() == rank { return Ok((a.clone(), along(a))); }
@@ -392,18 +392,9 @@ fn catenated(left: &CoreLayout, right: &CoreLayout, axis: Option<usize>, first: 
         Ok((a.axes(0..axis).concat(&CoreLayout::from([1]).concat(&a.axes(axis..a.shape().len()))), steps))
     };
     let (left, lsteps) = promoted(left, right)?;
-    let (right, mut rsteps) = promoted(right, &left)?;
-    let mut keys = right.all_keys();
-    let stride = strides(right.shape());
-    for a in (0..rank).filter(|&a| a != axis) {
-        if let (Some(src), Some(dst)) = (right.keys(a), left.keys(a)) && src != dst {
-            let positions = src.positions(dst, false).described("catenate axis keys differ")?;
-            rsteps[a] = Steps::table(positions.into_iter().map(|p| p * stride[a]).collect());
-            keys[a] = Some(dst.clone());
-        }
-    }
-    let right = right.with_keys(keys)?;
-    let layout = structure::catenate(&left, &right, axis)?;
+    let (right, rsteps) = promoted(right, &left)?;
+    let (layout, mut orders) = structure::catenate(&[&left, &right], axis)?;
+    let rsteps = orders.pop().flatten().unwrap_or(rsteps);
     let [outer, _, _] = Lanes::new(layout.shape(), axis)?.dims();
     // Each of the `outer` rows reads `left`'s cells along `axis`, then `right`'s: a stretch of each argument's items, read through its steps.
     let part =

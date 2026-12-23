@@ -1,5 +1,6 @@
 'Import, capture, review and activate reference cases; search and edit their inventory.'
 import base64, csv, json, re, subprocess, zlib
+from bisect import bisect
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
@@ -8,6 +9,7 @@ from fastcore.xtras import truncstr
 
 _literal = r'"(?:""|[^"])*"' r"|'.'"
 _dyalog_string = r"'(?:''|[^'])*'"
+_dyalog_skip = _dyalog_string+r"|⍝[^\n]*"
 
 
 def source_definitions(text):
@@ -161,7 +163,7 @@ def _read_lisp(items):
         if token.startswith('#*'): return array([len(token) - 2], [int(c) for c in token[2:]])
         if token.startswith('#\\'):
             name = token[2:]
-            return dict(Space=' ', Newline='\n', Return='\r', Tab='\t').get(name, name) if len(name) > 1 else name
+            return dict(Space=' ', Newline='\n', Return='\r', Tab='\t').get(name, name)
         if re.fullmatch(r'[+-]?\d+/\d+', token): return float(Fraction(token))
         if re.fullmatch(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdDfF][+-]?\d+)?', token): return float(re.sub('[dDfF]', 'e', token))
         raise ValueError(f'nonliteral Lisp expectation: {token}')
@@ -172,7 +174,7 @@ def _read_lisp(items):
 
 def scope(code):
     'Only explicit exclusions; uncertain language features remain review questions.'
-    clean = re.sub(_dyalog_string+r"|⍝[^\n]*", '', code)
+    clean = re.sub(_dyalog_skip, '', code)
     if '«' in clean or '»' in clean: return 'excluded', 'host-language escapes are arbitrary FFI (§5.3)'
     files = 'NGET|NPUT|NREAD|NAPPEND|NREPLACE|NINFO|NTIE|NUNTIE|NCREATE|NDELETE|NCOPY|NMOVE|NEXISTS|NPARTS|NRESIZE|NLOCK|NERASE|NRENAME|NNAMES|NNUMS|NSIZE|NXLATE|MKDIR'
     files += '|FREAD|FAPPEND|FREPLACE|FSTAC|FSTIE|FTIE|FUNTIE|FCREATE|FERASE|FCOPY|FDROP|FRENAME|FRESIZE|FPROPS|FAVAIL|FSIZE|FNAMES|FNUMS|FLOCK|FHOLD|FLIB|FHIST|FCHK'
@@ -193,7 +195,7 @@ def record(source, line, code, **extra):
     return dict(id=f'{source}:{line}', code=code, status=status, reason=reason, **extra)
 
 _NGN = re.compile(r'(←→|!!)')
-_BPL_PARTS = re.compile(_dyalog_string+r"|⍝[^\n]*|\s+|[^'⍝\s]+")
+_BPL_PARTS = re.compile(_dyalog_skip+r"|\s+|[^'⍝\s]+")
 
 
 def _compact(code): return ''.join(m[0] for m in _BPL_PARTS.finditer(code) if not m[0].isspace() and not m[0].startswith('⍝'))
@@ -229,9 +231,8 @@ def ngn_cases(root):
     return cases
 
 
-def _april_case(source, form):
+def _april_case(source, line, form):
     text, head = form[0].string, form[1][0]
-    line = text.count('\n', 0, form[0].start()) + 1
     raw = text[form[0].start():form[-1].end()]
     if not form[2][0].startswith('"'):
         return dict(id=f'{source}:{line}', upstream=raw, status='question', reason='host-wrapper assertion: extract its language behavior before excluding', code='')
@@ -255,7 +256,7 @@ def _april_case(source, form):
         try: case['expected'] = _read_lisp(form[program+1:-1])
         except (ValueError, StopIteration, TypeError) as e: case['expectation_note'] = str(e)
     if '⋆' in code:
-        case['code'] = re.sub(_dyalog_string+r"|⍝[^\n]*|⋆", lambda m: '*' if m[0] == '⋆' else m[0], code)
+        case['code'] = re.sub(_dyalog_skip+r"|⋆", lambda m: '*' if m[0] == '⋆' else m[0], code)
         case['adaptation'] = 'April power alias ⋆ written with standard APL *'
     return case
 
@@ -269,7 +270,8 @@ def april_source(text, source):
             start = stack.pop()
             if tokens[start+1][0] in ('is', 'is-error', 'for', 'for-printed', 'provision'): forms.append((start, i))
     assert not stack
-    return [_april_case(source, tokens[start:end+1]) for start, end in sorted(forms)]
+    newlines = [m.start() for m in re.finditer(r'\n', text)]
+    return [_april_case(source, bisect(newlines, tokens[start].start())+1, tokens[start:end+1]) for start, end in sorted(forms)]
 
 
 def april_file(path, source):
@@ -299,17 +301,14 @@ def tio_program(url):
 
 def aplcart_cases(root):
     cases = []
+    fields = 'syntax description source_class kind group category keywords tio docs'.split()
     for filename in ('table.tsv', 'tt.tsv'):
         with (root/filename).open() as f:
-            reader = csv.reader(f, delimiter='\t', quoting=csv.QUOTE_NONE)
-            for line, row in enumerate(reader, 1):
-                if not row or row[0] == 'SYNTAX': continue
-                row += [''] * (9-len(row))
-                syntax, description, cls, kind, group, category, keywords, tio, docs = row[:9]
-                case = record(f'aplcart/{filename}', line, syntax, description=description, category=category, kind=kind)
-                case.update(syntax=syntax, source_class=cls, group=group, keywords=keywords, tio=tio, docs=docs)
-                program = tio_program(tio)
-                if program:
+            reader = csv.DictReader(f, fieldnames=fields, delimiter='\t', quoting=csv.QUOTE_NONE, restval='')
+            for row in reader:
+                if row['syntax'] == 'SYNTAX': continue
+                case = record(f'aplcart/{filename}', reader.line_num, row['syntax'], **row)
+                if program := tio_program(row['tio']):
                     case['example'] = program
                     status, reason = scope(program)
                     if status in ('excluded', 'question'): case['example_note'] = reason
@@ -404,31 +403,31 @@ def write_cases(directory, sources, replace=False):
 
 REPORT = 'meta/reference-scan.json'
 
+def _skip_scan(case):
+    if case['status'] != 'pending': return case['status']
+    if 'expected' not in case and not case.get('expected_code') and not case.get('expected_error'): return 'needs expectation'
+    if '?' in re.sub(_dyalog_skip, '', case['code']): return 'random: review separately'
+
 def scan(directory='provenance', source='', match='', timeout=.25, report=REPORT):
     "Check pending cases with independent expectations; never change fixture metadata."
     from basedpl.worker import Worker
     rows, inventory = [], Counter()
-    worker = Worker()
+    worker = None
     try:
         for path, case in Corpus(directory)._rows(source):
             if match and not re.search(match, case['id']+' '+case['code']): continue
-            if case['status'] != 'pending':
-                inventory[case['status']] += 1
+            if reason := _skip_scan(case):
+                inventory[reason] += 1
                 continue
-            if 'expected' not in case and not case.get('expected_code') and not case.get('expected_error'):
-                inventory['needs expectation'] += 1
-                continue
-            clean = re.sub(_dyalog_string+r"|⍝[^\n]*", '', case['code'])
-            if '?' in clean:
-                inventory['random: review separately'] += 1
-                continue
+            if worker is None: worker = Worker()
             try: result = worker.request(dict(case=case), timeout=timeout)
             except (TimeoutError, EOFError, BrokenPipeError) as e:
                 result = dict(status='worker failure', message=str(e), diagnostics=worker.diagnostics)
                 worker.close()
-                worker = Worker()
+                worker = None
             rows.append(dict(file=str(path), case=case, **result))
-    finally: worker.close()
+    finally:
+        if worker is not None: worker.close()
     result = dict(inventory=dict(inventory), results=rows)
     path = Path(report)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -752,25 +752,25 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
     let Some(&(start, raw)) = chars.peek() else { return Ok(None) };
     let c = canonical(raw);
     let span = |end| Span { source: source.clone(), range: start..end };
-    let marked =
-        |chars: &mut Characters<'_>| mark(chars).map_err(|(kind, message)| ParseFailure::Invalid(Error::new(kind, message).at(&span(position(chars, len)))));
+    let fail = |end, message: &str| invalid(&span(end), message);
+    let raised = |end, (kind, message)| ParseFailure::Invalid(Error::new(kind, message).at(&span(end)));
+    let marked = |chars: &mut Characters<'_>| mark(chars).map_err(|e| raised(position(chars, len), e));
+    let real = |chars: &mut Characters<'_>| real_literal(chars).map_err(|message| fail(position(chars, len), message));
     Ok(Some(if c.is_ascii_digit() || matches!(c, '¯' | '∞') || (c == '.' && chars.clone().nth(1).is_some_and(|(_, c)| c.is_ascii_digit())) {
-        real_literal(chars).map_err(|message| Error::new(ErrorKind::Syntax, message).at(&span(position(chars, len))))?;
+        real(chars)?;
         if suffix(chars, IMAGINARY) {
-            real_literal(chars).map_err(|message| Error::new(ErrorKind::Syntax, message).at(&span(position(chars, len))))?;
+            real(chars)?;
             if !matches!(marked(chars)?, None | Some(Mark::Width(_) | Mark::Real)) {
-                return Err(Error::new(ErrorKind::Syntax, "invalid complex numeric literal").at(&span(position(chars, len))).into());
+                return Err(fail(position(chars, len), "invalid complex numeric literal"));
             }
-            if let Some(end) = run_on(chars, false) { return Err(Error::new(ErrorKind::Syntax, "invalid complex numeric literal").at(&span(end)).into()); }
+            if let Some(end) = run_on(chars, false) { return Err(fail(end, "invalid complex numeric literal")); }
         } else {
             let rational = suffix(chars, DENOMINATOR);
             if rational {
                 chars.next_if(|&(_, c)| canonical(c) == '¯');
-                if digits(chars) == 0 { return Err(Error::new(ErrorKind::Syntax, "expected integer denominator").at(&span(position(chars, len))).into()); }
+                if digits(chars) == 0 { return Err(fail(position(chars, len), "expected integer denominator")); }
             }
-            if marked(chars)?.is_some() || rational {
-                if let Some(end) = run_on(chars, true) { return Err(Error::new(ErrorKind::Syntax, "invalid exact numeric literal").at(&span(end)).into()); }
-            }
+            if marked(chars)?.is_some() || rational { if let Some(end) = run_on(chars, true) { return Err(fail(end, "invalid exact numeric literal")); } }
         }
         let end = position(chars, len);
         let n = literal_number(&source.text[start..end], numeric)
@@ -778,22 +778,18 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
         TokenKind::Literal(Value::number(n).unwrap())
     } else if name_char_in(raw, chars.aliases) {
         let key = source.text[..start].chars().next_back().is_some_and(|c| canonical(c) == '.');
-        name(chars, key).map_err(|(end, message)| Error::new(ErrorKind::Syntax, message).at(&span(end)))?;
+        name(chars, key).map_err(|(end, message)| fail(end, message))?;
         TokenKind::Name(source.text[start..position(chars, len)].to_owned())
     } else if let Some(mark) = marked(chars)? { TokenKind::Operator(OperatorKind::Super(Superscript::Mark(mark))) } else {
         chars.next();
         match c {
             '\'' => {
-                let unclosed = |at| Err(Error::new(ErrorKind::Syntax, "unclosed character literal").at(&span(at)).into());
+                let unclosed = |at| Err(fail(at, "unclosed character literal"));
                 let c = match chars.next() { Some((_, c)) if c != '\n' => c, next => return unclosed(next.map_or(len, |(i, _)| i)) };
                 if c == '\'' && chars.peek().is_none_or(|&(_, c)| c != '\'') { TokenKind::Literal(crate::keyed::text("")) } else {
                     match chars.peek() {
-                        Some((_, '\'')) => { chars.next(); }
-                        None | Some((_, '\n')) => return unclosed(position(chars, len)),
-                        Some(&(i, c)) => {
-                            return Err(Error::new(ErrorKind::Syntax, "a character literal holds one character (strings use double quotes)")
-                                .at(&span(i + c.len_utf8())).into());
-                        }
+                        Some((_, '\'')) => { chars.next(); } None | Some((_, '\n')) => return unclosed(position(chars, len)),
+                        Some(&(i, c)) => { return Err(fail(i + c.len_utf8(), "a character literal holds one character (strings use double quotes)")); }
                     }
                     TokenKind::Literal(Value::Character(c))
                 }
@@ -819,18 +815,13 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
             // `$` and one letter: a literal constant, or `$e`, the error a handler caught. `$n` and `$m` take a width mark.
             '$' => {
                 let Some(token) = chars.next().and_then(|(_, letter)| dollar_token(letter, chars, numeric)) else {
-                    return Err(Error::new(ErrorKind::Syntax, DOLLAR).at(&span(position(chars, len))).into());
+                    return Err(fail(position(chars, len), DOLLAR));
                 };
                 let aliases = chars.aliases;
-                if chars.peek().is_some_and(|&(_, c)| name_char_in(c, aliases) || c.is_ascii_digit()) {
-                    return Err(Error::new(ErrorKind::Syntax, DOLLAR).at(&span(position(chars, len))).into());
-                }
+                if chars.peek().is_some_and(|&(_, c)| name_char_in(c, aliases) || c.is_ascii_digit()) { return Err(fail(position(chars, len), DOLLAR)); }
                 token
             }
-            '⍛' => {
-                return Err(Error::new(ErrorKind::Syntax, "⍛ is retired: use ↣ or ↢ to bind or preprocess, and ∘ for Atop")
-                    .at(&span(start + c.len_utf8())).into());
-            }
+            '⍛' => { return Err(fail(start + c.len_utf8(), "⍛ is retired: use ↣ or ↢ to bind or preprocess, and ∘ for Atop")); }
             '(' => TokenKind::Open,
             ')' => TokenKind::Close(marked(chars)?),
             '[' => TokenKind::BracketOpen,
@@ -839,17 +830,17 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
             '◇' => TokenKind::Separator,
             '←' => TokenKind::Assign,
             '•' if chars.peek().is_some_and(|&(_, c)| name_char(c)) => {
-                name(chars, false).map_err(|(end, message)| Error::new(ErrorKind::Syntax, message).at(&span(end)))?;
+                name(chars, false).map_err(|(end, message)| fail(end, message))?;
                 TokenKind::System(format!("•{}", &source.text[start + raw.len_utf8()..position(chars, len)]))
             }
             '⎕' => TokenKind::Output,
-            ':' if chars.peek().is_some_and(|(_, c)| canonical(*c) == ':') => { chars.next(); TokenKind::ErrorGuard }
+            ':' if chars.next_if(|&(_, c)| canonical(c) == ':').is_some() => TokenKind::ErrorGuard,
             ':' => TokenKind::Function(Primitive::Keys),
             '?' => TokenKind::Predicate,
             '{' => TokenKind::BraceOpen,
             '}' => TokenKind::BraceClose,
             c if is_implicit(c) => TokenKind::Name(c.to_string()),
-            '⍝' => { while chars.peek().is_some_and(|(_, c)| *c != '\n') { chars.next(); } return Ok(None); }
+            '⍝' => { while chars.next_if(|&(_, c)| c != '\n').is_some() {} return Ok(None); }
             'ᵀ' => TokenKind::Operator(OperatorKind::Super(Superscript::Transpose)),
             'ˢ' => TokenKind::Operator(OperatorKind::Super(Superscript::Unit)),
             // A literal number takes `ⱼ`, `ₑ` or `ᵣ` only before a number part (`suffix_follows`). One that reaches here joins two items, as in `xⱼy`.
@@ -859,18 +850,19 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
             '⁻' if chars.peek().is_none_or(|&(_, c)| script_digit(SUPERSCRIPT_DIGITS, c).is_none()) => {
                 TokenKind::Operator(OperatorKind::Super(Superscript::Inverse))
             }
-            c if c == '⁻' || script_digit(SUPERSCRIPT_DIGITS, c).is_some() => TokenKind::Script(
-                ScriptKind::Super,
-                script_integer(c, chars, SUPERSCRIPT_DIGITS, "superscript").map_err(|(k, m)| Error::new(k, m).at(&span(position(chars, len))))?),
-            c if c == '₋' || script_digit(SUBSCRIPT_DIGITS, c).is_some() => TokenKind::Script(
-                ScriptKind::Sub, script_integer(c, chars, SUBSCRIPT_DIGITS, "subscript").map_err(|(k, m)| Error::new(k, m).at(&span(position(chars, len))))?),
+            c if c == '⁻' || script_digit(SUPERSCRIPT_DIGITS, c).is_some() => {
+                TokenKind::Script(ScriptKind::Super, script_integer(c, chars, SUPERSCRIPT_DIGITS, "superscript").map_err(|e| raised(position(chars, len), e))?)
+            }
+            c if c == '₋' || script_digit(SUBSCRIPT_DIGITS, c).is_some() => {
+                TokenKind::Script(ScriptKind::Sub, script_integer(c, chars, SUBSCRIPT_DIGITS, "subscript").map_err(|e| raised(position(chars, len), e))?)
+            }
             c if c.is_whitespace() || c == '⁝' => return Ok(None),
             _ if chars.aliases
                 && let Some(name) = dollar(raw) =>
             { dollar_token(name.as_bytes()[1] as char, chars, numeric).unwrap() }
             c => match (OperatorKind::from_glyph(c), Primitive::from_glyph(c)) {
                 (Some(op), _) => TokenKind::Operator(op), (_, Some(f)) => TokenKind::Function(f),
-                _ => return Err(Error::new(ErrorKind::Unsupported, format!("{raw:?} is not supported yet")).at(&span(start + raw.len_utf8())).into())
+                _ => return Err(raised(start + raw.len_utf8(), (ErrorKind::Unsupported, format!("{raw:?} is not supported yet"))))
             },
         }
     }))
@@ -965,8 +957,7 @@ impl Parser<'_> {
                 TokenKind::Open | TokenKind::BracketOpen | TokenKind::BraceOpen => {
                     let inner = self.pieces(Some(token))?;
                     span.range.end = self.tokens[self.pos - 1].span.range.end;
-                    let mark = match self.tokens[self.pos - 1].kind { TokenKind::Close(mark) | TokenKind::BracketClose(mark) => mark, _ => None };
-                    match token.kind {
+                    let kind = match token.kind {
                         TokenKind::BraceOpen => {
                             let mut bodies = bodies(inner, &span)?;
                             let kind = definition_kind(&bodies);
@@ -977,10 +968,11 @@ impl Parser<'_> {
                             NodeKind::Dfn(Arc::new(Definition { locals, bodies, span: span.clone(), kind, remembered: AtomicU64::new(0),
                                 programs: Default::default(), admitted, display }))
                         }
-                        TokenKind::Open if let Some(mark) = mark => marked_literal(parenthesised(inner, &span)?, &span, mark)?,
                         TokenKind::Open => parenthesised(inner, &span)?,
-                        _ if let Some(mark) = mark => marked_literal(brackets(inner, &span)?, &span, mark)?,
                         _ => brackets(inner, &span)?,
+                    };
+                    match self.tokens[self.pos - 1].kind {
+                        TokenKind::Close(Some(mark)) | TokenKind::BracketClose(Some(mark)) => marked_literal(kind, &span, mark)?, _ => kind
                     }
                 }
                 TokenKind::Literal(a) => NodeKind::Literal(a.clone()),
@@ -988,18 +980,17 @@ impl Parser<'_> {
                 TokenKind::Function(f) => NodeKind::Function(Builtin::Primitive(*f)),
                 TokenKind::Operator(op) => NodeKind::Operator(*op),
                 TokenKind::Script(script, index) => {
-                    let first = Value::Number(Number::from_integer(*index));
-                    let mut indices = Vec::new();
+                    let mut indices = vec![Value::Number(Number::from_integer(*index))];
                     while let Some(Token { kind: TokenKind::Script(next_script, index), span: next }) = self.tokens.get(self.pos) {
                         let gap = &span.source.text[span.range.end..next.range.start];
                         if next_script != script || gap.is_empty() || !gap.chars().all(char::is_whitespace) { break; }
-                        if indices.is_empty() { indices.push(first.clone()); }
                         indices.push(Value::Number(Number::from_integer(*index)));
                         span.range.end = next.range.end;
                         self.pos += 1;
                     }
+                    let list = indices.len() > 1;
                     NodeKind::Script(
-                        *script, if indices.is_empty() { first } else { Value::new([indices.len()], indices).described("invalid script list").at(&span)? })
+                        *script, if list { Value::new([indices.len()], indices).described("invalid script list").at(&span)? } else { indices.remove(0) })
                 }
                 TokenKind::Joiner(joiner) => NodeKind::Joiner(*joiner),
                 TokenKind::Name(name) => NodeKind::Name(Name::new(name), false),

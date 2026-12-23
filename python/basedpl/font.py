@@ -60,6 +60,11 @@ def compact_subscripts(font):
 
 def add_arrows(font):
     "Add tailed arrows and a right arrow from bar using SAX2's right-arrow outline."
+    def contour(glyph, coords, flags):
+        glyph.coordinates.extend(coords)
+        glyph.flags.extend(flags)
+        glyph.endPtsOfContours.append(len(glyph.coordinates)-1)
+        glyph.numberOfContours += 1
     cmap, glyf = font.getBestCmap(), font['glyf']
     src = cmap[ord('→')]
     right = deepcopy(glyf[src])
@@ -71,20 +76,14 @@ def add_arrows(font):
         x, y, top = right.xMin, right.yMin, right.yMax
         # Points 18 and 24 bound the shaft's thickness in the pinned outline.
         edge = x + points[24][1] - points[18][1]
-        glyph.coordinates.extend([(x, y), (x, top), (edge, top), (edge, y)])
-        glyph.flags.extend([1]*4)
-        glyph.endPtsOfContours.append(len(glyph.coordinates)-1)
-        glyph.numberOfContours += 1
+        contour(glyph, [(x, y), (x, top), (edge, top), (edge, y)], [1]*4)
         add_glyph(font, '↦', glyph, advance)
     # In the pinned SAX2 outline, points 19–23 form the shaft's left end.
     head = points[:19] + points[24:]
     offset = right.xMin - min(x for x, y in head)
     join = points[18][0] + offset
     for i in range(19, 24): right.coordinates[i] = join, points[i][1]
-    right.coordinates.extend((x+offset, y) for x, y in head)
-    right.flags.extend(right.flags[:19] + right.flags[24:])
-    right.endPtsOfContours.append(len(right.coordinates)-1)
-    right.numberOfContours += 1
+    contour(right, ((x+offset, y) for x, y in head), right.flags[:19] + right.flags[24:])
     for char, mirror in [('↣', False), ('↢', True)]:
         if ord(char) in cmap: continue
         glyph = deepcopy(right)

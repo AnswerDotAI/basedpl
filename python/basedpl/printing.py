@@ -3,23 +3,23 @@ from fractions import Fraction
 from itertools import repeat
 from json import dumps
 from . import _Array, _Function, _raw, _text, symbols
-from .functions import Function, _builtins, _python_name, _operator_names, _marks
+from .functions import Function, _builtins, _python_name, _symbol_names, _operator_names, _marks
 
-_names = {s['glyph']: (s['name'], s['monad'], s['dyad']) for s in symbols if s['kind'] == 'function'}
-_monadic = {s['glyph'] for s in symbols if s['kind'] == 'monadic-operator'}
+_names = {s['glyph']: _symbol_names(s) for s in symbols if s['kind'] == 'function'}
 
 def _pick(names, dyad):
-    "A function's name for a use with both valences (`dyad` None), one argument or two: its glyph name where that valence has no name."
+    "Choose a function name or operator property for one argument, two or both (`dyad=None`). Fall back to the default spelling for that glyph."
     return names[0 if dyad is None else 2 if dyad else 1] or names[0]
 
-def _method(glyph, dyad):
-    "An operator's property for a derived function used with both valences (`dyad` None), one argument or two."
-    name, monad, dyadic = _operator_names[glyph]
-    return (name if monad != dyadic else monad) if dyad is None else dyadic if dyad else monad
 _infix = {'+': ('+', 20), '-': ('-', 20), '×': ('*', 30), '÷': ('/', 30),
     '=': ('==', 10), '≠': ('!=', 10), '<': ('<', 10), '≤': ('<=', 10), '>': ('>', 10), '≥': ('>=', 10)}
 
 def _apl(f): return f'fn({dumps(repr(f), ensure_ascii=False)})'
+
+def _primitive(f):
+    "The glyph or system name of a builtin function, or None for a composed or user-defined function."
+    match f.parts():
+        case kind, []: return kind
 
 def _atom(o):
     if isinstance(o, tuple): return repr(Fraction(*o))
@@ -61,57 +61,44 @@ class _Printer:
             return '...' if p is Ellipsis else repr(p)
         return ', '.join(part(p) for p in parts) or '()'
 
-
     def expression(self, f, dyad):
         if (selectors := self.selection(f)) is not None: return f'right_tack[{selectors}]', 100
-        parts = f.parts()
-        if parts is None: return _apl(f), 100
-        kind, args = parts
         r = self.render
-        if not args:
-            if kind in _names: return _python_name(_pick(_names[kind], dyad)), 100
-            name = _python_name(kind.removeprefix('•'))
-            if _builtins.get(name, (None,))[0] == kind: return name, 100
-            return _apl(f), 100
-        a = args[0]
-        if kind == '∘' and isinstance(a, _Function) and (selectors := self.selection(a)) is not None:
-            return f'{r(args[1], dyad, 100)}[{selectors}]', 100
-        if kind == 'fn': return f'{_literal(a)}.fn', 100
-        if kind in ('/', '⌿', '\\', '⍀'):
-            axis = f'.axis({r(args[1])})' if len(args) == 2 else ''
-            return f'{r(a, True, 100)}.{_method(kind, dyad)}{axis}', 100
-        if kind == '⍠': return f'{r(a, dyad, 100)}.axis({r(args[1])})', 100
-        if kind == 'inverse': return f'{r(a, dyad, 100)}.undo', 100
-        if kind in _marks: return f'{r(a, dyad, 100)}.{_marks[kind]}', 100
-        if kind == 'fork' and len(args) == 3:
-            b, c = args[1:]
-            middle = b.parts()
-            if middle and not middle[1] and middle[0] in _infix:
-                op, p = _infix[middle[0]]
-                return f'{r(a, dyad, p+1)} {op} {r(c, dyad, p+1)}', p
-            return f'fork({r(a, dyad)}, {r(b, True)}, {r(c, dyad)})', 100
-        if kind in _monadic and isinstance(a, _Function) and len(args) == 1:
-            valence = dyad if kind == '¨' else kind not in '∂⇄'
-            return f'{r(a, valence, 100)}.{_method(kind, dyad)}', 100
-        if len(args) != 2: return _apl(f), 100
-        b = args[1]
-        af, bf = isinstance(a, _Function), isinstance(b, _Function)
-        if kind == '↣' and not af: return f'{r(a, context=16)} | {r(b, True, 16)}', 15
-        if kind == '↢' and not bf:
-            operand = a.parts()
-            if operand and not operand[1] and _names.get(operand[0], ('', '', ''))[2]: return f'{r(a, True, 100)}({r(b)})', 100
-            return f'{r(a, True, 100)}.after({r(b)})', 100
-        if kind == '.': return f'{r(a, True, 31)} @ {r(b, True, 31)}', 30
-        if kind == '⍣':
-            if bf: return f'{r(a, dyad, 100)}.power({r(b, True)})', 100
-            raw = _raw(b.parts())
-            if raw.get('shape') == [1] and isinstance(raw['data'][0], _Function): return f'{r(a, dyad, 100)}.power([{r(raw["data"][0], True)}])', 100
-            return f'{r(a, dyad, 41)} ** {r(b)}', 40
-        valences = {'⍤': (dyad, dyad), '∘': (False, dyad), '⍥': (dyad, False), '↣': (False, True), '↢': (True, False),
-            '⊘': (False, True), '@': (dyad, False), '⌺': (True, False), '⍚': (dyad, False)}
-        if kind in valences and af:
-            av, bv = valences[kind]
-            return f'{r(a, av, 100)}.{_method(kind, dyad)}({r(b, bv)})', 100
+        match f.parts():
+            case kind, []:
+                if kind in _names: return _pick(_names[kind], dyad), 100
+                name = _python_name(kind.removeprefix('•'))
+                if _builtins.get(name, (None,))[0] == kind: return name, 100
+            case 'fn', [a]: return f'{_literal(a)}.fn', 100
+            case 'inverse', [a]: return f'{r(a, dyad, 100)}.undo', 100
+            case kind, [a] if kind in _marks: return f'{r(a, dyad, 100)}.{_marks[kind]}', 100
+            case kind, [_Function() as a] if kind in _operator_names:
+                valence = dyad if kind == '¨' else kind not in '∂⇄'
+                return f'{r(a, valence, 100)}.{_pick(_operator_names[kind], dyad)}', 100
+            case 'fork', [a, b, c]:
+                if infix := _infix.get(_primitive(b)):
+                    op, p = infix
+                    return f'{r(a, dyad, p+1)} {op} {r(c, dyad, p+1)}', p
+                return f'fork({r(a, dyad)}, {r(b, True)}, {r(c, dyad)})', 100
+            case '∘', [_Function() as a, b] if (selectors := self.selection(a)) is not None:
+                return f'{r(b, dyad, 100)}[{selectors}]', 100
+            case '⍠', [a, b]: return f'{r(a, dyad, 100)}.axis({r(b)})', 100
+            case '↣', [_Array() as a, b]: return f'{r(a, context=16)} | {r(b, True, 16)}', 15
+            case '↢', [a, _Array() as b]:
+                if (names := _names.get(_primitive(a))) and names[2]: return f'{r(a, True, 100)}({r(b)})', 100
+                return f'{r(a, True, 100)}.after({r(b)})', 100
+            case '.', [a, b]: return f'{r(a, True, 31)} @ {r(b, True, 31)}', 30
+            case '⍣', [a, _Function() as b]: return f'{r(a, dyad, 100)}.power({r(b, True)})', 100
+            case '⍣', [a, b]:
+                match b.parts():
+                    case {'shape': [1], 'data': [_Function() as stop]}: return f'{r(a, dyad, 100)}.power([{r(stop, True)}])', 100
+                return f'{r(a, dyad, 41)} ** {r(b)}', 40
+            case kind, [_Function() as a, b]:
+                valences = {'⍤': (dyad, dyad), '∘': (False, dyad), '⍥': (dyad, False), '↣': (False, True), '↢': (True, False),
+                    '⊘': (False, True), '@': (dyad, False), '⌺': (True, False), '⍚': (dyad, False)}
+                if kind in valences:
+                    av, bv = valences[kind]
+                    return f'{r(a, av, 100)}.{_pick(_operator_names[kind], dyad)}({r(b, bv)})', 100
         return _apl(f), 100
 
 def to_python(f, dyad=False):

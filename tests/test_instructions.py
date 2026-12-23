@@ -1,5 +1,10 @@
-import pytest
-from basedpl.bpltests import _loops, _perf_counts
+import json, pytest
+from basedpl.bpltests import _command, _loops, _perf_counts
+
+
+def test_worker_repetition():
+    def steps(expr): return json.loads(_command(expr, 4, '', '')[1])['steps']['steps']
+    assert steps('Nρ0') == 1 and steps('"N" ⍝ N') == 4
 
 
 def test_perf_callchains():

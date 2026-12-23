@@ -480,7 +480,7 @@ pub(crate) fn bracketed(rows: Vec<(Option<Vec<usize>>, Vec<String>)>, leading: &
 fn labelled(a: &Value, el: Elide) -> String {
     let rank = a.shape().len();
     let edges = el.edges(a.shape());
-    let label = |axis: usize, i: usize| a.shown_key(axis, i, el);
+    let label = |axis: usize, i: usize| a.shown_key(axis, i, el).map_or_else(|| i.to_string(), |k| k.to_string());
     let (rows_keyed, columns_keyed) = (a.keys(rank - 2).is_some(), a.keys(rank - 1).is_some());
     let table = a.shape()[rank - 2] * a.shape()[rank - 1];
     // Items that share a marked kind show the mark once, in each table's corner, and their numbers unmarked. A corner needs a header row and a label column.
@@ -493,15 +493,12 @@ fn labelled(a: &Value, el: Elide) -> String {
         let mut grid_rows: Vec<(usize, Vec<Cell>)> = Vec::new();
         if header {
             let labels = positions(a.shape()[rank - 1], el.last(a.shape())).map(|j| {
-                Cell::text(if !columns_keyed { String::new() }
-                else { j.map_or_else(|| "…".into(), |j| label(rank - 1, j).map_or_else(|| j.to_string(), |k| k.to_string())) })
+                Cell::text(match j { _ if !columns_keyed => String::new(), None => "…".into(), Some(j) => label(rank - 1, j) })
             });
             grid_rows.push((0, names.then(|| Cell::text(mark.map_or_else(String::new, String::from))).into_iter().chain(labels).collect()));
         }
         for (_, row, spots) in rows(&a.shape()[rank - 2..], edges, el.last(a.shape())) {
-            let name = if !rows_keyed { String::new() } else {
-                row.map_or_else(|| "⋮".into(), |row| label(rank - 2, row[0]).map_or_else(|| row[0].to_string(), |k| k.to_string()))
-            };
+            let name = match row { _ if !rows_keyed => String::new(), None => "⋮".into(), Some(row) => label(rank - 2, row[0]) };
             let cells = spots.iter().map(|spot| Cell::spot(spot, |i| Cell::text(plain(&a.at(start + i), items))));
             grid_rows.push((0, names.then(|| Cell::text(name)).into_iter().chain(cells).collect()));
         }
@@ -509,7 +506,7 @@ fn labelled(a: &Value, el: Elide) -> String {
         let text = grid(columns, grid_rows, Style::Uniform { spaced: true, right: true }).1.concat().join("\n");
         if rank == 2 { return text; }
         let coordinates: Vec<_> =
-            index.iter().enumerate().map(|(axis, &i)| label(axis, i).map_or_else(|| i.to_string(), |k| crate::array::quoted(&k))).collect();
+            index.iter().enumerate().map(|(axis, &i)| a.shown_key(axis, i, el).map_or_else(|| i.to_string(), |k| crate::array::quoted(&k))).collect();
         format!("{}{}\n{text}", coordinates.join(" "), el.notation.glyph("⌷"))
     }).collect();
     pages.join("\n\n")
