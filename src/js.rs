@@ -10,8 +10,8 @@ use serde_json::{Value as Json, json};
 /// A JavaScript value.
 #[derive(Debug)]
 pub enum Js {
-    Undefined, Bool(bool), Number(f64), BigInt(i64), Text(String), List(Vec<Js>), Object(Vec<(String, Js)>), Typed(Typed), #[cfg(web)]
-    Function(std::sync::Arc<JsFunction>)
+    Undefined, Bool(bool), Number(f64), BigInt(i64), Text(String), List(Vec<Js>), Object(Vec<(String, Js)>), Typed(Typed),
+    #[cfg(web)] Function(std::sync::Arc<JsFunction>)
 }
 
 /// A typed array.

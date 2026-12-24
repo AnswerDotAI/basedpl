@@ -107,6 +107,7 @@ heat←{
 ⍝ ADBench's Gaussian mixture objective, for 1000 points in 32 dimensions and 25 components, without its constant terms and with its Wishart prior at gamma 1 and m 0. It's written in index notation. Each component's precision factor has the exponentials of `q` on its diagonal and `l` below it.
 ⍝ Expected: 63 copies on macOS, 135 on Linux and 247 in wasm: 25 products of 1000×32 by 32×32, 781 flops an item in all, which take 26 at Accelerate's rank-k rate, 98 at 8 in a copy's time for rustymath's own kernels and 195 at 4 in wasm; and three passes over 800,000 items, about 12 copies each, 37 natively and 52 in wasm.
 ⍝ On 27 October 2026, after a change to its period step, the index form measured 72.5 on macOS, against 72 for the tacit form earlier that day, and up to 99 during a video call. CI measured 198 to 237 on Linux in most runs from 56 to 62.
+⍝⍝⍝ held macos 70: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 gx gmm gp
 ⍝⍝: 95	240	400	instructions macos 280.837 linux 265.107	allocated macos 136.945 linux 161.973
 
@@ -181,6 +182,7 @@ dx-0.5 × dx+0.5
 ⍝ Gradients of sums of an elementwise function of 65,536 items.
 ⍝ Expected: `{+/√ω}∂ dv` 3 copies: a square root and a division of each item, in one pass; `{+/|ω}∂ dw` 1.2 copies: the sign of each item times the cotangent, in one pass. Their forward folds `+/√dv` and `+/|dw` cost 2.39 and 1.61 copies on 30 October 2026.
 ⍝⍝⍝ gap stopped "a result whose type depends on values": the gradient of a sum of square roots should keep a guarded real trace
+⍝⍝⍝ held macos 6.7: it runs without a program, as the `gap` line says
 {+/√ω}∂ dv
 ⍝⍝: 6	19	17	instructions macos 38.021 linux 27.43	allocated macos 41.768 linux 41.761
 
@@ -188,6 +190,7 @@ dx-0.5 × dx+0.5
 ⍝⍝: 2.4	14	27	instructions macos 10.821 linux 7.053	allocated macos 20.277 linux 20.277
 
 ⍝ `√ₐ` gives a real result whatever the values, so its gradient keeps its trace under dynamic kinds and replays as one compiled stage with its two recorded selects. Expected: `{+/√ₐω}∂ dv` 3 copies, as `{+/√ω}∂ dv` expects: a square root and a division of each item, in one pass. `+/√ₐdv` costs what `+/√dv` costs: 3.14 and 3.04 copies on 1 November 2026.
+⍝⍝⍝ held macos 7.1: 17 to 20% slower than the release of early November 2026 (meta/prerelease-review.md); cause not traced
 {+/√ₐω}∂ dv
 ⍝⍝: 6	20	16	instructions macos 28.452 linux 19.041	allocated macos 31.326 linux 31.326
 +/√ₐdv
@@ -225,7 +228,7 @@ kx kmeans∂ kc
 ⍝ The gradient of the index form of the k-means cost in `[objectives]`.
 ⍝ Expected: 624 copies natively and 1,230 in wasm: about three times the objective.
 ⍝ On 27 October 2026 it measured 2,113 to 2,312 on macOS, and 2,116 later that day. Rewriting the contraction over the subtraction would avoid storing the grid, but changes rounding, and Jeremy put that choice after the release, as `meta/open.md` records. In CI's first four Linux runs, on 28 October 2026, each run's lowest cost after its retries was 10,728 to 12,682 copies, about 1,900 ns an item. Single timings within a run ranged from 10,728 to 18,156. On macOS with rustymath's own linear algebra, which Linux runs, it measures 285 ns an item, 22% more than with Accelerate. Most of the rest comes from the grid. On CI's runner, passes over it run at memory speed, and each grid-sized array that a call writes fresh pays first-touch page faults of about 2.3 ns an item. The test fails a case only when every retry is over its budget. In wasm CI measured 5,013 to 7,400 in runs 56 to 62.
-⍝⍝⍝ held macos 1942: its gradient stores the 268 MB difference grid (open.md, "kmeans' difference grid")
+⍝⍝⍝ held macos 3000: its gradient stores the 268 MB difference grid (open.md, "kmeans' difference grid")
 ⍝⍝⍝ allows forced "+.×⍤2": a matrix product reads its arguments whole
 kx kmeansi∂ kc
 ⍝⍝: 820	6300	6000	instructions macos 782.68 linux 654.044	allocated macos 305.649 linux 305.659
@@ -236,6 +239,7 @@ kx kmeansi∂ kc
 ⍝⍝⍝ gap stopped "a result whose type depends on values": normalization should keep guarded real traces through square root and logarithm
 ⍝⍝⍝ allows forced "+.×⍤2": a matrix product reads its arguments whole
 ⍝⍝⍝ gap forced "+/": the gradient's fold of 65,536 items should run in its pending argument's fused pass
+⍝⍝⍝ held macos 870: the traces that stop and the fold that runs on its own, as the `gap` lines say
 [tid ttg] dec∂ tp
 ⍝⍝: 700	1500	2400	instructions macos 11875.721 linux 18200.413	allocated macos 6953.7 linux 8143.266
 

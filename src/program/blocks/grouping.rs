@@ -27,17 +27,14 @@ pub(crate) fn plan(program: &Program) -> Plan {
         units.push(if read_through(program, &readers, j) { Unit::Pending(j) } else { Unit::Node(j) });
     }
     for mut group in groups { group.finish(program, &readers, &mut units); }
-    Plan { drops: dropped(program, &units), units }
+    planned(program, units)
 }
 
 /// A plan that runs each of `live`'s nodes on its own, in order, with each value dropped after the last node that reads it: `plan`'s plan where no group of steps forms a stage.
-fn each(program: &Program, live: &[bool]) -> Plan {
-    let units: Vec<_> = (0..program.nodes.len()).filter(|&j| live[j]).map(Unit::Node).collect();
-    Plan { drops: dropped(program, &units), units }
-}
+fn each(program: &Program, live: &[bool]) -> Plan { planned(program, (0..program.nodes.len()).filter(|&j| live[j]).map(Unit::Node).collect()) }
 
-/// The values that go after each of `units`: those that no later unit reads, the result and the outputs kept.
-fn dropped(program: &Program, units: &[Unit]) -> Vec<Vec<usize>> {
+/// The plan that runs `units` in order, keeping the result and the outputs.
+fn planned(program: &Program, units: Vec<Unit>) -> Plan {
     let mut last = vec![None; program.nodes.len()];
     for (u, unit) in units.iter().enumerate() {
         match unit {
@@ -47,7 +44,7 @@ fn dropped(program: &Program, units: &[Unit]) -> Vec<Vec<usize>> {
     }
     let mut drops = vec![Vec::new(); units.len()];
     for (i, u) in last.into_iter().enumerate() { if let Some(u) = u && !program.takes(i) { drops[u].push(i); } }
-    drops
+    Plan { units: units.into_iter().zip(drops).collect() }
 }
 
 /// Nodes that one unit can compute: elementwise steps on values of one item count, the copies through which they read arrays made outside the group, and then a fold of the last step, which ends the group.
@@ -161,12 +158,12 @@ fn seeds(p: Primitive, items: DType, seed: DType, result: DType) -> bool { reduc
 /// The reduction by which a stage folds items of `dtype` by `p`: the fold of `p`'s kernel there (`Kernel::fold`), which for Booleans is the one their truth table names.
 pub(super) fn reduction(p: Primitive, dtype: DType) -> Option<Reduce> { pervasive::kernel_at(p, None, dtype, 2, Numeric::current())?.fold() }
 
-/// Whether a stage folds a fold by `p` and `kind` along `len` positions of items of `items`, into a result that `result` describes, as one step of `p` for each position (`Blocks::window`): a fold, not a scan, along 2 to `DIRECT` positions, by a reduction that a stage folds (`folds`), into a result of its items' type, as a sum of Booleans isn't.
+/// Whether a stage folds a fold by `p` and `kind` along `len` positions of items of `items`, into a result that `result` describes, as one step of `p` for each position (`Collected::window`): a fold, not a scan, along 2 to `DIRECT` positions, by a reduction that a stage folds (`folds`), into a result of its items' type, as a sum of Booleans isn't.
 pub(crate) fn short_window(p: Primitive, kind: FoldKind, len: usize, items: DType, result: &Desc) -> bool {
     !kind.scan && (2..=reduce::DIRECT).contains(&len) && items == result.dtype() && folds(p, items, result)
 }
 
-/// For fold `j` along an axis of at most `DIRECT` positions of a copy, or along a second such axis of that copy's short fold by the same function, the copy and each folded axis of the copy with its length, the first fold's first. A stage reads each position of those axes as an input of its own (`Blocks::window`). `None` for any other node, and for a fold that `short_window` refuses.
+/// For fold `j` along an axis of at most `DIRECT` positions of a copy, or along a second such axis of that copy's short fold by the same function, the copy and each folded axis of the copy with its length, the first fold's first. A stage reads each position of those axes as an input of its own (`Collected::window`). `None` for any other node, and for a fold that `short_window` refuses.
 pub(super) fn short_fold(program: &Program, j: usize) -> Option<(usize, Vec<(usize, usize)>)> {
     let node = &program.nodes[j];
     let Origin::Step(Step::Fold { p, kind, axis, seed: None, ref of }) = node.origin else { return None };

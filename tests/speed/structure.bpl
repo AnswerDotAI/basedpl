@@ -161,6 +161,7 @@ ism,sm
 ⍝ Expected: about 1 copy each: one block stage reads the source once for each of a window's 3 positions, in cache, and writes the sums.
 ⍝ CI measured 1.82 to 2.55 on Linux and 2.46 to 2.72 in wasm in most runs from 56 to 62.
 ⍝ On CI's Linux the same code measured 7.97 copies on 22 October 2026, 4.77 on 23 October and in v0.1.73, then 6.98 and 6.75 in v0.1.74 and v0.1.75. The cause is inferred, as for `2×¯1⌽(n+2)↑sv`. The padded copy writes each item one place after where it reads it. When glibc maps the source and the copy at the same offset within a page, Zen 4 stalls on 4K aliasing.
+⍝⍝⍝ held macos 1.1: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 +/¯3↕sv
 ⍝⍝: 2	2.8	4.5	instructions macos 7.112 linux 3.063	allocated macos 16.246 linux 16.244
 

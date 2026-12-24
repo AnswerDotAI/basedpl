@@ -97,14 +97,17 @@ class Worker:
                 if left is not None and left <= 0:
                     why = 'did not stop before the deadline' if within is not None and now >= self._started + within else f'wrote nothing for {stall} seconds'
                     raise TimeoutError(f'worker {why}; its session is lost')
-            try: reply = self._replies.get(timeout=left)
+            try: return self._result(left)
             except queue.Empty: continue
-            self.ran = time.monotonic() - self._started
-            if isinstance(reply, Exception):
-                if isinstance(reply, EOFError) and self.diagnostics: raise EOFError(f'{reply}\n{self.diagnostics.rstrip()}')
-                raise reply
-            if reply.get('id') != self._id: raise RuntimeError('worker response id mismatch')
-            return reply['result']
+
+    def _result(self, timeout):
+        reply = self._replies.get(timeout=timeout)
+        self.ran = time.monotonic() - self._started
+        if isinstance(reply, Exception):
+            if isinstance(reply, EOFError) and self.diagnostics: raise EOFError(f'{reply}\n{self.diagnostics.rstrip()}')
+            raise reply
+        if reply.get('id') != self._id: raise RuntimeError('worker response id mismatch')
+        return reply['result']
 
     @property
     def diagnostics(self): return ''.join(self._stderr)
@@ -151,14 +154,13 @@ class Worker:
                     self.process.stdin.flush()
                 return self._reply(within, stall)
             except KeyboardInterrupt as e:
-                e.output, e.events = [], []
-                self.interrupt()
                 try:
-                    reply = self._replies.get(timeout=grace)
-                    if isinstance(reply, dict):
-                        e.events = reply['result'].get('output', [])
-                        e.output = _output_text(e.events)
-                except queue.Empty: self.close()
+                    self.interrupt()
+                    e.events = self._result(grace).get('output', [])
+                except Exception:
+                    self.close()
+                    e.events = []
+                e.output = _output_text(e.events)
                 raise
             except Exception:
                 self.close()

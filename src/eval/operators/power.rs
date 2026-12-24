@@ -1,5 +1,6 @@
 //! Power (`⍣`) and inverses.
 use super::*;
+use std::collections::BTreeMap;
 
 pub(super) fn power(operands: &[Operand; 2], left: Option<&Value>, right: impl Argument, span: &Span) -> Result<Bound, Error> {
     let [Operand::Function(f), operand] = operands else { unreachable!() };
@@ -9,77 +10,58 @@ pub(super) fn power(operands: &[Operand; 2], left: Option<&Value>, right: impl A
     };
     let history = matches!(operand, Operand::Value(a) if a.shape() == [1]);
     let operand = evaluated.as_ref().unwrap_or(operand);
-    // `∞` runs until the state stops changing: until a state matches the one before within the convergence tolerance of each float width, whatever the pref. An iteration that settles into a cycle between adjacent floats then stops.
-    let converge = |step: &Function, value: &mut Value, span: &Span| -> Result<(), Error> {
+    // The first state that `done` accepts, given that state and the one before.
+    let until = |step: &Function, mut value: Value, done: &mut dyn FnMut(&Value, &Value) -> Result<bool, Error>| -> Result<Value, Error> {
         loop {
-            let next = step.call_array(left, value, span)?;
-            let same = next.matches_within(value, Numeric::current().convergence(), span)?;
-            *value = next;
-            if same { return Ok(()); }
+            let next = step.call_array(left, &value, span)?;
+            let last = done(&next, &value)?;
+            value = next;
+            if last { return Ok(value); }
         }
     };
+    // `∞` runs until the state stops changing: until a state matches the one before within the convergence tolerance of each float width, whatever the pref. An iteration that settles into a cycle between adjacent floats then stops.
+    let converged = |step: &Function, value| until(step, value, &mut |next, value| next.matches_within(value, Numeric::current().convergence(), span));
     match operand {
         Operand::Value(count) if count.is_atom() => {
             let (negative, n) = power_count(count.observed()?)?;
-            let inverse;
-            let f = if negative { inverse = f.inverse(span)?; &inverse } else { f };
-            if n == u64::MAX {
-                let mut value = right.owned();
-                converge(f, &mut value, span)?;
-                return Ok(Bound::from(value));
-            }
-            if n == 0 { return Ok(Bound::from(right.owned())); }
-            // The first step takes the argument as the caller gave it, and each later step takes the state that the step before made.
-            if n == 1 { return f.call_with(left, right, span); }
+            let f = if negative { &f.inverse(span)? } else { f };
+            let mut value = right.owned();
+            if n == 0 { return Ok(Bound::from(value)); }
+            if n == u64::MAX { return converged(f, value).map(Bound::from); }
             let mut body = BodyCaller::new(f);
-            let mut value = body.call(left, right, span)?.into_value(span)?;
-            for _ in 1..n - 1 { value = body.call(left, value, span)?.into_value(span)?; }
+            for _ in 1..n { value = body.call(left, value, span)?.into_value(span)?; }
             f.call_with(left, value, span)
         }
         // An array of counts gives one item for each count, holding the state after that many steps.
         Operand::Value(count) => {
             let right = right.value();
-            let mut counts = Vec::new();
-            power_counts(count, &mut counts)?;
-            counts.sort_unstable();
-            counts.dedup();
-            let mut states = HashMap::new();
-            let (mut value, mut negative, mut steps, mut inverse) = (right.clone(), false, 0, None);
-            for c in counts {
-                if c.0 && !negative {
-                    (value, negative, steps) = (right.clone(), true, 0);
-                    inverse = Some(f.inverse(span)?);
-                }
+            let mut states = BTreeMap::new();
+            power_counts(count, right, &mut states)?;
+            let (mut value, mut steps, mut inverse) = (right.clone(), 0, None);
+            for (&(negative, n), state) in &mut states {
+                if negative && inverse.is_none() { (value, steps, inverse) = (right.clone(), 0, Some(f.inverse(span)?)); }
                 let step = inverse.as_ref().unwrap_or(f);
-                if c.1 == u64::MAX { converge(step, &mut value, span)?; } else {
-                    for _ in steps..c.1 { value = step.call_with(left, value, span)?.array(span)?; }
-                }
-                steps = c.1;
-                states.insert(c, value.clone());
+                if n == u64::MAX { value = converged(step, value)?; }
+                else { for _ in steps..n { value = step.call_with(left, value, span)?.array(span)?; } }
+                steps = n;
+                *state = value.clone();
             }
             Ok(Bound::from(power_states(count, &states, right)?))
         }
         Operand::Function(test) => {
-            let mut value = right.owned();
-            let mut states = if history { vec![value.clone()] } else { Vec::new() };
-            loop {
-                let next = f.call_array(left, &value, span)?;
+            let mut states = vec![right.value().clone()];
+            let value = until(f, right.owned(), &mut |next, value| {
                 // The test only steers the loop, so it reads the states' primals: no tangent of its own is ever wanted.
-                let done = test.call_array(Some(&crate::derivative::detach(&next)), &crate::derivative::detach(&value), span)?;
-                let done = done.boolean().described("power predicate must return a Boolean singleton")?;
-                value = next;
+                let done = test.call_array(Some(&crate::derivative::detach(next)), &crate::derivative::detach(value), span)?;
                 if history {
                     generated_len(&[states.len() + 1])?;
-                    states.push(value.clone());
+                    states.push(next.clone());
                 }
-                if done { break; }
-            }
-            if history {
-                let items = states.iter().map(|s| s.enclose()).collect::<Result<Vec<_>, _>>().described("history result is too large")?;
-                value = Value::assemble(&[items.len()], &items, &states[0].enclose().described("history result is too large")?)
-                    .described("history result is too large")?;
-            }
-            Ok(Bound::from(value))
+                done.boolean().described("power predicate must return a Boolean singleton")
+            })?;
+            if !history { return Ok(Bound::from(value)); }
+            let items = states.iter().map(|s| s.enclose()).collect::<Result<Vec<_>, _>>().described("history result is too large")?;
+            Ok(Bound::from(Value::assemble(&[items.len()], &items, &items[0]).described("history result is too large")?))
         }
     }
 }
@@ -91,14 +73,16 @@ pub(in crate::eval) fn power_count(e: Plain<'_>) -> Result<(bool, u64), &'static
     n.integer().map(|n| (n < 0, n.unsigned_abs())).map_err(|_| "power counts must be whole or infinite")
 }
 
-/// The counts in a count array, through any nesting.
-fn power_counts(count: &Value, counts: &mut Vec<(bool, u64)>) -> Result<(), Error> {
-    for e in count.elements() { match &e { Value::Array(_) => power_counts(&e, counts)?, _ => counts.push(power_count(e.observed()?)?) } }
+/// Adds an entry to `states`, holding `right`, for each count in a count array, through any nesting.
+fn power_counts(count: &Value, right: &Value, states: &mut BTreeMap<(bool, u64), Value>) -> Result<(), Error> {
+    for e in count.elements() {
+        match &e { Value::Array(_) => power_counts(&e, right, states)?, _ => { states.insert(power_count(e.observed()?)?, right.clone()); } }
+    }
     Ok(())
 }
 
 /// `count` with each count replaced by the state after that many steps, as one item. A nested count array gives a nested item.
-fn power_states(count: &Value, states: &HashMap<(bool, u64), Value>, right: &Value) -> Result<Value, Error> {
+fn power_states(count: &Value, states: &BTreeMap<(bool, u64), Value>, right: &Value) -> Result<Value, Error> {
     let items = count.elements().map(|e| {
         let state = match &e { Value::Array(_) => power_states(&e, states, right)?, _ => states[&power_count(e.observed()?)?].clone() };
         state.enclose().described("power result is too large")
@@ -214,33 +198,27 @@ pub(in crate::eval) fn inverse(f: &Function, bound: Option<(&Value, bool)>, righ
 
 fn inverse_outer(f: &Function, bound: &Value, first: bool, right: &Value, span: &Span) -> Result<Value, Error> {
     crate::program::trace::per_item(Some(bound), right)?;
-    let rank = bound.shape().len();
-    if bound.is_empty() || right.shape().len() < rank { return Err(Error::domain("outer-product inverse needs a nonempty matching bound frame")); }
-    let split = if first { rank } else { right.shape().len() - rank };
-    let (prefix, suffix) = right.shape().split_at(split);
-    let (frame, shape) = if first { (prefix, suffix) } else { (suffix, prefix) };
+    let (rank, all) = (bound.shape().len(), right.shape().len());
+    if bound.is_empty() || all < rank { return Err(Error::domain("outer-product inverse needs a nonempty matching bound frame")); }
+    // The bound argument's axes first, wherever `first` put them.
+    let right = if first { right.clone() } else { crate::primitive::reorder(right, &(all - rank..all).chain(0..all - rank).collect::<Vec<_>>())? };
+    let (frame, shape) = right.shape().split_at(rank);
     if frame != bound.shape() { return Err(Error::domain("outer-product inverse needs a matching bound frame")); }
     let count = crate::array::element_count(shape)?;
-    let layout = right.layout().axes(if first { split..right.shape().len() } else { 0..split });
-    let mut keys = vec![None; right.shape().len()];
-    for axis in 0..rank { keys[if first { axis } else { split + axis }] = bound.keys(axis).cloned(); }
-    let right = crate::keyed::reorder(right, &keys, false).described("outer-product bound keys must agree")?;
-    let mut result: Vec<Value> = Vec::with_capacity(count.max(1));
-    for j in 0..if count == 0 { 1 } else { bound.len() } {
-        let a = Operand::Value(bound.at(j));
-        let f = Operand::Function(f.clone());
-        let operands = if first { [a, f] } else { [f, a] };
-        let inverse = Function::new(FunctionNode::Composed(if first { OperatorKind::Before } else { OperatorKind::After }, operands), span)?.inverse(span)?;
-        for i in 0..count.max(1) {
-            let value = if count == 0 { right.prototype() } else { right.at(if first { j * count + i } else { i * bound.len() + j }) };
-            let candidate = inverse.call_array(None, &value, span)?;
-            if j == 0 { result.push(candidate); }
-            else if !result[i].matches(&candidate, span)? { return Err(Error::domain("outer-product cells do not have a consistent inverse")); }
+    let layout = right.layout().axes(rank..all);
+    let keys: Vec<_> = (0..all).map(|axis| if axis < rank { bound.keys(axis).cloned() } else { None }).collect();
+    let right = crate::keyed::reorder(&right, &keys, false).described("outer-product bound keys must agree")?;
+    assembled(count, layout, None, |i, empty| {
+        let candidate = |j: usize| {
+            let value = if empty { right.prototype() } else { right.at(j * count + i) };
+            inverse(f, Some((&bound.at(j), first)), &value, span)?.array(span)
+        };
+        let result = candidate(0)?;
+        for j in 1..if empty { 1 } else { bound.len() } {
+            if !result.matches(&candidate(j)?, span)? { return Err(Error::domain("outer-product cells do not have a consistent inverse")); }
         }
-    }
-    let prototype = result[0].prototype();
-    if count == 0 { result.clear(); }
-    layout.collect(result, prototype).described("invalid outer-product inverse")
+        Ok(result)
+    })
 }
 
 fn inverse_scan(f: &Function, h: FoldKind, axis: Option<&Value>, seed: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {

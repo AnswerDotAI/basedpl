@@ -31,15 +31,18 @@ def start_dyalog(
 ):
     "Spawn a Dyalog interpreter that connects to a local socket over RIDE; return `(socket,Popen)`"
     if not dyalog: dyalog = find_dyalog()
-    lsn = socket.create_server(('127.0.0.1', 0))
-    port = lsn.getsockname()[1]
-    env = os.environ | dict(RIDE_INIT=f'CONNECT:127.0.0.1:{port}', RIDE_SPAWNED='1', MAXAPLCORES=os.environ.get('MAXAPLCORES','0'),
-        DYALOGQUIETUCMDBUILD='1', DYALOG_LINEEDITOR_MODE='1', ENABLE_CEF='0', LOG_FILE_INUSE='0')
-    dn = subprocess.DEVNULL
-    proc = subprocess.Popen([dyalog], env=env, stdin=dn, stdout=dn, stderr=dn)
-    lsn.settimeout(10)
-    sock,_ = lsn.accept()
-    lsn.close()
+    with socket.create_server(('127.0.0.1', 0)) as lsn:
+        lsn.settimeout(timeout)
+        port = lsn.getsockname()[1]
+        env = os.environ | dict(RIDE_INIT=f'CONNECT:127.0.0.1:{port}', RIDE_SPAWNED='1', MAXAPLCORES=os.environ.get('MAXAPLCORES','0'),
+            DYALOGQUIETUCMDBUILD='1', DYALOG_LINEEDITOR_MODE='1', ENABLE_CEF='0', LOG_FILE_INUSE='0')
+        dn = subprocess.DEVNULL
+        proc = subprocess.Popen([dyalog], env=env, stdin=dn, stdout=dn, stderr=dn)
+        try: sock,_ = lsn.accept()
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
     sock.settimeout(timeout)
     return sock,proc
 
@@ -105,6 +108,22 @@ def _apljson(v):
     return "⎕JSON'" + json.dumps(v).replace("'", "''") + "'"
 
 
+def _handshake(sock):
+    supported, using = 'SupportedProtocols=2', 'UsingProtocol=2'
+    if ride_recv(sock) != supported: raise ConnectionError(f'Dyalog did not offer {supported}')
+    ride_send(sock, supported)
+    ride_send(sock, using)
+    if ride_recv(sock) != using: raise ConnectionError(f'Dyalog did not confirm {using}')
+    ride_send(sock, ['Identify',{'apiVersion':1,'identity':1}])
+    _,info = ride_recv(sock)
+    ride_send(sock, ['SetPW',{'pw':32767}])
+    while True:
+        m,a = ride_recv(sock)
+        if m=='SetPromptType' and a['type']==1: break
+    sock.settimeout(None)
+    return info
+
+
 class Apl:
     "A Dyalog APL session over the RIDE protocol"
     def __init__(self, dyalog=None, timeout=10):
@@ -113,18 +132,11 @@ class Apl:
 
     def _connect(self):
         self.sock,self.proc = start_dyalog(self.dyalog, self.timeout)
-        assert ride_recv(self.sock)=='SupportedProtocols=2'
-        ride_send(self.sock, 'SupportedProtocols=2')
-        ride_send(self.sock, 'UsingProtocol=2')
-        assert ride_recv(self.sock)=='UsingProtocol=2'
-        ride_send(self.sock, ['Identify',{'apiVersion':1,'identity':1}])
-        self.info = ride_recv(self.sock)[1]
-        ride_send(self.sock, ['SetPW',{'pw':32767}])
+        try: self.info = _handshake(self.sock)
+        except BaseException:
+            self.close()
+            raise
         atexit.register(self.close)
-        while True:
-            m,a = ride_recv(self.sock)
-            if m=='SetPromptType' and a['type']==1: break
-        self.sock.settimeout(None)
 
     def close(self):
         "Shut down the interpreter and close the connection"

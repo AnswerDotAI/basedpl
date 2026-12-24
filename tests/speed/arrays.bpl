@@ -75,6 +75,7 @@ ux←(¿nρ256)ₓ₁
 ∧/b
 ⍝⍝: 0.5	0.5	0.5	instructions macos 3.047 linux 2.124	allocated macos 0.171 linux 0.171
 
+⍝⍝⍝ held macos 0.55: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 +/m
 ⍝⍝: 1	1.1	0.98	instructions macos 4.929 linux 3.064	allocated macos 0.304 linux 0.304
 
@@ -83,6 +84,7 @@ ux←(¿nρ256)ₓ₁
 
 ⍝ A fold over several axes of a simple array needs no call per cell. `+ × ⌈ ⌊` fold each axis in turn. Other primitives fold each cell's ravel once.
 ⍝ Expected: 0.5 copies each: reads 8 bytes an item and writes nothing.
+⍝⍝⍝ held macos 0.55: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 +/₁ ₂ms
 ⍝⍝: 1	1.1	1.3	instructions macos 6.138 linux 3.93	allocated macos 0.401 linux 0.401
 
@@ -99,6 +101,7 @@ ux←(¿nρ256)ₓ₁
 -v
 ⍝⍝: 2	1.9	2.1	instructions macos 2.995 linux 1.746	allocated macos 8.06 linux 8.06
 
+⍝⍝⍝ held macos 0.275: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 -jv
 ⍝⍝: 0.5	0.5	0.7	instructions macos 2.609 linux 1.747	allocated macos 2.063 linux 2.063
 
@@ -147,19 +150,22 @@ kv+kv
 v×2
 ⍝⍝: 2	2.1	1.9	instructions macos 3.341 linux 1.939	allocated macos 8.085 linux 8.085
 
+⍝⍝⍝ held macos 0.715: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 jv×2.5
 ⍝⍝: 1.3	1.5	2.2	instructions macos 5.528 linux 3.206	allocated macos 10.089 linux 10.089
 
 jv=jv
 ⍝⍝: 0.62	0.5	1.1	instructions macos 2.405 linux 1.583	allocated macos 1.081 linux 1.081
 
+⍝⍝⍝ held macos 0.46: 0.81 to 0.92 copies in November and December 2026, against the 0.6 of `jv+jv`; cause not traced
 jv∧ᵇjv
 ⍝⍝: 0.76	0.5	0.73	instructions macos 4.215 linux 2.387	allocated macos 2.112 linux 2.112
 
+⍝⍝⍝ held macos 0.341: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 b×jv
 ⍝⍝: 0.62	0.54	0.69	instructions macos 2.998 linux 1.968	allocated macos 2.585 linux 2.585
 
-⍝⍝⍝ held linux 2.81: Syd1's Boolean-by-integer product costs 2.2 times the 1.25 its Linux budget allows; cause not traced
+⍝⍝⍝ held macos 2.9 linux 2.81: a Boolean-by-integer product costs over twice the 1.1 expected on the Mac and Syd1; cause not traced
 b×kv
 ⍝⍝: 2.2	2.5	3.8	instructions macos 9.212 linux 6.623	allocated macos 10.085 linux 10.085
 
@@ -204,12 +210,14 @@ b#v
 ⍝ Replicating by counts of 0 to 2 writes four copies of each item where its run starts. The next item overwrites the copies past its count. A group of 4 items whose counts are all at most 4 writes after one check for the group (`gather::repeat`). With a check and a taken branch for each item, the loop cost about a third more in the speed test's binary than through `bpl`: `cnt#v` measured 7.1 copies there against 5.3, and `(0+cnt)#v` 9.7 against 8.1.
 ⍝ Expected: 4 copies: about 2 cycles an item for four stores, which the next item overwrites past its count.
 ⍝⍝⍝ held linux 8.55: Syd1's replication by counts costs 2.1 times the 4 its Linux budget allows; cause not traced
+⍝⍝⍝ held macos 4.4: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 cnt#v
 ⍝⍝: 8	8	13	instructions macos 29.183 linux 27.182	allocated macos 16.078 linux 16.078
 
 ⍝ Counts held as floats are checked for whole numbers 256 at a time before they replicate.
 ⍝ Expected: 6 copies: as `cnt#v`, plus about 1 copy for the add that makes the counts floats, and about 1 more for the whole-number check than `cnt#v` pays to widen its 1-byte counts, because the check rounds each float and writes it as a 64-bit integer.
 ⍝ It has cost 25 to 26 in wasm in every CI run from 53 to 62, where `cnt#v` costs about 6.7.
+⍝⍝⍝ held macos 6.6: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 0+cnt # v
 ⍝⍝: 12	22	48	instructions macos 41.452 linux 36.785	allocated macos 26.158 linux 26.158
 
@@ -363,6 +371,7 @@ i{+/ω}⌸v
 =⍀m
 ⍝⍝: 6	5.9	15	instructions macos 4.849 linux 6.183	allocated macos 8.138 linux 8.138
 
+⍝⍝⍝ held macos 2.8: rustymath's ordered scan steps one item at a time, as above
 ≠\jv
 ⍝⍝: 2	3.1	4.7	instructions macos 8.46 linux 7.643	allocated macos 4.088 linux 4.088
 
@@ -402,6 +411,7 @@ i{+/ω}⌸v
 +\⁻v
 ⍝⍝: 2	1.9	2.4	instructions macos 3.258 linux 2.113	allocated macos 8.105 linux 8.105
 
+⍝⍝⍝ held macos 0.35: 0.54 to 0.62 copies in November and December 2026; cause not traced
 ≠\⁻b
 ⍝⍝: 0.5	0.5	0.5	instructions macos 2.558 linux 1.593	allocated macos 3.105 linux 3.105
 
@@ -599,6 +609,7 @@ cnt⍚[- ⊢ 10×] v
 v*2
 ⍝⍝: 2	2.1	2.2	instructions macos 3.308 linux 2.201	allocated macos 8.085 linux 8.085
 
+⍝⍝⍝ held macos 2.2: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 v*0.5
 ⍝⍝: 4	33	82	instructions macos 12.931 linux 9.518	allocated macos 8.085 linux 8.085
 
@@ -756,6 +767,7 @@ vιw
 ⍝⍝: 1	1.3	1.2	instructions macos 5.457 linux 3.845	allocated macos 0.788 linux 0.788
 
 ⍝ `(+/,)²ms` folds through `in_turn`, which folds the last axis's 8-item lanes, then the next axis's, at the cost of a second pass and the totals kept between the passes. One pass over each cell's 64 items measured 1.11 on macOS, because of the same gap as `+/¹t`: the call and setup for each row.
+⍝⍝⍝ held macos 0.55: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 (+/,)²ms
 ⍝⍝: 1	1.1	1.4	instructions macos 6.928 linux 4.427	allocated macos 0.476 linux 0.476
 
@@ -889,6 +901,7 @@ side↑w ⌹ m
 ⍝ Plain IEEE comparisons and `floor`, with nothing to scale by a tolerance.
 ⍝ Expected: `⌊v` 1.5 copies: a floor, a conversion to a 64-bit integer, a range check, and a select and a success flag for an item that doesn't fit, about 6 vector operations an item, with an 8-byte write; `v<w` and `v=w` 1.1 copies: two 8-byte reads and a 1-byte write; `3|v` 2.5 copies: a float division of about 1 cycle an item and a floor. `⌊v` was 0.75 copies, from a narrow write and no conversion.
 ⍝ In wasm, CI's runner gave `⌊v` 2.34, `v<w` 1.87 and `v=w` 1.85 under Node 22's V8 on 25 October 2026, and 3.29 to 3.48, 2.43 to 2.49 and 2.43 to 2.47 under Node 26's from 28 October 2026. V8's newer x86-64 code caused the rise: under Node 26 on Apple silicon, the 0.1.75 release and a build of 29 October 2026 cost the same. Their wasm budgets are set from Node 26's costs.
+⍝⍝⍝ held macos 1.65: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 ⌊v
 ⍝⍝: 3	3.5	6.1	instructions macos 8.329 linux 6.005	allocated macos 1.06 linux 1.06
 

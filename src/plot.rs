@@ -145,6 +145,8 @@ impl Axis {
         };
         Ok(ticks.into_iter().filter(|(t, _)| (self.lo..=self.hi).contains(t)).collect())
     }
+
+    fn coord(&self, ticks: &[(f64, String)]) -> Coord { Coord { lo: self.lo, hi: self.hi, ticks: ticks.iter().map(|t| t.0).collect(), reverse: self.reverse } }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -211,19 +213,25 @@ impl Chart {
     fn new(opts: &Options) -> Result<Self, Error> {
         let data = parse(opts.values.get("data").ok_or_else(|| Error::domain("•plot needs data"))?)?;
         let axes = opts.boolean("axes", true)?;
-        let mut x = Axis::new(&record(opts, "x", &["title", "scale", "ticks", "axis"])?, data.x_title, data.categories, axes)?;
+        let axis = |key, title, categories| Axis::new(&record(opts, key, &["title", "scale", "ticks", "axis"])?, title, categories, axes);
+        let mut x = axis("x", data.x_title, data.categories)?;
         let styles = opts.values.get("series").map_or(Ok(vec![]), keyed::pairs).described("•plot series must be keyed by series name")?;
         if let Some((name, _)) = styles.iter().find(|(name, _)| !data.series.iter().any(|(n, _)| n.as_deref() == Some(&**name))) {
             return Err(Error::domain(format!("•plot has no series named {name}")));
         }
+        let own = data.series.iter().map(|(name, _)| styles.iter().find(|(k, _)| name.as_deref() == Some(&**k)).map(|(_, v)| v))
+            .map(|style| Options::new("•plot", style, None, STYLE)).collect::<Result<Vec<_>, _>>()?;
+        let get = |i: usize, key: &str| own[i].values.get(key).or_else(|| opts.values.get(key));
+        let marks = (0..own.len()).map(|i| get(i, "mark").map_or(Ok(Mark::Line), mark)).collect::<Result<Vec<_>, _>>()?;
+        let cells = marks.contains(&Mark::Cell);
+        if cells && marks.iter().any(|&m| m != Mark::Cell) { return Err(Error::domain("•plot can't mix cells with other marks")); }
+        let rows = if cells { data.series.iter().map(|(name, _)| name.clone()).collect::<Option<Vec<_>>>().unwrap_or_default() } else { vec![] };
+        let mut y = axis("y", if cells { data.legend_title.clone() } else { String::new() }, rows)?;
         let (mut series, mut shades) = (Vec::new(), Vec::new());
-        for (i, (name, raw)) in data.series.into_iter().enumerate() {
-            let own = Options::new("•plot", styles.iter().find(|(k, _)| name.as_deref() == Some(&**k)).map(|(_, v)| v), None, STYLE)?;
-            let get = |key: &str| own.values.get(key).or_else(|| opts.values.get(key));
-            let mark = get("mark").map_or(Ok(Mark::Line), |v| mark(v))?;
+        for (i, ((name, raw), mark)) in data.series.into_iter().zip(marks).enumerate() {
             let n = raw.len();
             // Numbers in `color`, or a cell's own values, become colours once the range over every series is known.
-            let (colors, shade) = match get("color") {
+            let (colors, shade) = match get(i, "color") {
                 Some(c) if c.is_atom() || keyed::name(c).is_some() => (vec![color(c)?; n], None),
                 Some(c) if c.len() != n => return Err(Error::new(Kind::Length, "•plot color needs one value per point")),
                 Some(c) if c.elements().all(|e| keyed::name(&e).is_some()) => (c.elements().map(|e| color(&e)).collect::<Result<_, _>>()?, None),
@@ -231,7 +239,8 @@ impl Chart {
                 None => (vec![COLORS[i % COLORS.len()].1; n], None)
             };
             shades.push(shade);
-            series.push(Series { mark, colors, size: get("size").cloned(), labels: get("labels").cloned(), name, raw, y: vec![] });
+            let y = if cells { vec![i as f64; n] } else { raw.iter().map(|&v| y.map(v)).collect::<Result<_, _>>()? };
+            series.push(Series { mark, colors, size: get(i, "size").cloned(), labels: get(i, "labels").cloned(), name, raw, y });
         }
         let palette = palette(opts.values.get("palette"))?;
         let mut scale = Axis::default();
@@ -239,14 +248,6 @@ impl Chart {
         let shaded = shades.iter().any(Option::is_some);
         for (s, shade) in series.iter_mut().zip(shades) {
             if let Some(values) = shade { s.colors = values.iter().map(|&v| palette.get_color_normalized(v, scale.lo, scale.hi)).collect(); }
-        }
-        let cells = series.iter().any(|s| s.mark == Mark::Cell);
-        if cells && series.iter().any(|s| s.mark != Mark::Cell) { return Err(Error::domain("•plot can't mix cells with other marks")); }
-        let rows = if cells { series.iter().map(|s| s.name.clone()).collect::<Option<Vec<_>>>().unwrap_or_default() } else { vec![] };
-        let mut y =
-            Axis::new(&record(opts, "y", &["title", "scale", "ticks", "axis"])?, if cells { data.legend_title.clone() } else { String::new() }, rows, axes)?;
-        for (r, s) in series.iter_mut().enumerate() {
-            s.y = if cells { vec![r as f64; s.raw.len()] } else { s.raw.iter().map(|&v| y.map(v)).collect::<Result<_, _>>()? };
         }
         let xs = data.x.iter().map(|&v| x.map(v)).collect::<Result<Vec<_>, _>>()?;
         let gap = spacing(&xs);
@@ -263,13 +264,12 @@ impl Chart {
             y.fit(series.iter().flat_map(|s| &s.y), bars, if labelled { 0.12 } else { 0.05 }, 0.);
         }
         let legend = Options::new("•plot", opts.values.get("legend"), Some("position"), &["position", "border"])?;
+        use SeriesLabelPosition::*;
         let corner = |position| Some(Legend::Box(position));
         let position = match legend.text("position", Some("none"))?.as_str() {
-            "none" => None, "end" => Some(Legend::End), "top-left" => corner(SeriesLabelPosition::UpperLeft), "top" => corner(SeriesLabelPosition::UpperMiddle),
-            "top-right" => corner(SeriesLabelPosition::UpperRight), "left" => corner(SeriesLabelPosition::MiddleLeft),
-            "center" => corner(SeriesLabelPosition::MiddleMiddle), "right" => corner(SeriesLabelPosition::MiddleRight),
-            "bottom-left" => corner(SeriesLabelPosition::LowerLeft), "bottom" => corner(SeriesLabelPosition::LowerMiddle),
-            "bottom-right" => corner(SeriesLabelPosition::LowerRight), _ => return Err(Error::domain("unknown •plot legend position"))
+            "none" => None, "end" => Some(Legend::End), "top-left" => corner(UpperLeft), "top" => corner(UpperMiddle), "top-right" => corner(UpperRight),
+            "left" => corner(MiddleLeft), "center" => corner(MiddleMiddle), "right" => corner(MiddleRight), "bottom-left" => corner(LowerLeft),
+            "bottom" => corner(LowerMiddle), "bottom-right" => corner(LowerRight), _ => return Err(Error::domain("unknown •plot legend position"))
         };
         Ok(Self { title: opts.text("title", Some(""))?, flip, grid: opts.boolean("grid", !cells)?,
             legend: position.filter(|_| !cells && series.iter().any(|s| s.name.is_some())), border: legend.boolean("border", true)?,
@@ -293,9 +293,7 @@ impl Chart {
         let bar = bar_ticks.as_ref().map_or(0, |t| 32 + t.iter().map(|(_, l)| size(l).0).max().unwrap_or(0));
         let mut chart = drawn(
             ChartBuilder::on(&area).margin(10).margin_right(right + bar).x_label_area_size(if h.inner { 0 } else { 40 })
-                .y_label_area_size(if v.inner { 0 } else { 60 }).build_cartesian_2d(
-                    Coord { lo: h.lo, hi: h.hi, ticks: h_ticks.iter().map(|t| t.0).collect(), reverse: h.reverse },
-                    Coord { lo: v.lo, hi: v.hi, ticks: v_ticks.iter().map(|t| t.0).collect(), reverse: v.reverse }))?;
+                .y_label_area_size(if v.inner { 0 } else { 60 }).build_cartesian_2d(h.coord(&h_ticks), v.coord(&v_ticks)))?;
         let tick = |ticks: &[(f64, String)], at: f64| ticks.iter().find(|(t, _)| *t == at).map_or(String::new(), |(_, s)| s.clone());
         let (h_label, v_label) = (|at: &f64| tick(&h_ticks, *at), |at: &f64| tick(&v_ticks, *at));
         let mut mesh = chart.configure_mesh();
@@ -318,11 +316,9 @@ impl Chart {
             let anno = match mark {
                 Mark::Line => {
                     let width = s.size.as_ref().map_or(Ok(2.), |v| real(v))? as u32;
-                    if s.colors.windows(2).all(|w| w[0] == w[1]) {
-                        drawn(chart.draw_series(std::iter::once(PathElement::new(points.clone(), color.stroke_width(width)))))?
-                    } else {
-                        drawn(chart.draw_series(points.windows(2).zip(&s.colors).map(|(p, c)| PathElement::new(p.to_vec(), c.stroke_width(width)))))?
-                    }
+                    let path = |(points, color): (&[(f64, f64)], &RGBColor)| PathElement::new(points.to_vec(), color.stroke_width(width));
+                    let whole = s.colors.windows(2).all(|w| w[0] == w[1]);
+                    drawn(chart.draw_series(if whole { vec![path((&points, &color))] } else { points.windows(2).zip(&s.colors).map(path).collect() }))?
                 }
                 Mark::Point => {
                     let radii = radii(s.size.as_ref(), points.len())?;
@@ -362,30 +358,29 @@ impl Chart {
             let border = if self.border { BLACK.mix(0.4) } else { TRANSPARENT };
             drawn(chart.configure_series_labels().position(position).border_style(border).background_style(WHITE.mix(0.8)).draw())?;
         }
-        // Data labels sit above their points and move up. End labels sit right of each series' last point and move down.
-        let above = labels.iter().map(|(t, (x, y), _)| {
-            let (w, h) = size(t);
-            [x - w / 2, y - 6 - h, x - w / 2 + w, y - 6]
-        }).collect();
-        let beside = ends.iter().map(|(t, (x, y), _)| {
-            let (w, h) = size(t);
-            [x + 8, y - h / 2, x + 8 + w, y - h / 2 + h]
-        }).collect();
         let origin = area.get_base_pixel();
-        for ((text, _, color), [x0, y0, ..]) in labels.iter().zip(place(above, true)).chain(ends.iter().zip(place(beside, false))) {
-            drawn(area.draw(&Text::new(text.as_str(), (x0 - origin.0, y0 - origin.1), font.color(color))))?;
+        // Data labels sit above their points and move up. End labels sit right of each series' last point and move down.
+        for (texts, up) in [(labels, true), (ends, false)] {
+            let boxes = texts.iter().map(|(t, (x, y), _)| {
+                let (w, h) = size(t);
+                let (x, y) = if up { (x - w / 2, y - 6 - h) } else { (x + 8, y - h / 2) };
+                [x, y, x + w, y + h]
+            }).collect();
+            for ((text, _, color), [x, y, ..]) in texts.iter().zip(place(boxes, up)) {
+                drawn(area.draw(&Text::new(text.as_str(), (x - origin.0, y - origin.1), font.color(color))))?;
+            }
         }
         if let Some(scale) = &self.colorbar {
             let (xr, yr) = chart.plotting_area().get_pixel_range();
             let (left, top, bottom) = (xr.end + right - origin.0, yr.start - origin.1, yr.end - origin.1);
-            let pixel = |v: f64| bottom - ((v - scale.lo) / (scale.hi - scale.lo) * (bottom - top) as f64).round() as i32;
+            let coord = scale.coord(&[]);
             for y in (top..bottom).step_by(2) {
                 let v = scale.lo + (bottom - y) as f64 / (bottom - top) as f64 * (scale.hi - scale.lo);
                 drawn(area.draw(&Rectangle::new([(left, y), (left + 15, y + 2)], self.palette.get_color_normalized(v, scale.lo, scale.hi).filled())))?;
             }
             drawn(area.draw(&Rectangle::new([(left, top), (left + 15, bottom)], BLACK.mix(0.4))))?;
             for (v, text) in bar_ticks.iter().flatten() {
-                let y = pixel(*v);
+                let y = coord.map(v, (bottom, top));
                 drawn(area.draw(&PathElement::new(vec![(left + 15, y), (left + 19, y)], BLACK.mix(0.4))))?;
                 drawn(area.draw(&Text::new(text.as_str(), (left + 22, y - size(text).1 / 2), font.color(&BLACK))))?;
             }

@@ -359,73 +359,63 @@ impl Session {
         result
     }
     /// Code at the top level of an evaluation, such as a script, a notebook cell or a REPL turn. A syntax error anywhere in the code stops it before anything runs.
-    fn evaluate_code(&self, source: Arc<Source>) -> Evaluation {
-        match self.parse(source).complete() { Ok(parsed) => self.eval_display(&parsed, false, false), Err(e) => Evaluation::failed(e) }
-    }
+    fn evaluate_code(&self, source: Arc<Source>) -> Evaluation { self.eval_status(self.parse(source), false, false) }
     /// The program in `source`, with numbers that have no marker read as floats of the default width, or of the width that a leading `•prefs` statement on a literal record sets.
     pub fn parse(&self, source: Arc<Source>) -> crate::ParseStatus { crate::syntax::parse_with_aliases(source, crate::settings::hanzi_aliases()) }
     pub fn eval_parsed(&self, parsed: &Parsed, options: crate::EvalOptions) -> Evaluation { self.evaluation(options, |s| s.eval_display(parsed, false, false)) }
     /// Evaluate syntax containing native host items at complete placeholder ranges. A part's final flag marks literal data; the ordinary parser and binder own all expression semantics.
     pub fn eval_embedded(&self, code: &str, parts: Vec<(std::ops::Range<usize>, Value, bool)>, options: crate::EvalOptions) -> Evaluation {
         self.evaluation(options, |s| {
-            match crate::syntax::parse_embedded(Source::new("<expression>", code), parts, crate::settings::hanzi_aliases()).complete() {
-                Ok(parsed) => s.eval_display(&parsed, false, false), Err(error) => Evaluation::failed(error)
-            }
+            s.eval_status(crate::syntax::parse_embedded(Source::new("<expression>", code), parts, crate::settings::hanzi_aliases()), false, false)
         })
     }
+    /// `eval_display` of a finished parse, or the error of one that isn't.
+    fn eval_status(&self, parsed: crate::ParseStatus, diagram: bool, dissect: bool) -> Evaluation {
+        match parsed.complete() { Ok(parsed) => self.eval_display(&parsed, diagram, dissect), Err(e) => Evaluation::failed(e) }
+    }
+    /// The result of the last statement of `parsed`, with every statement's display. An error ends the run.
     fn eval_display(&self, parsed: &Parsed, diagram: bool, dissect: bool) -> Evaluation {
-        let mut result = Evaluation::default();
-        let mut leading = true;
+        let (mut result, mut leading) = (Evaluation::default(), true);
         for (i, statement) in parsed.statements.iter().enumerate() {
-            (result.function, result.operator) = (None, None);
-            let nodes = &statement.nodes;
-            let previous = self.capture.get();
-            let dissecting = self.depth.get() == 0 && (dissect || crate::settings::display().dissect && self.execution.echo.get());
-            self.capture.set(dissecting);
-            leading &= crate::syntax::prefs_record(nodes).is_some();
-            let bound = self.bind_statement(statement, leading);
-            self.capture.set(previous);
-            match bound {
-                Ok(bound) => {
-                    let dissected = if dissecting && (dissect || !bound.shy && !matches!(bound.value, Binding::NoResult | Binding::Absent)) {
-                        bound.expression.map(|e| *e).or_else(|| Expression::binding(&bound.value)).map(|e| {
-                            let display = crate::settings::display();
-                            e.display(display.trees, display.elide)
-                        })
-                    } else { None };
-                    if let Some(text) = &dissected { self.execution.output(crate::OutputKind::Display, text.clone()); }
-                    result.value = match bound.value {
-                        Binding::NoResult | Binding::Absent | Binding::Released => None,
-                        Binding::Value(a) => {
-                            if diagram && i + 1 == parsed.statements.len() {
-                                self.execution.output(crate::OutputKind::Display, self.display_settings().diagram(&a));
-                            } else if self.execution.echo.get() && !bound.shy {
-                                if let Err(e) = self.display_value(&a, &nodes[0].span) { result.error = Some(e); return result; }
-                            }
-                            Some(a)
-                        }
-                        _ if bound.shy => None,
-                        Binding::Function(f) => {
-                            if self.execution.echo.get() { self.display_function(&f, dissected.as_deref()); }
-                            if i + 1 == parsed.statements.len() { result.function = Some(f); }
-                            None
-                        }
-                        Binding::Operator(op) => {
-                            let op = Operator(Arc::new(op));
-                            if self.execution.echo.get() { self.execution.output(crate::OutputKind::Display, op.text(crate::settings::display().elide)); }
-                            if i + 1 == parsed.statements.len() { result.operator = Some(op); }
-                            None
-                        }
-                    };
-                }
-                Err(e) => {
-                    result.value = None;
-                    result.error = Some(e.at(&crate::syntax::cover(nodes)));
-                    break;
-                }
+            leading &= crate::syntax::prefs_record(&statement.nodes).is_some();
+            let last = i + 1 == parsed.statements.len();
+            match self.displayed(statement, leading, diagram && last, dissect) {
+                Ok(shown) => result = shown, Err(e) => return Evaluation::failed(e.at(&crate::syntax::cover(&statement.nodes)))
             }
         }
         result
+    }
+    /// Runs `statement` and displays its result: as a diagram, with the tree of each value it computed, or as the settings say.
+    fn displayed(&self, statement: &Statement, leading: bool, diagram: bool, dissect: bool) -> Result<Evaluation, Error> {
+        let echo = self.execution.echo.get();
+        let dissecting = self.depth.get() == 0 && (dissect || crate::settings::display().dissect && echo);
+        let previous = self.capture.replace(dissecting);
+        let bound = self.bind_statement(statement, leading);
+        self.capture.set(previous);
+        let Bound { value, shy, expression, .. } = bound?;
+        let display = crate::settings::display();
+        let dissected = (dissecting && (dissect || !shy && !matches!(value, Binding::NoResult | Binding::Absent)))
+            .then(|| expression.map(|e| *e).or_else(|| Expression::binding(&value))).flatten().map(|e| e.display(display.trees, display.elide));
+        if let Some(text) = &dissected { self.execution.output(crate::OutputKind::Display, text.clone()); }
+        let mut result = Evaluation::default();
+        match value {
+            Binding::Value(a) => {
+                if diagram { self.execution.output(crate::OutputKind::Display, self.display_settings().diagram(&a)); }
+                else if echo && !shy { self.display_value(&a, &statement.nodes[0].span)?; }
+                result.value = Some(a);
+            }
+            Binding::Function(f) if !shy => {
+                if echo { self.display_function(&f, dissected.as_deref()); }
+                result.function = Some(f);
+            }
+            Binding::Operator(op) if !shy => {
+                let op = Operator(Arc::new(op));
+                if echo { self.execution.output(crate::OutputKind::Display, op.text(display.elide)); }
+                result.operator = Some(op);
+            }
+            _ => (),
+        }
+        Ok(result)
     }
     /// The same Help request can be executed on the command line or inspected by a notebook without executing code.
     fn command(&self, source: Arc<Source>) -> Evaluation {
@@ -444,16 +434,10 @@ impl Session {
             self.reset();
             return Evaluation::default();
         }
-        if command.eq_ignore_ascii_case("]display") {
-            return match self.parse(Source::new("<display>", args)).complete() {
-                Ok(parsed) => self.eval_display(&parsed, true, false), Err(e) => Evaluation::failed(e)
-            };
-        }
+        if command.eq_ignore_ascii_case("]display") { return self.eval_status(self.parse(Source::new("<display>", args)), true, false); }
         if command.eq_ignore_ascii_case("]dissect") {
             if args.trim().is_empty() { return failed(ErrorKind::Syntax, "usage: ]dissect expression".into()); }
-            return match self.parse(Source::new("<dissect>", args)).complete() {
-                Ok(parsed) => self.eval_display(&parsed, false, true), Err(e) => Evaluation::failed(e)
-            };
+            return self.eval_status(self.parse(Source::new("<dissect>", args)), false, true);
         }
         failed(ErrorKind::Syntax, "unknown user command".into())
     }

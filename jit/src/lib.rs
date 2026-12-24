@@ -474,7 +474,7 @@ impl Kernel {
         looped(&mut b, scalar_head, scalar_body, stop, seg_head, 1, &mut |b, iv| {
             let now = current(b);
             let results = [self.items(b, iv, 0, true, &now)];
-            self.store(b, &results, iv, 1, true, &outs);
+            self.store(b, &results, iv, 1, &outs);
             for ((acc, &(_, k)), &total) in accs.iter().zip(&self.folds).zip(&scalar_totals) {
                 let item = b.ins().extractlane(results[0][k][0], 0);
                 let item = if acc.ty == Ty::Bool && b.func.dfg.value_type(item) != types::I64 { b.ins().sextend(types::I64, item) } else { item };
@@ -554,44 +554,29 @@ impl Kernel {
         results
     }
 
-    /// Stores the results for an iteration's groups of items, group `u` holding the items from item `i + u × lanes`: each vector of each stored step's lists, or its first item where `single` holds. Each step's stores for every group come together, because stores that alternate between two arrays at one offset stall this Mac's cores: a stage that stored an output beside its result ran 2.4 times slower that way. A stored mask's vectors for every group narrow together to one byte an item (`in_bytes`), stored as 0 or 1: as whole vectors, or as one integer for an iteration of fewer than 16 items.
-    fn store(&self, b: &mut FunctionBuilder, groups: &[Vec<Vec<Ir>>], i: Ir, lanes: i64, single: bool, outs: &[Ir]) {
+    /// Stores the results for an iteration's groups of items, group `u` holding the items from item `i + u × lanes`: each stored step's vectors for every group together, because stores that alternate between two arrays at one offset stall this Mac's cores: a stage that stored an output beside its result ran 2.4 times slower that way. A mask's vectors first narrow together to one byte an item (`in_bytes`), 0 or 1. Fewer than 16 bytes store as one lane: a few masks, or the one item of the scalar loop, whose `lanes` is 1, in the first lane of its first vector.
+    fn store(&self, b: &mut FunctionBuilder, groups: &[Vec<Vec<Ir>>], i: Ir, lanes: i64, outs: &[Ir]) {
         for (&k, &base) in self.stores.iter().zip(outs) {
             let ty = self.steps[k].ty;
+            let bytes = groups.len() as i64 * lanes * ty.bytes();
             let at = b.ins().imul_imm_s(i, ty.bytes());
             let at = b.ins().iadd(base, at);
+            let mut vectors: Vec<Ir> = groups.iter().flat_map(|r| r[k].iter().take(if lanes == 1 { 1 } else { usize::MAX })).copied().collect();
             if ty == Ty::Bool {
-                let items = if single { 1 } else { groups.len() as i64 * lanes };
-                let masks = if single { vec![groups[0][k][0]] } else { groups.iter().flat_map(|r| r[k].iter().copied()).collect() };
-                for (j, x) in in_bytes(b, masks).into_iter().enumerate() {
-                    let one = b.ins().iconst(types::I8, 1);
-                    let one = b.ins().splat(types::I8X16, one);
-                    let x = b.ins().band(x, one);
-                    let x = match items {
-                        16.. => x,
-                        1 => b.ins().extractlane(x, 0),
-                        n => {
-                            let lanes = match n { 2 => types::I16X8, 4 => types::I32X4, _ => types::I64X2 };
-                            let x = cast(b, lanes, x);
-                            b.ins().extractlane(x, 0)
-                        }
-                    };
-                    b.ins().store(FLAGS, x, at, j as i32 * 16);
-                }
-                continue;
+                let one = b.ins().iconst(types::I8, 1);
+                let ones = b.ins().splat(types::I8X16, one);
+                vectors = in_bytes(b, vectors).into_iter().map(|x| b.ins().band(x, ones)).collect();
             }
-            for (u, results) in groups.iter().enumerate() {
-                for (j, &x) in results[k].iter().enumerate().take(if single { 1 } else { usize::MAX }) {
-                    let x = if single { b.ins().extractlane(x, 0) } else { x };
-                    b.ins().store(FLAGS, x, at, (u as i64 * lanes * ty.bytes() + j as i64 * 16) as i32);
-                }
+            for (x, offset) in vectors.into_iter().zip((0..).step_by(16)) {
+                let x = if bytes >= 16 { x } else { let x = if ty == Ty::Bool { cast(b, integers(bytes), x) } else { x }; b.ins().extractlane(x, 0) };
+                b.ins().store(FLAGS, x, at, offset);
             }
         }
     }
 
     /// Stores and folds the results of an iteration's groups, as `store` stores them. `totals` holds each fold's accumulators.
     fn finish(&self, b: &mut FunctionBuilder, groups: &[Vec<Vec<Ir>>], i: Ir, lanes: i64, outs: &[Ir], accs: &[Acc], totals: &[Vec<Variable>]) {
-        self.store(b, groups, i, lanes, false, outs);
+        self.store(b, groups, i, lanes, outs);
         for (u, results) in groups.iter().enumerate() {
             for ((acc, &(_, k)), vars) in accs.iter().zip(&self.folds).zip(totals) {
                 let items = &results[k];
@@ -621,10 +606,7 @@ impl Acc {
     fn vectors(self) -> usize { self.sets * (self.lane / self.width) as usize }
 
     /// The type of an accumulator vector: the items' vector, or for a count of Booleans, integer lanes as wide as its mask's.
-    fn vector(self) -> Type {
-        if self.ty != Ty::Bool { return self.ty.vector(); }
-        match self.lane { 1 => types::I8X16, 2 => types::I16X8, 4 => types::I32X4, _ => types::I64X2 }
-    }
+    fn vector(self) -> Type { if self.ty == Ty::Bool { integers(self.lane) } else { self.ty.vector() } }
 
     /// The fold's identity, splatted to `vector` where one is given, or else at the total's type: rustymath's for a float fold, and otherwise the value that leaves a total as it is.
     fn identity(self, b: &mut FunctionBuilder, vector: Option<Type>) -> Ir {
@@ -672,6 +654,9 @@ impl Acc {
         }
     }
 }
+
+/// A vector of integer lanes of `bytes` bytes.
+fn integers(bytes: i64) -> Type { match bytes { 1 => types::I8X16, 2 => types::I16X8, 4 => types::I32X4, _ => types::I64X2 } }
 
 /// Loads and stores never trap: the caller passes arrays of `n` items.
 const FLAGS: MemFlagsData = MemFlagsData::new().with_notrap();

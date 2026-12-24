@@ -269,6 +269,7 @@ X+.×¹Y
 ⍝⍝: 6	12	12	instructions macos 35.131 linux 31.137	allocated macos 7.912 linux 17.912
 
 ⍝ The product on a stored transpose costs about 1 copy. `⍉X` costs about 2.9 copies of its own 32,768 items on macOS, because its eight result rows lie exactly 32 KB apart and writing them in turn stalls (22 October 2026). On 31 October 2026 the case measured 1.11 to 1.16 on macOS, within its rule budget.
+⍝⍝⍝ held macos 1.65: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 ⍉X +.× X
 ⍝⍝: 3	8	7.4	instructions macos 36.625 linux 32.789	allocated macos 8.021 linux 18.021
 

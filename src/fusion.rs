@@ -9,7 +9,7 @@
 //! A structural glyph that copies one source through rustymath `Steps` (`remapped`) gives a pending copy (`copy`) where its result has at least `Sizes::min_items` items, for a source of any compact kind. Forcing composes a read of a copy with the copy's map, and moves a read with no repeat or fill under each pending pervasive call it reaches that only it holds (`Pending::resolved`). `2×⌽v+1` then runs as one program that reads `v` backwards. A read that copies (`Mapping::copies`), such as a reversal's, moves only under a call that reads one array, so `2×⌽y×x+0.5` computes `y×x+0.5` first and then reads it backwards. A copy of floats that no call reads through, and a copy of any other kind, walks its source as `remapped` does. A fold of a copy of windows along its own axis runs sliding folds over the source (`slide`), at a cost for each item that doesn't grow with the window's width. A short fold of windows over padding runs as a block stage that reads through the padding (`fold`). A fold along two axes of windows, as `⌈/⍠2 3` pools, folds both axes in one pass over the source (`fold_windows`).
 use crate::array::{Footprint, Seen};
 use crate::{
-    Described, Error, ErrorKind, Number, Source, Span, Value, agreement::{Agree, Agreement}, array::{Gather, Layout, Storage, generated_len}, explain::Live,
+    Described, Error, ErrorKind, Source, Span, Value, agreement::{Agree, Agreement}, array::{Gather, Layout, Storage, generated_len}, explain::Live,
     number::Numeric, pervasive, plan::Desc, primitive::{FoldKind, Primitive, structural::Form}, program::{
         Node, Nodes, Origin, Program, Read, Step, blocks::{compiles_on_first_run, readable}, run::{self, Unit}
     }
@@ -426,22 +426,20 @@ pub(crate) fn structured(desc: &Desc, plan: &rustymath::agreement::ReadPlan, inp
 
 fn structural_value(desc: &Desc, plan: &rustymath::agreement::ReadPlan, inputs: &[&Value], fill: Option<&Value>, defer: bool) -> Result<Value, Error> {
     let layout = desc.layout.clone();
-    let prototype = inputs.first().map_or_else(|| Value::Number(Number::from_bool(false)), |v| v.prototype());
+    let sources: Vec<&Value> = inputs.iter().copied().chain(fill).collect();
+    let prototype = inputs[0].prototype();
     let item = |i: usize| match plan.at(i) {
-        Run::Source { source, .. } if source == inputs.len() => Ok(fill.expect("a plan reads its fill source only when the call has a fill").clone()),
-        Run::Source { source, first, .. } => Ok(inputs[source].at(first)), Run::Fill => Ok(prototype.clone()),
-        Run::Invalid => Err(Error::new(rustymath::error::Kind::Index, "a structural read reaches no source")),
+        Run::Source { source, first, .. } => Ok(if source < inputs.len() { inputs[source].at(first) } else { sources[source].clone() }),
+        Run::Fill => Ok(prototype.clone()), Run::Invalid => Err(Error::new(rustymath::error::Kind::Index, "a structural read reaches no source")),
         Run::Index { .. } => unreachable!("a structural plan reads sources, never indices")
     };
-    if layout.shape().is_empty() && inputs.iter().copied().chain(fill).all(|v| v.is_atom()) {
+    if layout.shape().is_empty() && sources.iter().all(|v| v.is_atom()) {
         return if desc.atom { item(0) } else { item(0)?.relaid(layout).described("a structural copy") };
     }
     if let [source] = inputs && let Some(copy) = copy_through(source, plan, &layout, fill, defer) { return copy.described("a structural copy"); }
     let len = generated_len(layout.shape())?;
-    let held: Vec<Option<Value>> = inputs.iter().copied().chain(fill).map(|v| v.is_atom().then(|| Layout::from([1]).filled(v))).collect();
-    let views: Option<Vec<Binding<'_>>> =
-        inputs.iter().copied().chain(fill).zip(&held).map(|(v, held)| held.as_ref().unwrap_or(v).view().map(Binding::full)).collect();
-    let sources: Vec<&Value> = inputs.iter().copied().chain(fill).collect();
+    let held: Vec<Cow<'_, Value>> = sources.iter().map(|&v| if v.is_atom() { Cow::Owned(Layout::from([1]).filled(v)) } else { Cow::Borrowed(v) }).collect();
+    let views: Option<Vec<Binding<'_>>> = held.iter().map(|v| v.view().map(Binding::full)).collect();
     if let (Some(views), Some(dtype)) = (views, desc.kind.dtype) {
         let mut out = Buffer::with_capacity(dtype, len);
         PlanRead { sources: &views, plan }.read_into(0..len, dtype, true, &mut out)?;
@@ -698,7 +696,7 @@ pub(crate) fn fold(value: &Value, p: Primitive, kind: FoldKind, axes: &[usize], 
             let at = result_read.of;
             let program = Program { outputs: outputs.iter().copied().chain(shared.then_some(root)).collect(), ..Program::new(nodes, result_read) };
             let plan = crate::program::planned(&program);
-            if plan.units.iter().any(|u| matches!(u, Unit::Blocks(b) if b.nodes.contains(&at))) {
+            if plan.units.iter().any(|(u, _)| matches!(u, Unit::Blocks(b) if b.nodes.contains(&at))) {
                 let kept: Vec<_> = kept.iter().cloned().chain(shared.then(|| pending.clone())).collect();
                 result = Some(replayed(&program, &kept).map(|v| (v, 1)));
             }

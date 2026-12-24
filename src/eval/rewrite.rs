@@ -367,7 +367,7 @@ impl<'a> Reader<'a> {
         let Kind::Call(f, left, right) = rule.replaced(binds, None).kind else { unreachable!("a replacement is a call") };
         let span = cover(&self.lists[0][range.clone()]);
         let mut group: Vec<Node> = left.map(|l| self.node(&l)).into_iter().collect();
-        group.push(Node { kind: NodeKind::Function(crate::primitive::Builtin::Primitive(f.as_primitive()?)), span: span.clone() });
+        group.push(Node::function(f.as_primitive()?, &span));
         group.push(self.node(&right));
         Some((range, Node { kind: NodeKind::Group(group), span }))
     }
@@ -375,7 +375,7 @@ impl<'a> Reader<'a> {
     /// The node that gives a matched argument: its own node, or a group of the nodes it covers.
     fn node(&self, form: &Form) -> Node {
         let (list, range) = form.at.clone().expect("an expression's forms know their nodes");
-        match &self.lists[list][range] { [node] => node.clone(), nodes => Node { kind: NodeKind::Group(nodes.to_vec()), span: cover(nodes) } }
+        match &self.lists[list][range] { [node] => node.clone(), nodes => Node::group(nodes.to_vec()) }
     }
 }
 

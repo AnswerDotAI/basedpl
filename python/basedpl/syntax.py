@@ -41,20 +41,23 @@ def parse(text):
 def linear(text):
     "Show BPL's structural grouping. Literal strands are in brackets and multi-token runs in parentheses, except beside a run-ending dot. Multi-token bracket items use ` ; `. A literal touching a name, as in `x1`, is parenthesized."
     dotted = lambda n: n and n.kind == 'Run' and n.children[-1].text == "."
-    def form(n, before=None):
+    def form(n, before=None, gap=''):
         if n.kind in ('Comment', 'Error'): return n.text
-        gap = text[before.span[1]:n.span[0]] if before else None
-        separated = bool(gap) and not gap.strip(_separators)
         if n.kind in ('Name', 'System', 'Literal'):
             own = n.text if n.kind != 'Literal' or n.text.startswith(('"', "'")) else n.text.translate(_unseparate)
-            return f'({own})' if separated or (n.kind == 'Literal' and before and before.kind == 'Name' and gap == '') else own
+            separated = before and gap and not gap.strip(_separators)
+            attached = before and not gap and before.kind == 'Name' and n.kind == 'Literal'
+            return f'({own})' if separated or attached else own
         cells = n.children
-        gaps = zip([n.span[0], *(c.span[1] for c in cells)], [*(c.span[0] for c in cells), n.span[1]])
-        clear = [((a, b), text[a:b].translate(_unseparate)) for a,b in gaps if any(c in _separators for c in text[a:b])]
-        if (n.kind == 'ArrayLiteral' and n.text.startswith('[') and any(len(c.children) > 1 for c in cells)
-            and all(text[a.span[1]:b.span[0]].isspace() for a, b in zip(cells, cells[1:]))):
-            return n.edit([((cells[0].span[0], cells[-1].span[1]), ' ; '.join(map(form, cells))), *clear])
-        own = n.edit([(c.span, form(c, b)) for b, c in zip([None, *cells], cells)] + clear)
+        semis = (n.kind == 'ArrayLiteral' and n.text.startswith('[') and any(len(c.children) > 1 for c in cells)
+            and all(text[a.span[1]:b.span[0]].isspace() for a, b in zip(cells, cells[1:])))
+        parts, pos, prev = [], n.span[0], None
+        for c in cells:
+            gap = text[pos:c.span[0]]
+            parts.append(' ; ' if semis and prev else gap.translate(_unseparate))
+            parts.append(form(c, prev, gap))
+            pos, prev = c.span[1], c
+        own = ''.join(parts) + text[pos:n.span[1]].translate(_unseparate)
         if n.kind == 'Strand': return f'[{own}]'
         grouped = n.kind == 'Run' and not (dotted(n) or dotted(before))
         return f'({own})' if grouped or (n.kind == 'Group' and not n.text.startswith('(')) else own

@@ -52,29 +52,23 @@ impl Contraction {
     }
     /// The general path: each item of the result is the left operand's fold of the right operand's results on the pairs of a row of `left` and a column of `right`. An empty result, or an empty contraction, calls the operands only for prototypes, in prototype mode.
     pub(crate) fn items(&self, left: &Value, right: &Value, f: &Function, g: &Function, span: &Span) -> Result<Value, Error> {
-        let Self { nx, n, rows, cols, size, .. } = *self;
+        let Self { nx, n, cols, size, .. } = *self;
         let item = |a: &Value, offset| if n == 0 || a.is_empty() { a.prototype() } else { a.at(if a.is_singleton() { 0 } else { offset }) };
-        let mut results = Vec::with_capacity(size.max(1));
-        for i in 0..rows.max(1) {
-            let mut columns = vec![Vec::with_capacity(n.max(1)); cols.max(1)];
-            for k in 0..n.max(1) {
-                for (j, column) in columns.iter_mut().enumerate() {
+        let mut pairs = Vec::new();
+        let result = assembled(size, self.layout.clone(), None, |at, empty| {
+            let (i, j) = (at / cols.max(1), at % cols.max(1));
+            if j == 0 {
+                // Calls of `g` run along the columns of `right` at each position of the contraction.
+                pairs = (0..n.max(1)).flat_map(|k| (0..cols.max(1)).map(move |j| (k, j))).map(|(k, j)| {
                     let rk = if n == 0 { 0 } else { self.positions.index(k) };
-                    column.push(session().prototype_mode(size == 0 || n == 0, || {
-                        g.call_with(Some(item(left, i * nx + k)), item(right, rk * cols + j), span)?.array(span)
-                    })?);
-                }
+                    session().prototype_mode(empty || n == 0, || g.call_with(Some(item(left, i * nx + k)), item(right, rk * cols + j), span)?.array(span))
+                }).collect::<Result<Vec<_>, _>>()?;
             }
-            for column in columns {
-                let paired =
-                    if n == 0 { Value::empty(vec![0], column[0].prototype()) } else { Value::new(vec![n], column) }.described("invalid product cell")?;
-                results.push(session().prototype_mode(size == 0, || fold(f, FoldKind::REDUCE, None, None, &paired, span))?);
-            }
-        }
-        if self.layout.shape().is_empty() { return Ok(results.remove(0)); }
-        let prototype = results[0].zeroed();
-        if size == 0 { results.clear(); }
-        self.layout.collect(results, prototype).described("invalid inner product result")
+            let column = if n == 0 { Value::empty(vec![0], pairs[j].prototype()) }
+            else { Value::new(vec![n], pairs.iter().skip(j).step_by(cols.max(1)).cloned().collect()) }.described("invalid product cell")?;
+            session().prototype_mode(empty, || fold(f, FoldKind::REDUCE, None, None, &column, span))
+        })?;
+        Ok(if self.layout.shape().is_empty() { result.at(0) } else { result })
     }
 }
 

@@ -106,11 +106,9 @@ pub(crate) fn serialize(left: Option<&Value>, right: &Value, _: &Span) -> Result
 
 fn import(source: &str, opts: &Options) -> Result<Value, Error> {
     let header = opts.common.boolean("header", true)?;
-    let default_fill = Numeric::current().float(f64::NAN);
-    let mut missing = vec![String::new()];
-    if let Some(v) = opts.common.values.get("missing") {
-        if let Some(s) = keyed::name(v) { missing.push(s.to_string()); } else { for s in v.elements() { missing.push(string(&s)?); } }
-    }
+    let missing = match opts.common.values.get("missing") {
+        Some(v) => keyed::text_items(v).ok_or_else(|| Error::domain("expected text"))?.1, None => Vec::new()
+    };
     let mut builder = csv::ReaderBuilder::new();
     builder.has_headers(false).delimiter(opts.separator).quoting(opts.quote.is_some()).quote(opts.quote.unwrap_or(b'"')).escape(opts.escape)
         .double_quote(opts.double_quote).trim(if opts.trim { csv::Trim::All } else { csv::Trim::None });
@@ -133,34 +131,33 @@ fn import(source: &str, opts: &Options) -> Result<Value, Error> {
     let mut result = Vec::with_capacity(count);
     for (j, (typed, specified)) in types.into_iter().zip(fills).enumerate() {
         check()?;
-        let cells: Vec<&str> = (usize::from(header)..rows).map(|i| field(i, j)).collect();
+        // Each row's text, or `None` where it's empty or one of `missing`.
+        let cells: Vec<_> = (usize::from(header)..rows).map(|i| Some(field(i, j)).filter(|s| !s.is_empty() && !missing.iter().any(|m| **m == **s))).collect();
         let name = names[j].map_or_else(|| (j + 1).to_string(), str::to_string);
         let text = typed.as_ref().is_some_and(|t| keyed::name(t).is_some());
-        let absent: Vec<bool> = cells.iter().map(|s| missing.iter().any(|m| m == s)).collect();
-        let parsed: Vec<_> = cells.iter().zip(&absent).map(|(s, &a)| if text || a { None } else { opts.number(s) }).collect();
-        let is_numeric = !text && (typed.is_some() || (parsed.iter().any(Option::is_some) && parsed.iter().zip(&absent).all(|(n, &a)| n.is_some() || a)));
-        let integer = opts.ifill.is_some() && specified.is_none() && typed.as_ref().map_or_else(
-                || is_numeric && parsed.iter().flatten().all(|n| matches!(n.dtype(), Some(DType::Integer(_)))), |v| matches!(v.dtype(), Some(DType::Integer(_)))
-            );
-        let fill = opts.fill(specified, integer, is_numeric)?;
-        let column = if is_numeric {
+        let parsed: Vec<_> = cells.iter().map(|s| s.filter(|_| !text).and_then(|s| opts.number(s))).collect();
+        let found = parsed.iter().flatten().count();
+        let numeric = !text && (typed.is_some() || found > 0 && found == cells.iter().flatten().count());
+        let integer = |dtype| matches!(dtype, Some(DType::Integer(_)));
+        let integers = typed.as_ref().map_or_else(|| numeric && parsed.iter().flatten().all(|n| integer(n.dtype())), |t| integer(t.dtype()));
+        let fill = opts.fill(specified, integers, numeric)?;
+        let column = if numeric {
             let fill = match fill {
-                Some(Fill::Number(n)) => n, None => default_fill.clone(), _ => return Err(Error::domain(format!("CSV column {name:?} needs a numeric fill")))
+                Some(Fill::Number(n)) => n, None => Numeric::current().float(f64::NAN),
+                _ => return Err(Error::domain(format!("CSV column {name:?} needs a numeric fill")))
             };
-            let numbers = parsed.into_iter().zip(&cells).enumerate().map(|(i, (n, s))| match n {
-                Some(n) => Ok(Value::Number(n)), None if absent[i] => Ok(Value::Number(fill.clone())),
-                None => Err(Error::domain(format!("CSV row {}, column {}: invalid number {s:?}", i + 1 + usize::from(header), j + 1)))
-            }).collect::<Result<Vec<_>, _>>()?;
-            crate::data::typed_column(
-                "•csv", &name, crate::data::imported(vec![cells.len()], numbers, |i| absent[i], Value::integer(0)).described("invalid CSV column")?,
-                typed.as_ref(), absent.contains(&true))?
+            let numbers = parsed.into_iter().zip(&cells).enumerate().map(|(i, (n, s))| match (n, s) {
+                (Some(n), _) => Ok(Value::Number(n)), (None, None) => Ok(Value::Number(fill.clone())),
+                (None, Some(s)) => Err(Error::domain(format!("CSV row {}, column {}: invalid number {s:?}", i + 1 + usize::from(header), j + 1)))
+            }).collect::<Result<_, _>>()?;
+            let column = crate::data::imported(vec![cells.len()], numbers, |i| cells[i].is_none(), Value::integer(0)).described("invalid CSV column")?;
+            crate::data::typed_column("•csv", &name, column, typed.as_ref(), cells.contains(&None))?
         } else {
             let fill = match fill {
                 Some(Fill::Text(s)) => s, None => String::new(), _ => return Err(Error::domain(format!("CSV column {name:?} needs a text fill")))
             };
             let mut texts = keyed::Texts::default();
-            keyed::texts(&[cells.len()], cells.iter().zip(&absent).map(|(s, &a)| texts.text(if a { &fill } else { s })).collect())
-                .described("invalid CSV column")?
+            keyed::texts(&[cells.len()], cells.iter().map(|s| texts.text(s.unwrap_or(&fill))).collect()).described("invalid CSV column")?
         };
         result.push(column);
     }

@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 pub(crate) enum SelectionKind { Item, Elements }
 
 // Labels exist only in a selective-assignment expression, never in name bindings. Zero is fill, skipped on assignment. Nested items retain whole-item paths.
-pub(crate) struct Labels { places: Places, nested: HashMap<usize, (Value, Vec<usize>)> }
+pub(crate) struct Labels { level: u64, places: Places, nested: HashMap<usize, (Value, Vec<usize>)> }
 
 /// Where each label leads. Label `k` is the `k`th place, counting from 1. An array with no nested items labels its items by their offsets, so it needs no paths.
 enum Places { Offsets(usize), Paths(Vec<Vec<usize>>) }
@@ -33,16 +33,18 @@ fn offsets(ids: &[i64], n: usize) -> Result<Vec<usize>, Error> {
 pub(crate) enum Read { Walk(Selection), Ids(Value, SelectionKind) }
 
 impl Labels {
-    /// Labels for every item of `original`, built item by item: each atom's place as a path, and each nested array kept by its storage id. The labels array itself stands for the whole of `original`.
-    fn new(original: &Value) -> Result<(Self, Value), Error> {
-        let mut labels = Self { places: Places::Paths(vec![]), nested: HashMap::new() };
+    /// Labels at level `level` for every item of `original`, built item by item: each atom's place as a path, and each nested array kept by its storage id. The labels array itself stands for the whole of `original`.
+    fn new(level: u64, original: &Value) -> Result<(Self, Value), Error> {
+        let mut labels = Self { level, places: Places::Paths(vec![]), nested: HashMap::new() };
         let array = labels.build(original, &mut Vec::new())?;
         labels.nested.insert(array.storage_id(), (array.clone(), vec![]));
         Ok((labels, array))
     }
-    /// What `selected`, a selector's result at label level `level`, selects, or `None` where it holds no labels at that level. Several items whose labels map the root by an entry for each axis (`Mapping::entries`), fills included, read as a walk over the root, with no ids. A write through that walk skips the positions that reach no item. The root itself, passed through unchanged as one item, is a path that a write replaces whole.
-    pub(crate) fn read(&mut self, selected: &Value, level: u64) -> Option<Read> {
-        let Some(l) = at_level(selected, level) else {
+    /// `value` with these labels taken off.
+    pub(crate) fn strip(&self, value: &Value) -> Value { strip(value, self.level) }
+    /// What `selected`, a selector's result at the labels' level, selects, or `None` where it holds no labels at that level. Several items whose labels map the root by an entry for each axis (`Mapping::entries`), fills included, read as a walk over the root, with no ids. A write through that walk skips the positions that reach no item. The root itself, passed through unchanged as one item, is a path that a write replaces whole.
+    pub(crate) fn read(&mut self, selected: &Value) -> Option<Read> {
+        let Some(l) = at_level(selected, self.level) else {
             // A map over no cells gives an empty result with no labels. It selects nothing, so its write writes nothing.
             return selected.is_empty()
                 .then(|| Read::Ids(Value::integers(selected.layout().clone(), Vec::new()).expect("an empty layout holds no ids"), SelectionKind::Elements));
@@ -299,10 +301,10 @@ pub(crate) fn strip(value: &Value, level: u64) -> Value {
 pub(crate) fn labelled(root: &Value, level: u64) -> Result<(Labels, Value), Error> {
     let simple = root.is_simple();
     if matches!(root, Value::Array(_)) && !root.is_empty() && simple {
-        let labels = Labels { places: Places::Offsets(root.len()), nested: HashMap::new() };
+        let labels = Labels { level, places: Places::Offsets(root.len()), nested: HashMap::new() };
         return Ok((labels, Labelled::mapped(level, SelectionKind::Item, root.clone(), root.layout().clone(), false, Mapping::Linear(1))));
     }
-    let (labels, ids) = Labels::new(root)?;
+    let (labels, ids) = Labels::new(level, root)?;
     Ok((labels, Labelled::given(level, SelectionKind::Item, root.clone(), ids, root.clone())))
 }
 

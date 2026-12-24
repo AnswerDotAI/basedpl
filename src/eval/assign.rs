@@ -1,7 +1,7 @@
 //! Assignment: plain, destructuring, modified and selective.
 
 use super::{
-    ArrayBinding, Binding, Function, INVALID_SELECTION, NO_TARGET, OperatorNode, STRAND_TARGET, Session,
+    ABSENT, ArrayBinding, Binding, Function, INVALID_SELECTION, NO_TARGET, OperatorNode, STRAND_TARGET, Session,
     binder::{Binder, Category, Entity, Rule, Term, atop, narrow}, fusion_report, undefined
 };
 use crate::{
@@ -104,8 +104,7 @@ impl Session {
             operand > 0 && matches!(category, Category::Function) && (self.holds_array(&nodes[operand - 1]) || !self.assignment_names(&nodes[operand..]));
         let start = if modified { self.trailing_operand(nodes, operand)?.0 } else { operand };
         if start > 0 && self.holds_array(&nodes[start]) && self.holds_array(&nodes[start - 1]) {
-            let span = Span { source: nodes[start].span.source.clone(), range: nodes[start - 1].span.range.start..nodes[start].span.range.end };
-            return Err(Error::new(ErrorKind::Syntax, STRAND_TARGET).at(&span));
+            return Err(Error::new(ErrorKind::Syntax, STRAND_TARGET).at(&nodes[start - 1].span.to(&nodes[start].span)));
         }
         Ok(start)
     }
@@ -133,14 +132,18 @@ impl Session {
         Ok(())
     }
 
-    /// Assigns `value` to `target`, or applies a monadic modified assignment when no value follows `←`.
-    #[inline]
-    pub(super) fn assigned(&self, target: &[Node], value: Option<Binding>, span: &Span) -> Result<Binding, Error> {
-        let Some(value) = value else {
-            return if self.modify_monadic(target)? { Ok(Binding::NoResult) } else { Err(Error::new(ErrorKind::Syntax, NO_TARGET).at(span)) };
-        };
-        self.assign(target, &value)?;
-        Ok(value)
+    /// Assigns `value` to the target of the `←` at `span`, which ends `nodes`, or applies a monadic modified assignment when no value follows `←`: `a(f)←` sets `a` to `f a` and gives no result. Gives where the target starts, and the value.
+    pub(super) fn assigned(&self, nodes: &[Node], value: Option<Binding>, span: &Span) -> Result<(usize, Binding), Error> {
+        let error = |kind, message| Err(Error::new(kind, message).at(span));
+        let begin = nodes.iter().rposition(|n| matches!(n.kind, NodeKind::Assign)).map_or(0, |j| j + 1);
+        if begin == nodes.len() { return error(ErrorKind::Syntax, NO_TARGET); }
+        let start = begin + self.assignment_start(&nodes[begin..])?;
+        let target = &nodes[start..];
+        match value {
+            Some(Binding::NoResult) => error(ErrorKind::Value, "assignment requires a value"), Some(Binding::Absent) => error(ErrorKind::Value, ABSENT),
+            Some(value) => { self.assign(target, &value)?; Ok((start, value)) } None if self.modify_monadic(target)? => Ok((start, Binding::NoResult)),
+            None => error(ErrorKind::Syntax, NO_TARGET)
+        }
     }
 
     /// Assigns `value` to `target`. `fusion_report` reports an assignment that computed a pending value, as display and destructuring do, as `←`.
@@ -360,14 +363,13 @@ impl Session {
         let right = &value.clone().into_value(&nodes[0].span)?;
         let span = crate::syntax::cover(nodes);
         let mark = crate::explain::itemwise_mark();
-        let mut nodes = self.selection_members(nodes).into_owned();
+        let mut nodes = self.selection_members(nodes);
         self.extend_selected(&mut nodes, false)?;
         let (binding, selection, values) = match self.direct_target(&mut nodes)? {
             Some((binding, selection)) => (binding, selection, right.clone()),
             None => {
-                let (level, selected) = self.with_level(crate::transform::Kind::Label, |level| (level, self.selection_expression(&nodes, level)));
-                let (binding, mut labels, selected) = selected?;
-                let read = labels.read(&selected, level);
+                let (binding, mut labels, selected) = self.with_level(crate::transform::Kind::Label, |level| self.selection_expression(&nodes, level))?;
+                let read = labels.read(&selected);
                 // The labelled value holds the array too, so dropping it lets the write change the array in place.
                 drop(selected);
                 let read = read.ok_or_else(|| Error::domain("function is not valid for selective assignment").at(&span))?;
@@ -462,8 +464,7 @@ impl Session {
             }
             NodeKind::Group(inner) | NodeKind::Run(inner) => self.selection_expression(inner, level)?,
             _ if root > 0 && self.holds_array(&nodes[root - 1]) && self.holds_array(&nodes[root]) => {
-                let span = Span { source: span.source.clone(), range: nodes[root - 1].span.range.start..span.range.end };
-                return Err(Error::new(ErrorKind::Syntax, STRAND_TARGET).at(&span));
+                return Err(Error::new(ErrorKind::Syntax, STRAND_TARGET).at(&nodes[root - 1].span.to(span)));
             }
             _ => return Err(Error::new(ErrorKind::Syntax, "selection must end in an array name").at(span)),
         };

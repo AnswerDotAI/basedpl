@@ -12,7 +12,7 @@ try:
     from fastws.cargo import cargo
     from rustymath import timing
 except ModuleNotFoundError as e: raise ModuleNotFoundError(f"{e.name} isn't installed. bpl-tests is basedpl's contributor tool and needs its dev dependencies: pip install 'basedpl[dev]'", name=e.name) from e
-from .procs import JOB_ENV, bounded, kill_group
+from .procs import JOB_ENV, bounded, _stop_job
 from fastcore.script import parse_cli
 from fastcore.basics import chunked, listify
 from fastcore.meta import delegates
@@ -1503,10 +1503,7 @@ def _run(steps, logs, jobs, keep_going):
     owner = not os.environ.get(JOB_ENV)
     def end(name, status):
         p, log, start, _ = running.pop(name)
-        if owner: kill_group(p)
-        elif p.poll() is None:
-            p.kill()
-            p.wait()
+        _stop_job(p, owner)
         rows[name] = (name, status, time.monotonic()-start, log)
     try:
         while pending or running:

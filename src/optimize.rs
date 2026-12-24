@@ -43,24 +43,21 @@ fn run<F: Native + Float + Factor>(f: &Function, options: &Options, start: &Valu
     let report = options.boolean("report", false)?;
     let batch = options.boolean("batch", false)?;
     let check = |task| settings.check(task, n).map_err(Error::from);
-    let start = || point.value(&x);
     // A method that can use a derivative linearises once at the start, which finds whether `∂` differentiates `f`, and gives its value there.
     let derivatives = if solve { matches!(method, None | Some(Method::LevenbergMarquardt | Method::Cg | Method::Minres)) } else {
         let task = Task::Minimize { gradient: true };
         check(task)?;
         settings.method_for(task, n) == Method::Lbfgs
     };
-    let last = if !derivatives { None } else {
-        match crate::derivative::linearized(f, None, &start()?, span) {
-            Ok(lin) => Some((point_key(&x), lin)), Err(e) if matches!(e.kind, ErrorKind::Unsupported) => None, Err(e) => return Err(e)
-        }
+    let mut operand = Operand { f, point, last: None, affine: linear, span };
+    let differentiable = derivatives && match operand.linearized(&x) {
+        Ok(_) => true, Err(e) if matches!(e.kind, ErrorKind::Unsupported) => false, Err(e) => return Err(e)
     };
-    let differentiable = last.is_some();
     let found = if !solve {
         if derivatives && !differentiable { check(Task::Minimize { gradient: false })?; }
-        optimize::minimize(&mut Goal { cost: f, last, shape: point, batch, span }, &x, &settings)?
+        optimize::minimize(&mut Goal { operand, batch }, &x, &settings)?
     } else {
-        let r0 = match &last { Some((_, lin)) => lin.value.clone(), None => f.call_array(None, &start()?, span)? };
+        let r0 = operand.value(&x)?;
         let first = reals::<F>(&r0)?;
         let m = first.len();
         // A square linear system takes no products with the transpose, so it's solved directly, not through normal equations that would square A's condition number.
@@ -69,7 +66,7 @@ fn run<F: Native + Float + Factor>(f: &Function, options: &Options, start: &Valu
         let precondition = options.values.get("precondition").map(|g| match g {
             Value::Function(g) => Ok(g.clone()), _ => Err(Error::domain("⇄ precondition must be a function"))
         }).transpose()?;
-        let mut residual = Residual { f, precondition, point, values: Point::of(&r0, width), products: adjoint, affine: linear, last, span };
+        let mut residual = Residual { operand, precondition, values: Point::of(&r0, width), products: adjoint };
         if linear { optimize::solve_affine(&mut residual, &x, &first, &settings)? } else { optimize::solve(&mut residual, &x, &first, &settings)? }
     };
     point.result(&found, report)
@@ -85,12 +82,6 @@ impl<'a> Point<'a> {
     fn value<F: Native>(&self, x: &[F]) -> Result<Value, Error> {
         if self.atom { return Ok(Value::Number(Number::float(x[0].wide(), self.width))); }
         Value::floats(self.layout.clone(), self.width, x.iter().map(|v| v.wide())).described("invalid point")
-    }
-
-    /// Calls `f` on the point `x`, with `left` as its left argument, and reads its numbers into `out`. A result with another number of them gives LENGTH with `message`.
-    fn call<F: Native + Float>(&self, f: &Function, left: Option<&Value>, x: &[F], out: &mut [F], message: &str, span: &Span) -> Result<(), Error> {
-        let y = f.call_array(left, &self.value(x)?, span)?;
-        fill(out, &y, message)
     }
 
     /// The candidates in `xs`, one point after another, along a new last axis of `start`'s layout.
@@ -111,83 +102,90 @@ impl<'a> Point<'a> {
     }
 }
 
-/// The linearisation of `f` at `x`, from `last` where it was made at `x`, or at any point where `affine`, because an affine map's derivative is the same everywhere. A value, a gradient and products at one point then run `f` once.
-fn linearized_at<'a, F: Native>(
-    last: &'a mut Option<(Vec<f64>, Linearized)>, f: &Function, point: &Point<'_>, x: &[F], affine: bool, span: &Span) -> Result<&'a Linearized, Error> {
-    let key = point_key(x);
-    if !matches!(last, Some((k, _)) if affine || *k == key) { *last = Some((key, crate::derivative::linearized(f, None, &point.value(x)?, span)?)); }
-    Ok(&last.as_ref().expect("a linearisation was just made").1)
+/// The operand `f` on points that `point` lays out, with its last linearisation and the point where that was made. A value, a gradient and products at one point then run `f` once.
+struct Operand<'a> {
+    f: &'a Function, point: Point<'a>, last: Option<(Vec<f64>, Linearized)>,
+    /// Whether `f` is affine, so that its derivative is the same everywhere and one linearisation serves every point.
+    affine: bool, span: &'a Span,
 }
 
-/// The cache key of the point `x` in `linearized_at`.
-fn point_key<F: Native>(x: &[F]) -> Vec<f64> { x.iter().map(|v| v.wide()).collect() }
+impl Operand<'_> {
+    fn call<F: Native>(&self, x: &[F]) -> Result<Value, Error> { self.f.call_array(None, &self.point.value(x)?, self.span) }
+
+    /// The linearisation of `f` at `x`: the last one, where that serves `x`, or a new one.
+    fn linearized<F: Native>(&mut self, x: &[F]) -> Result<&Linearized, Error> {
+        let key: Vec<f64> = x.iter().map(|v| v.wide()).collect();
+        if !matches!(&self.last, Some((k, _)) if self.affine || *k == key) {
+            self.last = Some((key, crate::derivative::linearized(self.f, None, &self.point.value(x)?, self.span)?));
+        }
+        Ok(&self.last.as_ref().expect("a linearisation was just made").1)
+    }
+
+    /// `f`'s value at `x`, from its linearisation there once `∂` has differentiated it.
+    fn value<F: Native>(&mut self, x: &[F]) -> Result<Value, Error> { if self.last.is_some() { Ok(self.linearized(x)?.value.clone()) } else { self.call(x) } }
+}
 
 /// The operand as `rustymath::optimize` minimizes it. Where `∂` differentiates it and the search runs L-BFGS, each value comes from a linearisation that also gives the gradient there.
-struct Goal<'a> { cost: &'a Function, last: Option<(Vec<f64>, Linearized)>, shape: Point<'a>, batch: bool, span: &'a crate::Span }
+struct Goal<'a> { operand: Operand<'a>, batch: bool }
 
 impl<F: Native + Float> Objective<F> for Goal<'_> {
     type Error = Error;
 
     fn value(&mut self, x: &[F]) -> Result<F, Error> {
-        let y = if self.last.is_some() { linearized_at(&mut self.last, self.cost, &self.shape, x, false, self.span)?.value.clone() }
-        else { self.cost.call_array(None, &self.shape.value(x)?, self.span)? };
-        real(&y).map(F::narrow).map_err(|_| Error::domain("⇄ needs its function to give one real number"))
+        real(&self.operand.value(x)?).map(F::narrow).map_err(|_| Error::domain("⇄ needs its function to give one real number"))
     }
 
     fn batch(&self) -> bool { self.batch }
 
     /// One call of the operand on every candidate, which gives one value for each.
     fn values(&mut self, xs: &[F], out: &mut [F]) -> Result<(), Error> {
-        let ys = self.cost.call_array(None, &self.shape.candidates(xs, out.len())?, self.span)?;
+        let Operand { f, point, span, .. } = &self.operand;
+        let ys = f.call_array(None, &point.candidates(xs, out.len())?, span)?;
         fill(out, &ys, "⇄ needs its function to give one value for each candidate")
     }
 
-    fn has_gradient(&self) -> bool { self.last.is_some() }
+    fn has_gradient(&self) -> bool { self.operand.last.is_some() }
 
     fn gradient(&mut self, x: &[F], g: &mut [F]) -> Result<(), Error> {
-        let gradient = linearized_at(&mut self.last, self.cost, &self.shape, x, false, self.span)?.gradient(self.span)?;
+        let span = self.operand.span;
+        let gradient = self.operand.linearized(x)?.gradient(span)?;
         fill(g, &gradient, "⇄ needs its function to give one real number")
     }
 }
 
 /// The operand as a mapping from a point to its residuals, with the products that `∂` gives where it differentiates `f`, from one tape at each point, and the preconditioner of option `precondition` for a linear solve. `values` lays out a cotangent as the residuals are laid out.
 struct Residual<'a> {
-    f: &'a Function,
+    operand: Operand<'a>,
     /// Option `precondition`, whose function takes and gives arrays of the start's layout.
-    precondition: Option<Function>, point: Point<'a>, values: Point<'a>,
-    /// Whether `∂` gives products with `f`'s Jacobian and its transpose, as the linearisation at the start found.
+    precondition: Option<Function>, values: Point<'a>,
+    /// Whether `∂` gives products with the operand's Jacobian and its transpose, as the linearisation at the start found.
     products: bool,
-    /// Whether `f` is affine, so that one tape serves every point.
-    affine: bool, last: Option<(Vec<f64>, Linearized)>, span: &'a crate::Span,
 }
+
+/// The message for an operand whose residuals change in number.
+const RESIDUALS: &str = "⇄ needs its function to give the same number of residuals at every point";
 
 impl<F: Native + Float> Mapping<F> for Residual<'_> {
     type Error = Error;
 
-    fn value(&mut self, x: &[F], out: &mut [F]) -> Result<(), Error> {
-        self.point.call(self.f, None, x, out, "⇄ needs its function to give the same number of residuals at every point", self.span)
-    }
+    fn value(&mut self, x: &[F], out: &mut [F]) -> Result<(), Error> { fill(out, &self.operand.call(x)?, RESIDUALS) }
 
     fn has_vjp(&self) -> bool { self.products }
 
     fn vjp(&mut self, u: &[F], x: &[F], out: &mut [F]) -> Result<(), Error> {
         let u = self.values.value(u)?;
-        let product = linearized_at(&mut self.last, self.f, &self.point, x, self.affine, self.span)?.vjp(u, self.span)?;
-        fill(out, &product, "⇄ needs its function to give the same number of residuals at every point")
+        let span = self.operand.span;
+        fill(out, &self.operand.linearized(x)?.vjp(u, span)?, RESIDUALS)
     }
 
     fn has_jvp(&self) -> bool { self.products }
 
     /// The derivative along `v` that `∂` gives. Where a later point reaches code that `∂` can't differentiate, it declines, and rustymath takes differences for that Jacobian and later ones.
     fn jvp(&mut self, v: &[F], x: &[F], out: &mut [F]) -> Result<bool, Error> {
-        let direction = self.point.value(v)?;
-        match linearized_at(&mut self.last, self.f, &self.point, x, self.affine, self.span) {
-            Ok(lin) => {
-                fill(out, &lin.jvp(&direction, self.span)?, "⇄ needs its function to give the same number of residuals at every point")?;
-                Ok(true)
-            }
-            Err(e) if matches!(e.kind, ErrorKind::Unsupported) => { self.products = false; Ok(false) }
-            Err(e) => Err(e),
+        let (direction, span) = (self.operand.point.value(v)?, self.operand.span);
+        match self.operand.linearized(x) {
+            Ok(lin) => fill(out, &lin.jvp(&direction, span)?, RESIDUALS).map(|()| true),
+            Err(e) if matches!(e.kind, ErrorKind::Unsupported) => { self.products = false; Ok(false) } Err(e) => Err(e)
         }
     }
 
@@ -195,7 +193,8 @@ impl<F: Native + Float> Mapping<F> for Residual<'_> {
 
     fn precondition(&mut self, v: &[F], out: &mut [F]) -> Result<(), Error> {
         let m = self.precondition.as_ref().expect("`solve_linear` asks only for a preconditioner it has");
-        self.point.call(m, None, v, out, "⇄ needs the preconditioner to give one number for each variable", self.span)
+        let y = m.call_array(None, &self.operand.point.value(v)?, self.operand.span)?;
+        fill(out, &y, "⇄ needs the preconditioner to give one number for each variable")
     }
 }
 

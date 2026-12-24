@@ -12,7 +12,7 @@ rust-version = "1.100"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-rustymath = { version = ">=0.1.68, <1", default-features = false }
+rustymath = { version = ">=0.1.69, <1", default-features = false }
 rustymath-buffer = ">=0.1.65, <1"
 rustymath-timing = ">=0.1.60, <1"
 pyo3 = ">=0.29.2, <1"
