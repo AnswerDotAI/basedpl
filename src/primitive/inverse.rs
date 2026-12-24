@@ -1,6 +1,7 @@
 //! Inverses of primitives (`⍣¯1`).
 
 use super::*;
+use rustymath::layout::Layout as CoreLayout;
 
 pub(crate) fn inverse(p: Primitive, bound: Option<(&Value, bool)>, right: &Value, axis: Option<&Value>, span: &Span) -> Result<Value, Error> {
     use crate::number::{Arithmetic::*, Math::{Circle, Gcd, Lcm, Log, Nor, Pi, Power, Root}};
@@ -23,24 +24,22 @@ pub(crate) fn inverse(p: Primitive, bound: Option<(&Value, bool)>, right: &Value
         }
     }
     let call = |p: Primitive, x: Option<&Value>, y: &Value| match axis { Some(axis) => p.call_axes(x, y, axis, span), None => p.call(x, y, span) };
+    let checked = |candidate| checked(p, bound.map(|(a, _)| a), candidate, right, span);
     if let Some((a, first)) = bound {
+        let along = || axis.map(|axis| single_axis(&resolve_axes(axis, right)?, right.shape().len())).transpose();
         if matches!(p, Arithmetic(Times | Divide))
             && a.elements().try_fold(false, |zero, e| Ok::<_, crate::error::Stop>(zero || matches!(e.observed()?, Plain::Number(n) if n.is_zero())))? {
                 return Err(Error::domain("zero multiplier/divisor has no inverse"));
             }
         return match p {
             p if first && let Some(q) = p.left_inverse() => call(q, Some(a), right),
-            Replicate if first => {
-                let axis = axis.map(|a| single_axis(&resolve_axes(a, right)?, right.shape().len())).transpose()?;
-                replicate(a, right, axis, true, None)
-            }
+            Replicate if first => replicate(a, right, along()?, true, None),
             Arithmetic(Plus) => call(Arithmetic(Minus), Some(right), a),
             Arithmetic(Minus) => call(Arithmetic(Plus), Some(right), a),
             Arithmetic(Times) => call(Arithmetic(Divide), Some(right), a),
             Arithmetic(Divide) if first => call(p, Some(a), right),
             Arithmetic(Divide) => call(Arithmetic(Times), Some(right), a),
-            Compare(Comparison::NotEqual) if boolean_array(a) && boolean_array(right) => call(p, Some(a), right),
-            Compare(Comparison::Equal) if boolean_array(a) && boolean_array(right) => call(p, Some(a), right),
+            Compare(Comparison::Equal | Comparison::NotEqual) if boolean_array(a) && boolean_array(right) => call(p, Some(a), right),
             Math(Power) => call(Math(Root), Some(a), right),
             Math(Root) if first => call(Math(Power), Some(right), a),
             Math(Root) => call(Math(Log), Some(right), a),
@@ -53,18 +52,15 @@ pub(crate) fn inverse(p: Primitive, bound: Option<(&Value, bool)>, right: &Value
                 if left == first && !a.matches(right, span)? { return Err(Error::domain("the result must match the fixed argument")); }
                 Ok(right.clone())
             }
-            Ravel | CatenateFirst => {
-                let axis = axis.map(|x| single_axis(&resolve_axes(x, right)?, right.shape().len())).transpose()?;
-                inverse_catenate(a, first, right, axis, matches!(p, CatenateFirst), span)
-            }
-            Shape if first => checked(p, Some(a), Ravel.call(None, right, span), right, span),
+            Ravel | CatenateFirst => inverse_catenate(a, first, right, along()?, matches!(p, CatenateFirst), span),
+            Shape if first => checked(Ravel.call(None, right, span)),
             Iota if first => {
                 let positions = Value::new(vec![1], vec![right.clone()]).described("invalid positions")?;
-                checked(p, Some(a), Index.call(Some(&positions), a, span), right, span)
+                checked(Index.call(Some(&positions), a, span))
             }
-            Keys if first => checked(p, Some(a), crate::keyed::deconstruct(a, right).described("invalid axis keys"), right, span),
+            Keys if first => checked(crate::keyed::deconstruct(a, right).described("invalid axis keys")),
             Windows if first => inverse_windows(a, right, span),
-            Enclose | Nest if first => checked(p, Some(a), joined(right, span), right, span),
+            Enclose | Nest if first => checked(joined(right, span)),
             _ => Err(Error::domain("this bound function has no known inverse")),
         };
     }
@@ -88,8 +84,7 @@ pub(crate) fn inverse(p: Primitive, bound: Option<(&Value, bool)>, right: &Value
         Nest => Ok(if right.is_unit() { right.disclose().clone() } else { right.clone() }),
         Iota => {
             let counter = if right.shape().len() == 1 && matches!(right.prototype(), Value::Number(_)) { Tally } else { Shape };
-            let candidate = counter.call(None, right, span)?;
-            Ravel.call(None, &candidate, span)
+            Ravel.call(None, &counter.call(None, right, span)?, span)
         }
         Mix => split(right, None),
         Drop => Mix.call(None, right, span),
@@ -99,11 +94,11 @@ pub(crate) fn inverse(p: Primitive, bound: Option<(&Value, bool)>, right: &Value
         Grade(down) => {
             let ranks = Grade(false).call(None, right, span);
             let candidate = if down { ranks.and_then(|r| Arithmetic(Minus).call(Some(&Value::integer(right.len() as i64 - 1)), &r, span)) } else { ranks };
-            checked(p, None, candidate, right, span)
+            checked(candidate)
         }
         Execute => crate::system::write_literal(None, right, span),
-        Ravel => checked(p, None, Ok(right.clone()), right, span),
-        CatenateFirst => checked(p, None, if matches!(right.shape(), [_, 1]) { Ravel.call(None, right, span) } else { Ok(right.clone()) }, right, span),
+        Ravel => checked(Ok(right.clone())),
+        CatenateFirst => checked(if matches!(right.shape(), [_, 1]) { Ravel.call(None, right, span) } else { Ok(right.clone()) }),
         Windows => inverse_windows(&Value::integer(2), right, span),
         _ => Err(Error::domain("this primitive has no known inverse")),
     }
@@ -142,13 +137,12 @@ fn inverse_windows(a: &Value, right: &Value, span: &Span) -> Result<Value, Error
     checked(Windows, Some(a), candidate(), right, span)
 }
 
-/// The argument that catenates with the fixed `a` to give `right`, checked by catenating again.
+/// The argument that catenates with the fixed `a` to give `right`, checked by catenating again. `right` without the cells that joining `a` to it would add.
 fn inverse_catenate(a: &Value, first: bool, right: &Value, axis: Option<usize>, leading: bool, span: &Span) -> Result<Value, Error> {
-    let rank = right.shape().len();
-    let k = axis.unwrap_or(if leading { 0 } else { rank.saturating_sub(1) });
-    let n = if a.shape().len() == rank { a.shape()[k] as i64 } else { 1 };
-    let counts = (0..rank).map(|i| { if i != k { 0 } else if first { n } else { -n } }).collect();
-    let y = Primitive::Drop.call(Some(&Value::integers(vec![rank], counts).described("invalid catenate inverse")?), right, span)?;
+    let [cells, given] = [a, right].map(|v| CoreLayout::from(v.shape()));
+    let (joined, _) = catenated(&cells, &given, axis, leading)?;
+    let counts: Vec<_> = joined.shape().iter().zip(right.shape()).map(|(&n, &r)| if first { n as i64 - r as i64 } else { r as i64 - n as i64 }).collect();
+    let y = Primitive::Drop.call(Some(&Value::integers(vec![counts.len()], counts).described("invalid catenate inverse")?), right, span)?;
     let back = if first { catenate(a, &y, axis, leading)? } else { catenate(&y, a, axis, leading)? };
     if !back.matches(right, span)? { return Err(Error::domain("no argument catenates with the fixed one to give this result")); }
     Ok(y)
@@ -183,8 +177,7 @@ fn inverse_where(right: &Value) -> Result<Value, Error> {
     if right.shape().len() > 1 { return Err(Error::new(Kind::Rank, "inverse where needs a vector")); }
     let mut coordinates = Vec::new();
     let mut shape = Vec::new();
-    for e in right.elements() {
-        let a = e.clone();
+    for a in right.elements() {
         if a.shape().len() > 1 { return Err(Error::new(Kind::Rank, "inverse where coordinates must be vectors")); }
         let coordinate = a.elements().map(|e| e.observed_number().and_then(|n| n.nonnegative_integer::<usize>()).described("invalid position"))
             .collect::<Result<Vec<_>, _>>()?;

@@ -1,9 +1,8 @@
 //! The binder: the right-to-left reduction of a run's items by their categories, and the rewriting of dot access.
 
-use super::{ABSENT, Application, Binding, Bound, Function, FunctionNode, NO_TARGET, Operand, OperatorNode, Session, Step, dissect::Expression};
+use super::{ABSENT, Application, Binding, Bound, Function, FunctionNode, Operand, OperatorNode, Session, Step, dissect::Expression};
 use crate::{
-    At, Described, Error, ErrorKind, Source, Span, Value, primitive::{Builtin, OperatorKind, Primitive, Superscript},
-    syntax::{ListForm, Node, NodeKind, ScriptKind}
+    At, Described, Error, ErrorKind, Source, Span, Value, primitive::{OperatorKind, Primitive, Superscript}, syntax::{ListForm, Node, NodeKind, ScriptKind}
 };
 use std::{borrow::Cow, sync::Arc};
 
@@ -17,27 +16,14 @@ impl Session {
         };
         if !contains(&dot) || !contains(&bracket) { return Cow::Borrowed(nodes); }
         let flat: Vec<_> = nodes.iter().flat_map(|n| match &n.kind { NodeKind::Run(inner) => &inner[..], _ => std::slice::from_ref(n) }).cloned().collect();
-        let group = |nodes: Vec<Node>| Node { span: crate::syntax::cover(&nodes), kind: NodeKind::Group(nodes) };
-        let (mut out, mut i, mut changed) = (Vec::with_capacity(flat.len()), 0, false);
-        while i < flat.len() {
-            let Some(head) = flat.get(i + 1).filter(|_| dot(&flat[i])) else {
-                out.push(flat[i].clone());
-                i += 1;
-                continue;
-            };
+        // Where the bracket is that ends the section or tail which the `.` at the start of `nodes` opens, the nodes before that `.`, and the operand that it takes from them.
+        let opened = |nodes: &[Node], before: &[Node]| {
+            let head = nodes.get(1).filter(|_| dot(&nodes[0]))?;
             let immediate = bracket(head);
-            let explicit = !crate::syntax::touching(&flat[i], head) || matches!(head.kind, NodeKind::Operator(_) | NodeKind::Script(ScriptKind::Super, _));
-            if !immediate && !(explicit && self.starts_with_operator(&flat[i + 1..])) {
-                out.push(flat[i].clone());
-                i += 1;
-                continue;
-            }
-            let Some(end) = flat[i + 1..].iter().take_while(|n| !matches!(n.kind, NodeKind::Assign)).position(bracket).map(|j| i + 1 + j) else {
-                out.push(flat[i].clone());
-                i += 1;
-                continue;
-            };
-            let prefix = self.members_with(&out);
+            let explicit = !crate::syntax::touching(&nodes[0], head) || matches!(head.kind, NodeKind::Operator(_) | NodeKind::Script(ScriptKind::Super, _));
+            if !immediate && !(explicit && self.starts_with_operator(&nodes[1..])) { return None; }
+            let end = 1 + nodes[1..].iter().take_while(|n| !matches!(n.kind, NodeKind::Assign)).position(bracket)?;
+            let prefix = self.members_with(before);
             let subject = prefix.len().checked_sub(1).and_then(|mut start| {
                 if matches!(prefix[start].kind, NodeKind::Assign) { return None; }
                 while start > 0 && self.static_category(&prefix[start]).valence() == Some(false) && crate::syntax::touching(&prefix[start - 1], &prefix[start])
@@ -45,23 +31,29 @@ impl Session {
                 self.trailing_operand(&prefix[start..], prefix.len() - start).ok().filter(|(_, c)| matches!(c, Category::Value | Category::Function))
                     .map(|(_, c)| (start, c))
             });
-            if immediate && subject.is_some() {
+            if immediate && subject.is_some() { return None; }
+            let mut before = prefix.into_owned();
+            let root = subject.map(|(start, category)| (Node::group(before.split_off(start)), category));
+            Some((end, before, root))
+        };
+        let (mut out, mut i, mut changed) = (Vec::with_capacity(flat.len()), 0, false);
+        while i < flat.len() {
+            let Some((end, before, root)) = opened(&flat[i..], &out) else {
                 out.push(flat[i].clone());
                 i += 1;
                 continue;
-            }
-            out = prefix.into_owned();
-            let root = subject.map(|(start, category)| (group(out.split_off(start)), category));
-            let identity = Node { kind: NodeKind::Function(Builtin::Primitive(Primitive::Identity(false))), span: flat[i].span.clone() };
-            let selector = group(vec![identity, flat[i].clone(), flat[end].clone()]);
-            let modified = group(crate::syntax::runs(std::iter::once(selector).chain(flat[i + 1..end].iter().cloned()).collect()));
+            };
+            let (at, end) = (&flat[i], i + end);
+            let selector = Node::group(vec![Node::function(Primitive::Identity(false), &at.span), at.clone(), flat[end].clone()]);
+            let modified = Node::group(crate::syntax::runs(std::iter::once(selector).chain(flat[i + 1..end].iter().cloned()).collect()));
             let mut lowered = vec![modified];
             if let Some((root, category)) = root {
-                if category == Category::Function { lowered.push(Node { kind: NodeKind::Operator(OperatorKind::Atop), span: flat[i].span.clone() }); }
+                if category == Category::Function { lowered.push(Node { kind: NodeKind::Operator(OperatorKind::Atop), span: at.span.clone() }); }
                 lowered.push(root);
             }
             crate::syntax::reorder_reads(&mut lowered);
-            out.push(group(lowered));
+            out = before;
+            out.push(Node::group(lowered));
             (i, changed) = (end + 1, true);
         }
         if changed { Cow::Owned(crate::syntax::runs(out)) } else { Cow::Borrowed(nodes) }
@@ -75,37 +67,21 @@ impl Session {
     }
 
     /// Rewrite a writable target's dot reads and numeric subscripts to selection calls.
-    pub(super) fn selection_members<'a>(&self, nodes: &'a [Node]) -> Cow<'a, [Node]> {
-        let members = match self.sections(nodes) {
-            Cow::Borrowed(nodes) => self.members_with(nodes), Cow::Owned(nodes) => Cow::Owned(self.members_with(&nodes).into_owned())
-        };
-        let Some(last) = members.last() else { return members };
-        match &last.kind {
-            NodeKind::Group(inner) | NodeKind::Run(inner) => {
-                let inner = self.selection_members(inner);
-                if matches!(inner, Cow::Borrowed(_)) { return members; }
-                let kind = if matches!(last.kind, NodeKind::Run(_)) { NodeKind::Run(inner.into_owned()) } else { NodeKind::Group(inner.into_owned()) };
-                let mut out = members.into_owned();
-                out.last_mut().unwrap().kind = kind;
-                Cow::Owned(out)
+    pub(super) fn selection_members(&self, nodes: &[Node]) -> Vec<Node> {
+        let mut out = self.members_with(&self.sections(nodes)).into_owned();
+        match out.last_mut().map(|n| &mut n.kind) {
+            Some(NodeKind::Group(inner) | NodeKind::Run(inner)) => *inner = self.selection_members(inner),
+            Some(NodeKind::Script(ScriptKind::Sub, index)) => {
+                let index = NodeKind::Literal(index.clone());
+                let Ok((start, _)) = self.trailing_operand(&out, out.len() - 1) else { return out };
+                let span = out.pop().unwrap().span;
+                let mut call = vec![Node { kind: index, span: span.clone() }, Node::function(Primitive::Index, &span)];
+                call.extend(self.selection_members(&out.split_off(start)));
+                out.push(Node::group(call));
             }
-            NodeKind::Script(ScriptKind::Sub, index) => {
-                let index = Node { kind: NodeKind::Literal(index.clone()), span: last.span.clone() };
-                let Ok((start, _)) = self.trailing_operand(&members, members.len() - 1) else { return members };
-                let mut out = members.into_owned();
-                let subscript = out.pop().unwrap();
-                let inner = out.split_off(start);
-                let span = crate::syntax::cover(&inner);
-                let inner = self.selection_members(&inner).into_owned();
-                let item = if inner.len() == 1 { inner.into_iter().next().unwrap() } else { Node { kind: NodeKind::Group(inner), span } };
-                let span = Span { source: item.span.source.clone(), range: item.span.range.start..subscript.span.range.end };
-                out.push(Node {
-                    kind: NodeKind::Group(vec![index, Node { kind: NodeKind::Function(Builtin::Primitive(Primitive::Index)), span: subscript.span }, item]),
-                    span });
-                Cow::Owned(out)
-            }
-            _ => members,
+            _ => (),
         }
+        out
     }
     /// Rewrite dot reads.
     pub(super) fn members_with<'a>(&self, nodes: &'a [Node]) -> Cow<'a, [Node]> {
@@ -119,8 +95,7 @@ impl Session {
                     && matches!(out.last().map(|n| &n.kind), Some(NodeKind::Script(ScriptKind::Sub, _))))
                 && let Ok((start, _)) = self.trailing_operand(&out, out.len()) {
                     let inner = out.split_off(start);
-                    let span = crate::syntax::cover(&inner);
-                    out.push(Node { kind: NodeKind::Group(inner), span });
+                    out.push(Node::group(inner));
                     on_function = false;
                 }
             if let (NodeKind::Operator(OperatorKind::Product), Some(next)) = (&nodes[i].kind, nodes.get(i + 1)) {
@@ -140,17 +115,13 @@ impl Session {
                 };
                 if let Some(root) = root {
                     let kind = match (read, &next.kind) {
-                        (Some((key, function)), _) => Some(NodeKind::Group(vec![
-                            key, Node { kind: NodeKind::Function(Builtin::Primitive(function)), span: nodes[i].span.clone() }, root.clone(),
-                        ])),
-                        (None, kind)
+                        (Some((key, function)), _) => Some(NodeKind::Group(vec![key, Node::function(function, &nodes[i].span), root.clone()])), (None, kind)
                             if matches!(kind, NodeKind::Group(_)) || matches!(kind, NodeKind::ArrayLiteral(literal) if literal.form == ListForm::Rows) =>
-                        { Some(NodeKind::Scope(Box::new(root.clone()), Box::new(next.clone()))) }
-                        _ => None,
+                        { Some(NodeKind::Scope(Box::new(root.clone()), Box::new(next.clone()))) } _ => None
                     };
                     if let Some(kind) = kind {
                         let root = out.pop().expect("a root was found");
-                        out.push(Node { kind, span: Span { source: next.span.source.clone(), range: root.span.range.start..next.span.range.end } });
+                        out.push(Node { kind, span: root.span.to(&next.span) });
                         i += 2;
                         continue;
                     }
@@ -166,15 +137,14 @@ impl Session {
             i += 1;
         }
         // `ⱼ`, `ₑ` or `ᵣ` joins the items it touches once they're bound, as one group (`syntax::joined_term`): `v₁ⱼT.b` joins `1⌷v` and `'b'⊃T`. The left item takes the superscripts it touches, as a literal does, so `x²ⱼy` joins `x²` and `y`. `ₑ` joins first, as in the literal `1ⱼ2ₑ3`, which is `1ⱼ2000`. An `ᵣ` that joins nothing becomes the mark `ᵣ`. An `ⱼ` or `ₑ` beside a function, or apart from an item, stays for `resolve` to reject.
-        use crate::syntax::{Joiner, cover, joined_term, touching};
+        use crate::syntax::{Joiner, joined_term, touching};
         for exponent in [true, false] {
             let mut i = 1;
             while i + 1 < out.len() {
                 let NodeKind::Joiner(joiner) = out[i].kind else { i += 1; continue; };
                 let mut start = i - 1;
                 while start > 0 && self.static_category(&out[start]).is_script() && touching(&out[start - 1], &out[start]) { start -= 1; }
-                let left =
-                    if start + 1 == i { out[start].clone() } else { Node { kind: NodeKind::Group(out[start..i].to_vec()), span: cover(&out[start..i]) } };
+                let left = if start + 1 == i { out[start].clone() } else { Node::group(out[start..i].to_vec()) };
                 if matches!(joiner, Joiner::Exponent) != exponent || !touching(&left, &out[i]) || !touching(&out[i], &out[i + 1]) || !self.holds_array(&left)
                     || !self.holds_array(&out[i + 1]) { i += 1; continue; }
                 let joined = joined_term(left, joiner, &out[i].span, out[i + 1].clone());
@@ -210,7 +180,7 @@ impl Session {
             let mut node = node.clone();
             while out.last().is_some_and(|before| !matches!(before.kind, NodeKind::Assign)) && starts(&node) {
                 let before = out.pop().expect("a node is before this run");
-                let span = Span { source: before.span.source.clone(), range: before.span.range.start..node.span.range.end };
+                let span = before.span.to(&node.span);
                 let before = match before.kind { NodeKind::Run(run) => Node { kind: NodeKind::Group(run), span: before.span }, _ => before };
                 let NodeKind::Run(inner) = node.kind else { unreachable!() };
                 node = Node { kind: NodeKind::Run(std::iter::once(before).chain(inner).collect()), span };
@@ -588,53 +558,37 @@ impl Binder {
         if let Some(seed) = seed { binder.push(seed); }
         loop {
             crate::cancel::check().at(&nodes[0].span)?;
-            let next = if pending.is_empty() && assignment.is_none() && cursor > 0 {
+            if pending.is_empty() && assignment.is_none() && cursor > 0 {
                 cursor -= 1;
-                let i = cursor;
-                let node = &nodes[i];
-                if matches!(node.kind, NodeKind::Assign) { assignment = Some(i); None } else {
-                    let range = narrow(&node.span.range);
-                    // Each run acts as one token; a trailing dyadic operator takes the next run as its right operand.
-                    let entity = if matches!(&node.kind, NodeKind::Run(inner) if session.ends_in_dyadic_operator(inner)) {
-                        let NodeKind::Run(inner) = &node.kind else { unreachable!() };
+                let node = &nodes[cursor];
+                let range = narrow(&node.span.range);
+                // Each run acts as one token; a trailing dyadic operator takes the next run as its right operand.
+                let entity = match &node.kind {
+                    NodeKind::Assign => { assignment = Some(cursor); continue; }
+                    NodeKind::Run(inner) if session.ends_in_dyadic_operator(inner) => {
                         let Some(right) = binder.stack.pop() else {
                             return Err(Error::new(ErrorKind::Syntax, "an operator at the end of a run needs a right operand after it").at(&node.span));
                         };
                         // The run counts toward the depth limit, like a parenthesized group.
                         Entity::held(Bound { shy: false, ..session.nested(inner, |session| Self::evaluate_seeded(inner, session, right))? }, range)
-                    } else if matches!(node.kind, NodeKind::Group(_) | NodeKind::Run(_)) { Self::nested(node, session)? }
-                    else { Entity::held(Bound { shy: false, ..session.resolve(node)? }, range) };
-                    Some(entity)
-                }
-            } else { None };
-            if let Some(left) = pending.last() {
-                if Self::shifts(left, &binder.stack) { binder.push(pending.pop().unwrap()); continue; }
-            } else if let Some(left) = next {
-                if Self::shifts(&left, &binder.stack) { binder.push(left); continue; }
-                pending.push(left);
+                    }
+                    NodeKind::Group(_) | NodeKind::Run(_) => Self::nested(node, session)?,
+                    _ => Entity::held(Bound { shy: false, ..session.resolve(node)? }, range),
+                };
+                // Most nodes shift at once and skip `pending`, so a call seldom allocates it.
+                if Self::shifts(&entity, &binder.stack) { binder.push(entity); continue; }
+                pending.push(entity);
+            } else if pending.last().is_some_and(|left| Self::shifts(left, &binder.stack)) {
+                binder.push(pending.pop().unwrap());
+                continue;
             } else if binder.stack.len() < 2 {
-                if let Some(i) = assignment.take() {
-                    let begin = nodes[..i].iter().rposition(|n| matches!(n.kind, NodeKind::Assign)).map_or(0, |j| j + 1);
-                    if begin == i { return Err(Error::new(ErrorKind::Syntax, NO_TARGET).at(&nodes[i].span)); }
-                    let range = narrow(&nodes[i].span.range);
-                    // With nothing after `←`, `a(f)←` sets `a` to `f a` and gives no result.
-                    let value = match binder.stack.pop() {
-                        None => None,
-                        Some(entity) => {
-                            let value = entity.value(source)?;
-                            if matches!(value, Binding::NoResult) {
-                                return Err(Error::new(ErrorKind::Value, "assignment requires a value").at(&nodes[i].span));
-                            }
-                            if matches!(value, Binding::Absent) { return Err(Error::new(ErrorKind::Value, ABSENT).at(&nodes[i].span)); }
-                            Some(value)
-                        }
-                    };
-                    cursor = begin + session.assignment_start(&nodes[begin..i])?;
-                    let value = session.assigned(&nodes[cursor..i], value, &nodes[i].span)?;
-                    pending.push(Entity::new(Term::Binding(value), range, true, None));
-                    continue;
-                }
-                break;
+                let Some(i) = assignment.take() else { break };
+                let span = &nodes[i].span;
+                let value = binder.stack.pop().map(|entity| entity.value(source)).transpose()?;
+                let (start, value) = session.assigned(&nodes[..i], value, span)?;
+                cursor = start;
+                pending.push(Entity::new(Term::Binding(value), narrow(&span.range), true, None));
+                continue;
             }
             loop {
                 if let Some(call) = binder.reduce(session.capture.get(), source)? {

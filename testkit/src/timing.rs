@@ -241,7 +241,7 @@ pub fn footer(file: &File, case: &JsonValue) -> (String, Vec<Count>) {
     }
     (label(file, case), counts)
 }
-/// Counts each selected speed case at its fixture's counted size, on one thread with compiling off. One warm run precedes the measured run, or `n` measured runs in a `steps` section. Instructions and allocated bytes are divided by fixture `n`. A successful measurement retaining a large allocation repeats once to distinguish cache preparation from continued retention, using the reference runner's policy. This takes no timing hold. Allocated bytes are 0 without the `rustymath_timing::Counting` allocator.
+/// Counts each selected speed case at its fixture's counted size, on one thread with compiling off. One warm run precedes three measurements, each of one run, or of `n` runs in a `steps` section. The lowest count is kept, because the counter also counts work that interrupts a run. Instructions and allocated bytes are divided by fixture `n`. A successful measurement retaining a large allocation repeats once to distinguish cache preparation from continued retention, using the reference runner's policy. This takes no timing hold. Allocated bytes are 0 without the `rustymath_timing::Counting` allocator.
 pub fn counts(files: &[File], only: Option<Selection<'_>>, interrupt: &InterruptHandle) -> Result<Vec<Counted>, String> {
     rustymath::memory::set_checks(true);
     let mut result = Vec::new();
@@ -253,16 +253,19 @@ pub fn counts(files: &[File], only: Option<Selection<'_>>, interrupt: &Interrupt
         let (mut run, mut failed) = (runner(session, code, interrupt).map_err(|failed| failure(code, failed))?, None);
         run(&mut failed);
         if let Some(failed) = failed.take() { return Err(failure(code, failed)); }
-        let (measured, left) = crate::held_back(|| {
-            let (((), bytes), instructions) = rustymath_timing::instructions(|| {
-                rustymath_timing::bytes(|| { for _ in 0..runs { run(&mut failed) } })
-            });
-            failed.take().map_or(Ok((bytes, instructions)), |failed| Err(failure(code, failed)))
+        let (measured, left) = crate::held_back(|| -> Result<_, String> {
+            let mut measure = || {
+                let (((), bytes), instructions) = rustymath_timing::instructions(|| {
+                    rustymath_timing::bytes(|| { for _ in 0..runs { run(&mut failed) } })
+                });
+                failed.take().map_or(Ok((instructions, bytes.allocated)), |failed| Err(failure(code, failed)))
+            };
+            Ok(measure()?.min(measure()?).min(measure()?))
         }, Result::is_ok);
-        let (bytes, instructions) = measured?;
+        let (instructions, allocated) = measured?;
         if left > 0 { return Err(format!("{code}: each of two runs left {left} or more bytes held in large allocations")); }
         let (label, counts) = footer(file, case);
-        result.push(Counted { section: section.into(), label, measured: [instructions.map(|i| i as f64 / n), Some(bytes.allocated as f64 / n)], counts });
+        result.push(Counted { section: section.into(), label, measured: [instructions.map(|i| i as f64 / n), Some(allocated as f64 / n)], counts });
         Ok(())
     })?;
     Ok(result)

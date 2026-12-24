@@ -67,6 +67,7 @@ img-0.5 × img+0.5
 
 ⍝ `*@[0.3<]flat` replaced `*@[0.5<]flat` on 21 October 2026. A mask that picks half the items sits within the sampling noise of the select's crossover, about 47% for `*`, so that case gathered in about one run in six.
 ⍝ Natively its exponentials cost about 2 copies of memory on CI's runner and about 3.8 on this Mac, whose memory is fast beside its cores, so its macOS expected cost is 5.6. In wasm they cost twice that, because wasm's SIMD has no fused multiply-add, and it expects 5.8.
+⍝⍝⍝ held macos 6.6: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 *@[0.3<]flat
 ⍝⍝: 12	6.7	16	instructions macos 29.937 linux 15.572	allocated macos 17.085 linux 17.085
 

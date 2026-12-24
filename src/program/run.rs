@@ -10,23 +10,27 @@ use std::borrow::Cow;
 #[derive(Debug)]
 pub(crate) enum Unit { Node(usize), Pending(usize), Blocks(super::blocks::Blocks) }
 
-/// The units a replay runs, in order, with the values that go after each unit: those that no later unit reads.
+/// The units a replay runs, in order, each with the values that go after it: those that no later unit reads.
 #[derive(Debug)]
-pub(crate) struct Plan { pub(crate) units: Vec<Unit>, pub(crate) drops: Vec<Vec<usize>> }
+pub(crate) struct Plan { pub(crate) units: Vec<(Unit, Vec<usize>)> }
 
 /// The values a replay has so far, and the values of the program's inputs.
 struct Replay<'a> { program: &'a Program, values: Vec<Option<Value>>, inputs: &'a [&'a Value] }
 
+/// `value`, which the node that `read` names gives, as `read` reads it.
+fn given(program: &Program, value: Value, read: &Read) -> Value {
+    if read.view(&program.nodes) { through(&value, read, &program.nodes).into_owned() } else { value }
+}
+
 /// The value that `read` gives, taken from its node's value in `values`.
 pub(crate) fn taken(program: &Program, values: &mut [Option<Value>], read: &Read) -> Value {
-    let value = values[read.of].take().expect("a read's node has its value");
-    if read.view(&program.nodes) { through(&value, read, &program.nodes).into_owned() } else { value }
+    given(program, values[read.of].take().expect("a read's node has its value"), read)
 }
 
 /// The values of `program`'s nodes after a replay on `inputs` from `plan`'s units in order, by node, which hold the result's and each output's value. A block stage whose inputs don't suit it runs its nodes on their own instead.
 pub(crate) fn values(program: &Program, plan: &Plan, inputs: &[&Value], span: &Span) -> Result<Vec<Option<Value>>, Error> {
     let mut r = Replay { program, values: vec![None; program.nodes.len()], inputs };
-    for (unit, drops) in plan.units.iter().zip(&plan.drops) {
+    for (unit, drops) in &plan.units {
         match unit {
             Unit::Node(j) => r.node(*j, drops, span)?, Unit::Pending(j) => r.pending(*j, span)?,
             Unit::Blocks(b) => match b.run(&mut r.values) { Some(result) => result?, None => { for &j in &b.nodes { r.node(j, &[], span)?; } } }
@@ -38,7 +42,7 @@ pub(crate) fn values(program: &Program, plan: &Plan, inputs: &[&Value], span: &S
 
 /// The program's result. A plan of ordinary nodes can run a lone step on its bound operands directly.
 pub(crate) fn replay(program: &Program, plan: &Plan, inputs: &[&Value], span: &Span) -> Result<Value, Error> {
-    if plan.units.iter().all(|u| matches!(u, Unit::Node(_))) { if let Some(value) = lone(program, inputs, span) { return value; } }
+    if plan.units.iter().all(|(u, _)| matches!(u, Unit::Node(_))) { if let Some(value) = lone(program, inputs, span) { return value; } }
     Ok(taken(program, &mut values(program, plan, inputs, span)?, &program.result))
 }
 
@@ -52,9 +56,7 @@ pub(crate) fn lone(program: &Program, inputs: &[&Value], span: &Span) -> Option<
     if !program.nodes.iter().enumerate().all(|(i, _)| i == j || leaf(i).is_some()) { return None; }
     if crate::settings::verifies() { super::verify::check(program); }
     let result = run(step, &program.nodes, &|i| leaf(i).expect("a lone step reads inputs or held values"), None, &node.desc, span);
-    Some(
-        result.and_then(|value| checked(node, j, value, span))
-            .map(|value| if program.result.view(&program.nodes) { through(&value, &program.result, &program.nodes).into_owned() } else { value }))
+    Some(result.and_then(|value| checked(node, j, value, span)).map(|value| given(program, value, &program.result)))
 }
 
 /// Stores a completed step at its declared kind and checks the value against its description.

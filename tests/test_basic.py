@@ -9,6 +9,7 @@ def test_token_separator_linear():
     from basedpl.syntax import linear
     assert linear('h⁝m') == 'h(m)'
     assert linear('f⍣3⁝0') == 'f⍣3(0)'
+    assert linear('[h⁝m f2]') == '[h(m) ; f(2)]'
     assert linear('•prefs ["hanzi_aliases":$t]\nf次3隔5').endswith('f次3(5)')
     for source in ('"⁝"', '_⁝', '⍝ ⁝', ')⁝'): assert linear(source) == source
 

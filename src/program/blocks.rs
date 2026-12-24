@@ -105,11 +105,11 @@ fn one_item(map: &Mapping, read: Reading, run: usize) -> bool {
     !matches!(read, Reading::Tabled) && (matches!(map, Mapping::Single) || map.repeats().is_some_and(|r| r >= run))
 }
 
-/// A block stage: steps on `n` items, which read the program's arrays in `inputs` through their maps and its atoms in `constants`, then store the steps that `stores` names as the program's values, and fold the last step where `fold` says. `extra` lists the stored steps that write outputs of their own: each stored step but the last, which writes the value's slots, unless the fold reads the last. `slots` gives each step's buffer, of the type that `kinds` gives. `count` is the number of buffers that the steps would take if every buffer had one type, which with `size`, the bytes of the widest type that a step computes at, sizes the blocks. `converted` holds each step's constants at its type, where the program holds every constant that the stage reads, and `laid` the stage's split into blocks under the sizes in force when it was made. `plain` says whether every input reads in place over any range, as a repeated item or the identity, and `tables` holds each tabled input's runs: their length and stride, and the offset of each run's first item (`Mapping::runs`). `parts` splits the steps into the runs that each run computes in turn (`Part`), and `folding` is the kernel that folds the last step for a stage of one compiled part (`Blocks::over`). `nodes` are the program's nodes that the stage computes, and `glyphs` their glyphs, for `•explain`.
+/// A block stage: steps on `n` items, which read the program's arrays in `inputs` through their maps and its atoms in `constants`, then store the steps that something outside the stage reads as the program's values, and fold the last step where `fold` says. `extra` lists the stored steps that write outputs of their own: each stored step but the last, which writes the value's slots, unless the fold reads the last. `slots` gives each step's buffer, of the type that `kinds` gives. The last step's is the last buffer, which holds the block that the fold reads, and without a fold it has none. `count` is the number of buffers that the steps would take if every buffer had one type, which with `size`, the bytes of the widest type that a step computes at, sizes the blocks. `converted` holds each step's constants at its type, where the program holds every constant that the stage reads, and `laid` the stage's split into blocks under the sizes in force when it was made. `plain` says whether every input reads in place over any range, as a repeated item or the identity, and `tables` holds each tabled input's runs: their length and stride, and the offset of each run's first item (`Mapping::runs`). `parts` splits the steps into the runs that each run computes in turn (`Part`), and `folding` is the kernel that folds the last step for a stage of one compiled part (`Blocks::over`). `nodes` are the program's nodes that the stage computes, and `glyphs` their glyphs, for `•explain`.
 pub(crate) struct Blocks {
-    n: usize, inputs: Vec<Input>, constants: Vec<usize>, steps: Vec<BlockStep>, stores: Vec<usize>, extra: Vec<usize>, fold: Option<BlockFold>,
-    slots: Vec<Option<usize>>, kinds: Vec<DType>, count: usize, size: usize, converted: Option<Vec<[Option<Number>; 3]>>, laid: Laid, direct: ReadPlan,
-    single: ReadPlan, plain: bool, parts: Vec<Part>, glyphs: String, pub(crate) nodes: Vec<usize>, #[cfg(native_jit)] folding: Option<Compiling>,
+    n: usize, inputs: Vec<Input>, constants: Vec<usize>, steps: Vec<BlockStep>, extra: Vec<usize>, fold: Option<BlockFold>, slots: Vec<Option<usize>>,
+    kinds: Vec<DType>, count: usize, size: usize, converted: Option<Vec<[Option<Number>; 3]>>, laid: Laid, direct: ReadPlan, single: ReadPlan,
+    #[cfg(native_jit)] plain: bool, parts: Vec<Part>, glyphs: String, pub(crate) nodes: Vec<usize>, #[cfg(native_jit)] folding: Option<Compiling>,
     #[cfg(native_jit)] declines: Vec<&'static str>, #[cfg(native_jit)] tables: Vec<Option<(usize, isize, Vec<usize>)>>
 }
 
@@ -128,6 +128,16 @@ impl BlockStep {
     fn made(&self) -> DType { if self.booleans { DType::Boolean } else { self.at } }
     /// The earlier steps that this step reads.
     fn reads(&self) -> impl Iterator<Item = usize> + '_ { self.operands.iter().flatten().filter_map(|o| match *o { Operand::Step(t) => Some(t), _ => None }) }
+    /// Node `j`'s step, which gives items that `desc` describes.
+    fn new(j: usize, desc: &Desc, op: Op, operands: [Option<Operand>; 3], at: DType, tolerance: Tolerance, map: rustymath::operation::Map) -> Self {
+        Self { j, op, operands, at, tolerance, booleans: desc.dtype() == DType::Boolean, desc: desc.clone(), map }
+    }
+    /// The step of a call that `plan` plans, or `None` where a stage can't compute it.
+    fn call(j: usize, desc: &Desc, plan: Pervasive, operands: [Option<Operand>; 3]) -> Option<Self> {
+        let at = computes(&plan, desc.dtype())?;
+        let map = rustymath::operation::Map::Kernel(plan.kernel()?.clone(), plan.numeric.settings_for(plan.computes()?));
+        Some(Self::new(j, desc, Op::Map(plan), operands, at, Tolerance::EXACT, map))
+    }
     /// The step's constant operands at its type: constant `k` from `number(k)`, the number of the stage's constant `k`, and a fold's identity (`identity`). `None` where `number` gives none or a number doesn't convert to the type.
     fn constants(&self, number: impl Fn(usize) -> Option<Number>) -> Option<[Option<Number>; 3]> {
         let mut at = std::array::from_fn(|_| None);
@@ -199,103 +209,13 @@ enum Store { Buffer(usize), Out(usize), Last }
 #[derive(Clone, Copy)]
 enum Scalar { Input(usize), Constant(usize, usize), Stride(usize) }
 
-impl Blocks {
-    /// The block stage that computes `members`, the nodes of a group of `n` items, with compiled parts where its steps lower (`parted`). A step that a node outside the stage reads, or whose value the caller takes (`Program::takes`), is stored. `None` where a step reads a step of the stage through a map other than the identity, or a copy's map doesn't compose with agreement's.
-    fn new(program: &Program, readers: &[Vec<usize>], members: &[usize], n: usize) -> Option<Self> {
-        let mut b = Blocks { n, inputs: Vec::new(), constants: Vec::new(), steps: Vec::new(), stores: Vec::new(), extra: Vec::new(), fold: None,
-            slots: Vec::new(), kinds: Vec::new(), count: 0, size: 0, converted: None, direct: ReadPlan::input(0, n),
-            single: ReadPlan::copy(0, 1, Mapping::Single, n, Missing::Default),
-            laid: Laid { sizes: crate::settings::Sizes::DEFAULT, block: 0, reads: Vec::new(), plans: Vec::new() }, glyphs: String::new(),
-            nodes: members.to_vec(), plain: false, parts: Vec::new(), #[cfg(native_jit)] folding: None, #[cfg(native_jit)] declines: Vec::new(),
-            #[cfg(native_jit)] tables: Vec::new() };
-        for &j in members {
-            let node = &program.nodes[j];
-            let Origin::Step(step) = &node.origin else { return None };
-            let shape = node.desc.shape();
-            let made = |op, operands, at, tolerance, map| BlockStep { j, op, operands, at, tolerance, booleans: node.desc.dtype() == DType::Boolean,
-                desc: node.desc.clone(), map };
-            match step {
-                Step::Map { left, right, plan } => {
-                    let at = computes(plan, node.desc.dtype())?;
-                    let x = match left { Some(r) => Some(b.operand(program, members, r, &r.pointwise(&program.nodes), shape)?), None => None };
-                    let y = b.operand(program, members, right, &right.pointwise(&program.nodes), shape)?;
-                    let map = rustymath::operation::Map::Kernel(plan.kernel()?.clone(), plan.numeric.settings_for(plan.computes()?));
-                    b.steps.push(made(Op::Map(plan.clone()), [x, Some(y), None], at, Tolerance::EXACT, map));
-                }
-                Step::Convert { of, numeric } => {
-                    let y = b.operand(program, members, of, &Mapping::Linear(1), shape)?;
-                    let input = program.nodes[of.of].desc.dtype();
-                    let tolerance = numeric.tolerance_of(input);
-                    let conversion = rustymath::convert::Conversion { input, output: node.desc.dtype(), kind: rustymath::convert::ConversionKind::Floor };
-                    let map = rustymath::operation::Map::Convert(conversion, Settings { tolerance }, false);
-                    b.steps.push(made(Op::Convert, [None, Some(y), None], node.desc.dtype(), tolerance, map));
-                }
-                Step::Select { mask, yes, no } => {
-                    let [m, x, y] = [mask, yes, no].map(|r| b.operand(program, members, r, &r.pointwise(&program.nodes), shape));
-                    let at = node.desc.dtype();
-                    let map = rustymath::operation::Map::Kernel(
-                        Kernel::new(rustymath::Choose, rustymath::domain::Variant { dtype: at, checked: false, wrapping: true }),
-                        Settings { tolerance: Tolerance::EXACT });
-                    b.steps.push(made(Op::Select, [Some(x?), Some(y?), Some(m?)], at, Tolerance::EXACT, map));
-                }
-                Step::Copy { .. } => {}
-                &Step::Fold { p, axis, ref of, ref seed, .. } => match short_fold(program, j) {
-                    // The first of two short folds runs as the second's steps.
-                    Some(_) if partial(program, readers, j) && readers[j].iter().all(|r| members.contains(r)) => {}
-                    Some((copy, axes)) => {
-                        if node.desc.layout.count() != n { return None; }
-                        b.window(program, members, j, p, copy, &axes)?;
-                    }
-                    None => {
-                        let shape = of.layout.shape();
-                        let dims = [crate::array::count(&shape[..axis]), shape[axis], crate::array::count(&shape[axis + 1..])];
-                        let current = Numeric::current();
-                        let numeric = Numeric { fixed: node.desc.kind.fixed.or(current.fixed), ..current };
-                        b.fold = Some(BlockFold { j, p, dims, desc: node.desc.clone(), seed: seed.as_ref().map(|s| s.of), numeric,
-                            settings: numeric.settings_for(program.nodes[of.of].desc.dtype()), kernel: None });
-                    }
-                },
-                _ => return None,
-            }
-        }
-        let last = b.steps.len().checked_sub(1)?;
-        b.stores = (0..b.steps.len()).filter(|&s| {
-            let j = b.steps[s].j;
-            b.steps.get(s + 1).is_none_or(|t| t.j != j) && (program.takes(j) || readers[j].iter().any(|r| !members.contains(r)))
-        }).collect();
-        if b.fold.is_none() && !b.stores.contains(&last) { return None; }
-        b.extra = b.stores.iter().copied().filter(|&s| s != last || b.fold.is_some()).collect();
-        // A comparison at a float width that only steps at float widths read writes 1 and 0 as floats of its width, which those steps read as they read floats.
-        let float = |at: DType| matches!(at, DType::Float(_));
-        for s in (0..last).filter(|s| !b.stores.contains(s)) {
-            if float(b.steps[s].at) && b.steps[s + 1..].iter().filter(|r| r.reads().any(|t| t == s)).all(|r| float(r.at)) { b.steps[s].booleans = false; }
-        }
-        // The fold's kernel computes at the last step's type, under the fold's numeric settings, which wrap where its totals are fixed integers.
-        if let Some(fold) = &mut b.fold {
-            let items = b.steps.last()?.made();
-            fold.kernel = Some(pervasive::kernel_at(fold.p, None, items, 2, fold.numeric)?);
-        }
-        b.size = b.steps.iter().map(|s| s.at.bytes()).max()?;
-        (b.slots, b.kinds, b.count) = buffers(&b.steps);
-        b.laid = b.laid_out(crate::settings::sizes());
-        b.converted = b.steps.iter().map(|s| {
-            s.constants(|k| match &program.nodes[b.constants[k]].origin { Origin::Held(v) => v.as_number(), _ => None })
-        }).collect();
-        b.glyphs = members.iter().filter_map(|&j| match &program.nodes[j].origin { Origin::Step(step) => Some(step.glyph()), _ => None }).collect();
-        b.plain = b.inputs.iter().all(|x| matches!(*x.map, Mapping::Single | Mapping::Linear(1)));
-        #[cfg(native_jit)]
-        {
-            (b.parts, b.folding, b.declines) = b.parted(program);
-            if b.tabled() { (b.parts, b.folding, b.declines) = b.parted(program); }
-        }
-        #[cfg(not(native_jit))]
-        { b.parts = vec![Part { steps: 0..b.steps.len() }]; }
-        Some(b)
-    }
+/// What `Blocks::new` collects from `members`, the nodes of its group: the stage's inputs, constants and steps.
+struct Collected<'a> { program: &'a Program, members: &'a [usize], inputs: Vec<Input>, constants: Vec<usize>, steps: Vec<BlockStep> }
 
+impl Collected<'_> {
     /// The steps of short fold `j` by `p` along `axes` of `copy` (`short_fold`): an input for each position of those axes, which reads the copy's source through the copy's map at that position, and a step of `p` that combines each later input, as its left operand, with the total so far. A float maximum or minimum starts from the fold's identity in place of its first input, so that a NaN item leaves the total as it is, as the fold does.
-    fn window(&mut self, program: &Program, members: &[usize], j: usize, p: Primitive, copy: usize, axes: &[(usize, usize)]) -> Option<()> {
-        let (node, items) = (&program.nodes[j], &program.nodes[copy].desc);
+    fn window(&mut self, j: usize, p: Primitive, copy: usize, axes: &[(usize, usize)]) -> Option<()> {
+        let (node, items) = (&self.program.nodes[j], &self.program.nodes[copy].desc);
         let (shape, frame) = (items.shape(), node.desc.shape());
         let strides = strides(shape);
         let rest: Vec<Steps> = (0..shape.len()).filter(|a| axes.iter().all(|f| f.0 != *a)).map(|a| Steps::along(shape[a], strides[a])).collect();
@@ -306,7 +226,7 @@ impl Blocks {
                 *k /= len;
                 Some(r * strides[a])
             }).sum();
-            reads.push(self.operand(program, members, &Read::node(&program.nodes, copy), &Mapping::Steps { base, steps: rest.clone().into() }, frame)?);
+            reads.push(self.operand(&Read::node(&self.program.nodes, copy), &Mapping::Steps { base, steps: rest.clone().into() }, frame)?);
         }
         let start = reduction(p, node.desc.dtype()).filter(|&r| matches!(node.desc.dtype(), DType::Float(_)) && identity(r).is_some());
         let mut total = match start { Some(r) => Operand::Identity(r), None => reads.remove(0) };
@@ -314,17 +234,15 @@ impl Blocks {
             let constant = match total { Operand::Identity(r) => identity(r), _ => None };
             let plan = crate::plan::pervasive(
                 p, Some(items.kind), items.kind, [None, constant], [rustymath::domain::Range::ANY; 2], crate::number::Numeric::current());
-            let at = computes(&plan, node.desc.dtype())?;
             // As in a step of rustymath's `Folds`, each read is the left operand and the total the right. Beside a NaN, `Core::maximum` and `minimum` give the right operand, the total.
-            let map = rustymath::operation::Map::Kernel(plan.kernel()?.clone(), plan.numeric.settings_for(plan.computes()?));
-            self.steps.push(BlockStep { j, map, op: Op::Map(plan), operands: [Some(x), Some(total), None], at, tolerance: Tolerance::EXACT,
-                booleans: node.desc.dtype() == DType::Boolean, desc: node.desc.clone() });
+            self.steps.push(BlockStep::call(j, &node.desc, plan, [Some(x), Some(total), None])?);
             total = Operand::Step(self.steps.len() - 1);
         }
         Some(())
     }
     /// The operand that reads `read`, which agreement lays over a step's items of `frame` through `map`: a step of the stage, an atom, or an array that the stage reads through `map`, composed with the map of any copy of the stage's that it reaches it through. `None` for a step of the stage that `map` doesn't read item for item, or a copy whose map doesn't compose with `map`.
-    fn operand(&mut self, program: &Program, members: &[usize], read: &Read, map: &Mapping, frame: &[usize]) -> Option<Operand> {
+    fn operand(&mut self, read: &Read, map: &Mapping, frame: &[usize]) -> Option<Operand> {
+        let (program, members) = (self.program, self.members);
         let (mut i, mut map) = (read.of, map.clone());
         while let Origin::Step(Step::Copy { of, map: ref copy }) = program.nodes[i].origin && members.contains(&i) {
             map = if map == Mapping::Linear(1) { copy.clone() } else { copy.composed(&map, program.nodes[i].desc.shape(), frame, false)? };
@@ -347,46 +265,117 @@ impl Blocks {
         });
         Some(Operand::Input(k))
     }
+}
+
+impl Blocks {
+    /// The block stage that computes `members`, the nodes of a group of `n` items, with compiled parts where its steps lower (`parted`). A step that a node outside the stage reads, or whose value the caller takes (`Program::takes`), is stored. `None` where a step reads a step of the stage through a map other than the identity, or a copy's map doesn't compose with agreement's.
+    fn new(program: &Program, readers: &[Vec<usize>], members: &[usize], n: usize) -> Option<Self> {
+        let mut c = Collected { program, members, inputs: Vec::new(), constants: Vec::new(), steps: Vec::new() };
+        let mut fold = None;
+        for &j in members {
+            let node = &program.nodes[j];
+            let Origin::Step(step) = &node.origin else { return None };
+            let shape = node.desc.shape();
+            match step {
+                Step::Map { left, right, plan } => {
+                    let x = match left { Some(r) => Some(c.operand(r, &r.pointwise(&program.nodes), shape)?), None => None };
+                    let y = c.operand(right, &right.pointwise(&program.nodes), shape)?;
+                    c.steps.push(BlockStep::call(j, &node.desc, plan.clone(), [x, Some(y), None])?);
+                }
+                Step::Convert { of, numeric } => {
+                    let y = c.operand(of, &Mapping::Linear(1), shape)?;
+                    let input = program.nodes[of.of].desc.dtype();
+                    let tolerance = numeric.tolerance_of(input);
+                    let conversion = rustymath::convert::Conversion { input, output: node.desc.dtype(), kind: rustymath::convert::ConversionKind::Floor };
+                    let map = rustymath::operation::Map::Convert(conversion, Settings { tolerance }, false);
+                    c.steps.push(BlockStep::new(j, &node.desc, Op::Convert, [None, Some(y), None], node.desc.dtype(), tolerance, map));
+                }
+                Step::Select { mask, yes, no } => {
+                    let [m, x, y] = [mask, yes, no].map(|r| c.operand(r, &r.pointwise(&program.nodes), shape));
+                    let at = node.desc.dtype();
+                    let map = rustymath::operation::Map::Kernel(
+                        Kernel::new(rustymath::Choose, rustymath::domain::Variant { dtype: at, checked: false, wrapping: true }),
+                        Settings { tolerance: Tolerance::EXACT });
+                    c.steps.push(BlockStep::new(j, &node.desc, Op::Select, [Some(x?), Some(y?), Some(m?)], at, Tolerance::EXACT, map));
+                }
+                Step::Copy { .. } => {}
+                &Step::Fold { p, axis, ref of, ref seed, .. } => match short_fold(program, j) {
+                    // The first of two short folds runs as the second's steps.
+                    Some(_) if partial(program, readers, j) && readers[j].iter().all(|r| members.contains(r)) => {}
+                    Some((copy, axes)) => {
+                        if node.desc.layout.count() != n { return None; }
+                        c.window(j, p, copy, &axes)?;
+                    }
+                    None => {
+                        let shape = of.layout.shape();
+                        let dims = [crate::array::count(&shape[..axis]), shape[axis], crate::array::count(&shape[axis + 1..])];
+                        let current = Numeric::current();
+                        let numeric = Numeric { fixed: node.desc.kind.fixed.or(current.fixed), ..current };
+                        fold = Some(BlockFold { j, p, dims, desc: node.desc.clone(), seed: seed.as_ref().map(|s| s.of), numeric,
+                            settings: numeric.settings_for(program.nodes[of.of].desc.dtype()), kernel: None });
+                    }
+                },
+                _ => return None,
+            }
+        }
+        let Collected { inputs, constants, mut steps, .. } = c;
+        let last = steps.len().checked_sub(1)?;
+        let stores: Vec<usize> = (0..steps.len()).filter(|&s| {
+            let j = steps[s].j;
+            steps.get(s + 1).is_none_or(|t| t.j != j) && (program.takes(j) || readers[j].iter().any(|r| !members.contains(r)))
+        }).collect();
+        if fold.is_none() && !stores.contains(&last) { return None; }
+        // A comparison at a float width that only steps at float widths read writes 1 and 0 as floats of its width, which those steps read as they read floats.
+        let float = |at: DType| matches!(at, DType::Float(_));
+        for s in (0..last).filter(|s| !stores.contains(s)) {
+            if float(steps[s].at) && steps[s + 1..].iter().filter(|r| r.reads().any(|t| t == s)).all(|r| float(r.at)) { steps[s].booleans = false; }
+        }
+        let (mut slots, mut kinds, count) = buffers(&steps);
+        if let Some(fold) = &mut fold {
+            // The fold's kernel computes at the last step's type, under the fold's numeric settings, which wrap where its totals are fixed integers.
+            let items = steps[last].made();
+            fold.kernel = Some(pervasive::kernel_at(fold.p, None, items, 2, fold.numeric)?);
+            slots[last] = Some(kinds.len());
+            kinds.push(items);
+        }
+        let size = steps.iter().map(|s| s.at.bytes()).max()?;
+        let converted = steps.iter().map(|s| {
+            s.constants(|k| match &program.nodes[constants[k]].origin { Origin::Held(v) => v.as_number(), _ => None })
+        }).collect();
+        let glyphs = members.iter().filter_map(|&j| match &program.nodes[j].origin { Origin::Step(step) => Some(step.glyph()), _ => None }).collect();
+        let mut b = Blocks { n, laid: Laid::new(crate::settings::sizes(), &inputs, n, count, size), direct: ReadPlan::input(0, n),
+            single: ReadPlan::copy(0, 1, Mapping::Single, n, Missing::Default), extra: stores.into_iter().filter(|&s| s != last || fold.is_some()).collect(),
+            #[cfg(native_jit)] plain: inputs.iter().all(|x| matches!(*x.map, Mapping::Single | Mapping::Linear(1))), nodes: members.to_vec(), inputs, constants,
+            steps, fold, slots, kinds, count, size, converted, glyphs, parts: Vec::new(), #[cfg(native_jit)] folding: None,
+            #[cfg(native_jit)] declines: Vec::new(), #[cfg(native_jit)] tables: Vec::new() };
+        #[cfg(native_jit)]
+        {
+            (b.parts, b.folding, b.declines) = b.parted(program);
+            if b.tabled() { (b.parts, b.folding, b.declines) = b.parted(program); }
+        }
+        #[cfg(not(native_jit))]
+        { b.parts = vec![Part { steps: 0..b.steps.len() }]; }
+        Some(b)
+    }
 
     /// The program's nodes that the stage reads, its fold's seed included.
     pub(crate) fn reads(&self) -> impl Iterator<Item = usize> + '_ {
         self.inputs.iter().map(|x| x.of).chain(self.constants.iter().copied()).chain(self.fold.as_ref().and_then(|f| f.seed))
     }
 
-    /// Items in each block: the sizes' block size, halved until the buffers that a block fills at once hold at most `fusion::BUFFERED` bytes, or the whole rows that an input's map asks for through `Mapping::line_block`, where it skips items as a transpose's does. A block fills a buffer for each buffer that the steps would take if every buffer had one type (`count`) and reads a block of each input, every one counted at the stage's widest type: an input that `reading` copies counts twice, for its buffer and the items it gathers, and a repeated item counts as none. A fold's bits depend on this size, because a fold adds its items a block at a time.
-    fn block(&self, sizes: crate::settings::Sizes) -> usize {
-        let size = self.size;
-        let read = |m: &Mapping, block| match (reading(m, block, sizes.run), m) {
-            (Reading::Copied, _) => 2, (_, Mapping::Single | Mapping::Linear(2..)) => 0, _ => 1
-        };
-        let buffers = |block| self.count + self.inputs.iter().map(|x| read(&*x.map, block)).sum::<usize>();
-        let mut block = sizes.block;
-        while block > sizes.run && buffers(block) * block * size > crate::fusion::BUFFERED { block /= 2; }
-        self.inputs.iter().fold(block, |b, x| b.max(x.map.line_block(size)))
-    }
-
-    /// How the stage splits its items under `sizes`.
-    fn laid_out(&self, sizes: crate::settings::Sizes) -> Laid {
-        let block = self.block(sizes);
-        Laid { sizes, block, plans: self.inputs.iter().map(|x| x.plan(self.n, block)).collect(),
-            reads: self.inputs.iter().map(|x| reading(&x.map, block, sizes.run)).collect() }
-    }
-
     /// Runs with borrowed inputs and private destination buffers, publishing stored and folded values after success. `None` discards the attempt for eager execution of the stage's nodes: an input lacks a supported compact type, a constant cannot convert, or a step fails after writing private results. A failed seed combination returns its error without publishing results. Held constants and block partitions are prepared when the stage is built; changed sizes rebind its partition. Compiled parts run under `compiles`. `•explain` records two or more steps (fold included) as one fused group, with blocks, runs and copied items. A lone step reading through a copy is not a fused group.
     pub(crate) fn run(&self, values: &mut [Option<Value>]) -> Option<Result<(), crate::Error>> {
         let tally = Tally::new();
         let sizes = crate::settings::sizes();
-        let laid = if self.laid.sizes == sizes { Cow::Borrowed(&self.laid) } else { Cow::Owned(self.laid_out(sizes)) };
-        let (main, rest) = {
+        let laid = if self.laid.sizes == sizes { Cow::Borrowed(&self.laid) } else { Cow::Owned(Laid::new(sizes, &self.inputs, self.n, self.count, self.size)) };
+        let made = {
             let read = |of: usize| values[of].as_ref()?.view().filter(|v| readable(v.dtype()));
             // RM prepares a cycle's backing or a whole walking copy once, before any parallel ranges.
-            let gathered: Vec<Option<Buffer>> = self.inputs.iter().zip(&laid.reads).map(|(x, r)| match &x.gather {
-                Some(g) => {
-                    let items = g.gathered(read(x.of)?, laid.block)?;
-                    if matches!(r, Reading::Cycle) { tally.copied(items.len()); }
-                    Some(Some(items))
-                }
-                None => Some(None),
+            let gathered: Vec<Option<Buffer>> = self.inputs.iter().zip(&laid.reads).map(|(x, r)| {
+                let Some(g) = &x.gather else { return Some(None) };
+                let items = g.gathered(read(x.of)?, laid.block)?;
+                if matches!(r, Reading::Cycle) { tally.copied(items.len()); }
+                Some(Some(items))
             }).collect::<Option<_>>()?;
             let inputs: Vec<Binding<'_>> = self.inputs.iter().zip(&gathered).map(|(x, g)| match g {
                 Some(g) => Some(Binding::full(g.view())), None => read(x.of).map(Binding::full)
@@ -400,8 +389,7 @@ impl Blocks {
             };
             #[cfg(native_jit)] let compiled = self.compiles(sizes);
             #[cfg(not(native_jit))] let compiled = false;
-            let run = Run { inputs, plans: &laid.plans, direct: &self.direct, single: &self.single, constants, reads: &laid.reads, block: laid.block,
-                tally: &tally, compiled };
+            let run = Run { inputs, laid: &laid, constants, tally: &tally, compiled };
             let mut outs: Vec<Buffer> = self.extra.iter().map(|&s| Buffer::with_capacity(self.steps[s].made(), self.n)).collect();
             let shared: Vec<Option<Shared>> =
                 (0..self.steps.len()).map(|s| self.extra.iter().position(|&e| e == s).map(|k| Shared(outs[k].as_mut_ptr()))).collect();
@@ -417,18 +405,16 @@ impl Blocks {
                     (fold.j, value)
                 }
             };
-            let rest: Vec<(usize, Value)> = outs.into_iter().zip(&self.extra).map(|(mut buffer, &s)| {
-                    // SAFETY: the ranges cover `0..n`, and each wrote its items of every stored step (`range`).
-                    unsafe { buffer.set_len(self.n) };
-                    Some((self.steps[s].j, built(buffer, &self.steps[s].desc)?))
-                })
-                .collect::<Option<_>>()?;
-            (main, rest)
+            let extra = outs.into_iter().zip(&self.extra).map(|(mut buffer, &s)| {
+                // SAFETY: the ranges cover `0..n`, and each wrote its items of every stored step (`range`).
+                unsafe { buffer.set_len(self.n) };
+                Some((self.steps[s].j, built(buffer, &self.steps[s].desc)?))
+            });
+            extra.chain([Some(main)]).collect::<Option<Vec<_>>>()?
         };
         if self.steps.len() + usize::from(self.fold.is_some()) >= 2 { crate::explain::fused(|| self.glyphs.clone(), self.n, &tally); }
-        if self.fold.is_some() && !self.steps.is_empty() { crate::events::taken(crate::events::routes::FusedFold, self.n); }
-        values[main.0] = Some(main.1);
-        for (j, value) in rest { values[j] = Some(value); }
+        if self.fold.is_some() { crate::events::taken(crate::events::routes::FusedFold, self.n); }
+        for (j, value) in made { values[j] = Some(value); }
         Some(Ok(()))
     }
 
@@ -622,7 +608,7 @@ impl Blocks {
     fn written<B: Copy + Send>(
         &self, run: &Run<'_>, outs: &[Option<Shared>], last: impl for<'a, 'b> Fn(&'a mut Slots<'b, B>) -> Last<'a, 'b> + Sync) -> Option<Vec<B>> {
         let mut items = Vec::new();
-        rustymath::error::checked(|| Ok(parallel::extended(&mut items, self.n, run.block, &|range, slots| self.range(range, run, outs, &mut last(slots)))))
+        rustymath::error::checked(|| Ok(parallel::extended(&mut items, self.n, run.laid.block, &|range, slots| self.range(range, run, outs, &mut last(slots)))))
             .ok()?.then_some(items)
     }
 
@@ -648,18 +634,12 @@ impl Blocks {
 
     /// Run the stage block by block, splitting compiled runs at input repeats. Native steps bind RM reads; compiled parts prepare ABI spans. Stored steps copy to their outputs. The last step writes directly to its final output or the fold's buffer.
     fn range(&self, range: Range<usize>, run: &Run<'_>, outs: &[Option<Shared>], last: &mut Last<'_, '_>) -> bool {
-        let (block, tally) = (run.block, run.tally);
+        let tally = run.tally;
+        // One operation holds no block between steps, so it takes the whole range at once.
+        let block = if self.one_operation() && !run.compiled { range.len() } else { run.laid.block };
         let capacity = block.min(range.len());
         let mut scratch = Scratch::default();
-        if self.one_operation() && !run.compiled && !range.is_empty() {
-            tally.block();
-            tally.run();
-            let ok = self.step(&self.steps[0], run, &[], &run.constants[0], &mut scratch, range.start, range.len(), last.output());
-            tally.copied(scratch.copied());
-            return ok;
-        }
         let mut bufs: Vec<Buffer> = Vec::new();
-        let mut held = matches!(last, Last::Fold(_)).then(|| Buffer::with_capacity(self.steps[self.steps.len() - 1].made(), capacity));
         #[cfg(native_jit)]
         let mut copies: Vec<Buffer> = if run.compiled { run.inputs.iter().map(|d| Buffer::with_capacity(d.view.dtype(), 0)).collect() } else { Vec::new() };
         let mut ok = true;
@@ -675,7 +655,7 @@ impl Blocks {
             let end = range.end.min(start + block);
             let mut from = start;
             while from < end {
-                let to = run.reads.iter().fold(end, |to, r| to.min(r.end(from, run.compiled)));
+                let to = run.laid.reads.iter().fold(end, |to, r| to.min(r.end(from, run.compiled)));
                 let n = to - from;
                 tally.run();
                 #[cfg(native_jit)] let got = if run.compiled { self.prepared(run, &mut copies, from, n) } else { None };
@@ -683,36 +663,22 @@ impl Blocks {
                 for part in &self.parts {
                     #[cfg(native_jit)]
                     if part.lowered.as_ref()
-                        .is_some_and(|lowered| got.as_ref().is_some_and(|got| self.called(lowered, run, got, &mut bufs, from, n, outs, last, held.as_mut()))) {
-                            continue;
-                        }
+                        .is_some_and(|lowered| got.as_ref().is_some_and(|got| self.called(lowered, run, got, &mut bufs, from, n, outs, last))) { continue; }
                     for s in part.steps.clone() {
-                        let step = &self.steps[s];
-                        let out = outs[s].as_ref();
-                        match self.slots[s] {
-                            Some(b) => {
-                                let mut buffer = std::mem::replace(&mut bufs[b], Buffer::Booleans(Vec::new()));
-                                buffer.clear();
-                                ok &= self.step(step, run, &bufs, &run.constants[s], &mut scratch, from, n, MapOutput::Buffer(&mut buffer));
-                                // SAFETY: every output has room for the stage's items, and each parallel call owns its range.
-                                if let Some(out) = out { unsafe { write(&buffer, 0, out, from, n) } }
-                                bufs[b] = buffer;
-                            }
-                            None => match (&mut *last, &mut held) {
-                                (Last::Fold(_), Some(held)) => {
-                                    let at = held.len();
-                                    ok &= self.step(step, run, &bufs, &run.constants[s], &mut scratch, from, n, MapOutput::Buffer(held));
-                                    // SAFETY: as for the other steps.
-                                    if let Some(out) = out { unsafe { write(held, at, out, from, n) } }
-                                }
-                                (last, _) => ok &= self.step(step, run, &bufs, &run.constants[s], &mut scratch, from, n, last.output()),
-                            },
-                        }
+                        let Some(b) = self.slots[s] else { ok &= self.step(s, run, &bufs, &mut scratch, from, n, last.output()); continue; };
+                        let mut buffer = std::mem::replace(&mut bufs[b], Buffer::Booleans(Vec::new()));
+                        // The fold's block holds all its runs. Any other buffer holds one.
+                        if s + 1 < self.steps.len() { buffer.clear(); }
+                        let at = buffer.len();
+                        ok &= self.step(s, run, &bufs, &mut scratch, from, n, MapOutput::Buffer(&mut buffer));
+                        // SAFETY: every output has room for the stage's items, and each parallel call owns its range.
+                        if let Some(out) = &outs[s] { unsafe { write(&buffer, at, out, from, n) } }
+                        bufs[b] = buffer;
                     }
                 }
                 from = to;
             }
-            if let (Last::Fold(fold), Some(held)) = (&mut *last, &mut held) {
+            if let Last::Fold(fold) = last && let Some(held) = bufs.last_mut() {
                 fold(start, Folded::Held(held));
                 held.clear();
             }
@@ -730,11 +696,11 @@ impl Blocks {
         match last {
             Last::Fold(fold) => {
                 let folding = self.folding.as_ref()?;
-                let (code, [_, len, inner], block) = (folding.code()?, self.fold.as_ref()?.dims, run.block);
+                let (code, [_, len, inner], block) = (folding.code()?, self.fold.as_ref()?.dims, run.laid.block);
                 if !code.takes(block) { return None; }
                 let takes = |from: usize| {
                     let n = block.min(range.end - from);
-                    inner == 1 && from % len + n <= len && run.reads.iter().all(|r| r.end(from, true) >= from + n)
+                    inner == 1 && from % len + n <= len && run.laid.reads.iter().all(|r| r.end(from, true) >= from + n)
                 };
                 let mut to = range.start;
                 while to < range.end && (self.plain || to == range.start) && takes(to) { to = range.end.min(to + block); }
@@ -754,17 +720,17 @@ impl Blocks {
             }
             last if self.plain => {
                 let got = self.prepared(run, copies, range.start, range.len())?;
-                self.called(lowered, run, &got, &mut [], range.start, range.len(), outs, last, None).then_some(range.end)
+                self.called(lowered, run, &got, &mut [], range.start, range.len(), outs, last).then_some(range.end)
             }
             _ => None,
         }
     }
 
-    /// Runs compiled part `lowered` on the run of `n` items from item `from`, and gives true. Its kernel reads its inputs' items in `got`, the run's constants and earlier parts' buffers in `bufs`. It writes each value that leaves the part (`Store`): to its buffer, whose stored step then goes to its output in `outs`, to its output, or as the stage's last step to `last`'s slots or to `held`, the block that the fold reads. Gives false, having written nothing, where an input's items don't come as the kernel reads them.
+    /// Runs compiled part `lowered` on the run of `n` items from item `from`, and gives true. Its kernel reads its inputs' items in `got`, the run's constants and earlier parts' buffers in `bufs`. It writes each value that leaves the part (`Store`): to its buffer, whose stored step then goes to its output in `outs`, to its output, or as the stage's last step to `last`'s slots or to the last buffer, the block that the fold reads. Gives false, having written nothing, where an input's items don't come as the kernel reads them.
     #[cfg(native_jit)]
     fn called(
-        &self, lowered: &Lowered, run: &Run<'_>, got: &[View<'_>], bufs: &mut [Buffer], from: usize, n: usize, outs: &[Option<Shared>], last: &mut Last<'_, '_>,
-        held: Option<&mut Buffer>) -> bool {
+        &self, lowered: &Lowered, run: &Run<'_>, got: &[View<'_>], bufs: &mut [Buffer], from: usize, n: usize, outs: &[Option<Shared>], last: &mut Last<'_, '_>
+    ) -> bool {
         use rustymath::buffer::OutputItem;
         let Some(code) = lowered.code.code() else { return false };
         let Some((arrays, scalars, mut places, a, c)) = self.arguments(lowered, run, got, bufs, from, n, outs) else { return false };
@@ -776,18 +742,18 @@ impl Blocks {
             unsafe { code.run(n, n, &arrays[..a], &scalars[..c], &places[..k], &mut []) };
             ran_compiled(n);
         };
-        match (ends, last, held) {
-            (false, ..) => call(std::ptr::null_mut()),
-            (true, Last::Fold(_), Some(held)) => {
+        match (ends, last) {
+            (false, _) => call(std::ptr::null_mut()),
+            (true, Last::Fold(_)) => {
+                let Some(held) = bufs.last_mut() else { return false };
                 let at = held.len();
                 // SAFETY: the block has room for a block's items, and this run's `n` items follow the `at` written so far.
                 call(unsafe { held.as_mut_ptr().add(at * held.dtype().bytes()) });
                 // SAFETY: the kernel wrote items `at..at + n`.
                 unsafe { held.set_len(at + n) };
             }
-            (true, Last::Fold(_), None) => return false,
             // SAFETY: the compiled kernel initializes every one of its `n` output items.
-            (true, last, _) => {
+            (true, last) => {
                 let mut target = last.output();
                 with_item!(self.steps[self.steps.len() - 1].made(), A => {
                     let slots = A::slots(&mut target).expect("the stage's last slots have its result type");
@@ -819,7 +785,7 @@ impl Blocks {
             // Tabled reads still point at the source buffer, so its actual type must be checked before either ABI branch.
             if let jit::Read::Runs(_) = self.read(operand) {
                 let Operand::Input(k) = operand else { return None };
-                let (Reading::Tabled, Some((len, _, starts))) = (run.reads[k], self.tables[k].as_ref()) else { return None };
+                let (Reading::Tabled, Some((len, _, starts))) = (run.laid.reads[k], self.tables[k].as_ref()) else { return None };
                 *arrays.get_mut(a)? = run.inputs[k].view.as_ptr();
                 *arrays.get_mut(a + 1)? = starts.get(from / len..)?.as_ptr().cast::<u8>();
                 runs = Some([*len as u64, (len - from % len) as u64]);
@@ -874,10 +840,10 @@ impl Blocks {
     /// Geometry-normalized spans for the compiled ABI, at their actual storage dtype. Native steps use the same reads directly.
     #[cfg(native_jit)]
     fn prepared<'a>(&self, run: &'a Run<'_>, copies: &'a mut [Buffer], from: usize, n: usize) -> Option<Vec<View<'a>>> {
-        run.inputs.iter().zip(run.plans).zip(copies).enumerate().map(|(k, ((source, plan), copy))| {
-                if matches!(run.reads[k], Reading::Tabled) { return Some(source.view); }
+        run.inputs.iter().zip(&run.laid.plans).zip(copies).enumerate().map(|(k, ((source, plan), copy))| {
+                if matches!(run.laid.reads[k], Reading::Tabled) { return Some(source.view); }
                 // Cycle preparation pads the backing by a block, so borrowing across its logical period is safe.
-                if let (Reading::Cycle, Mapping::Tiled(period)) = (run.reads[k], &*self.inputs[k].map) && *period > 0 && self.inputs[k].gather.is_some() {
+                if let (Reading::Cycle, Mapping::Tiled(period)) = (run.laid.reads[k], &*self.inputs[k].map) && *period > 0 && self.inputs[k].gather.is_some() {
                     let start = from % period;
                     if let Some(view) = source.borrow(start..start + n) { return Some(view); }
                 }
@@ -891,24 +857,23 @@ impl Blocks {
     }
 
     /// Bind this run's input geometry, constant items and earlier chunk windows; RM reads, converts and writes them.
-    fn step(
-        &self, step: &BlockStep, run: &Run<'_>, bufs: &[Buffer], constants: &[Option<Number>; 3], scratch: &mut Scratch, from: usize, n: usize,
-        dest: MapOutput<'_, '_>) -> bool {
+    fn step(&self, s: usize, run: &Run<'_>, bufs: &[Buffer], scratch: &mut Scratch, from: usize, n: usize, dest: MapOutput<'_, '_>) -> bool {
+        let step = &self.steps[s];
         let mut bindings = [None; 3];
-        let mut reads = [rustymath::agreement::Read { sources: &[], plan: run.direct }; 3];
+        let mut reads = [rustymath::agreement::Read { sources: &[], plan: &self.direct }; 3];
         let mut count = 0;
-        for ((binding, operand), constant) in bindings.iter_mut().zip(&step.operands).zip(constants) {
+        for ((binding, operand), constant) in bindings.iter_mut().zip(&step.operands).zip(&run.constants[s]) {
             let Some(operand) = operand else { continue };
             let (source, plan): (&Binding<'_>, &ReadPlan) = match *operand {
-                Operand::Input(i) => (&run.inputs[i], &run.plans[i]),
+                Operand::Input(i) => (&run.inputs[i], &run.laid.plans[i]),
                 Operand::Step(s) => {
                     let buffer = &bufs[self.slots[s].expect("an earlier step that is read has a buffer")];
                     let Ok(source) = Binding::window(buffer.view().slice(0..n), from, self.n) else { return false };
-                    (binding.insert(source), run.direct)
+                    (binding.insert(source), &self.direct)
                 }
                 Operand::Constant(_) | Operand::Identity(_) => {
                     let value = constant.as_ref().expect("a run prepares its constants").view().expect("a prepared scalar has stored items");
-                    (binding.insert(Binding::full(value)), run.single)
+                    (binding.insert(Binding::full(value)), &self.single)
                 }
             };
             reads[count] = rustymath::agreement::Read { sources: std::slice::from_ref(source), plan };
@@ -969,12 +934,24 @@ fn reading(m: &Mapping, block: usize, run: usize) -> Reading {
     }
 }
 
-/// What every range of a stage's run reads: the inputs' items, each step's constants at its type, how each input reads a block (`reading`), the block size, the tally that `•explain` reads, and whether the run can use the stage's compiled parts (`Blocks::compiles`).
-struct Run<'a> {
-    inputs: Vec<Binding<'a>>, plans: &'a [ReadPlan], direct: &'a ReadPlan, single: &'a ReadPlan, constants: Cow<'a, [[Option<Number>; 3]]>,
-    reads: &'a [Reading], block: usize, tally: &'a Tally, compiled: bool
-}
+/// What every range of a stage's run reads: the inputs' items, how the stage splits its items, each step's constants at its type, the tally that `•explain` reads, and whether the run can use the stage's compiled parts (`Blocks::compiles`).
+struct Run<'a> { inputs: Vec<Binding<'a>>, laid: &'a Laid, constants: Cow<'a, [[Option<Number>; 3]]>, tally: &'a Tally, compiled: bool }
 
 /// How a stage splits its items under `sizes`, with input reads planned for that block size.
 #[derive(Clone)]
 struct Laid { sizes: crate::settings::Sizes, block: usize, reads: Vec<Reading>, plans: Vec<ReadPlan> }
+
+impl Laid {
+    /// The split of a stage of `n` items that reads `inputs`. The block size is the sizes' own, halved until the buffers that a block fills at once hold at most `fusion::BUFFERED` bytes, or the whole rows that an input's map asks for through `Mapping::line_block`, where it skips items as a transpose's does. A block fills `count` buffers, as many as the steps would take if every buffer had one type, and reads a block of each input, every one counted at `size` bytes an item, the stage's widest type: an input that `reading` copies counts twice, for its buffer and the items it gathers, and a repeated item counts as none. A fold's bits depend on this size, because a fold adds its items a block at a time.
+    fn new(sizes: crate::settings::Sizes, inputs: &[Input], n: usize, count: usize, size: usize) -> Self {
+        let read = |m: &Mapping, block| match (reading(m, block, sizes.run), m) {
+            (Reading::Copied, _) => 2, (_, Mapping::Single | Mapping::Linear(2..)) => 0, _ => 1
+        };
+        let buffers = |block| count + inputs.iter().map(|x| read(&x.map, block)).sum::<usize>();
+        let mut block = sizes.block;
+        while block > sizes.run && buffers(block) * block * size > crate::fusion::BUFFERED { block /= 2; }
+        let block = inputs.iter().fold(block, |b, x| b.max(x.map.line_block(size)));
+        Self { sizes, block, plans: inputs.iter().map(|x| x.plan(n, block)).collect(), reads: inputs.iter().map(|x| reading(&x.map, block, sizes.run)).collect()
+        }
+    }
+}

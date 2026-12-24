@@ -27,7 +27,7 @@ pub(super) fn agenda<L: Argument, R: Argument>(
         if let [no, yes, ..] = &cases[..] {
             if let Some(result) = selected(&index, [Some(no), Some(yes)], x, y, text, span)? { return Ok(Bound::from(result)); }
         }
-        return Ok(Bound::from(Cells::new(&index, x, y)?.chosen(&index, &cases, x, y, span)?));
+        return Ok(Bound::from(Cells::new(&index, x, y)?.chosen(&index, &cases, span)?));
     }
     let Value::Function(f) = fs.at(agenda_index(&index, fs.len(), span)?) else { unreachable!() };
     f.call_with(left, right, span)
@@ -76,8 +76,7 @@ fn masked(f: &Function, selector: &Value, left: Option<&Value>, right: &Value, t
     let rows = cells.marked(selector)?;
     if rows.is_empty() { return Ok(right.clone()); }
     let selection = cells.framed.selection(&rows)?;
-    let values = cells.case(f, &rows, left, right, span)?;
-    selection.write(right, &values, span)
+    selection.write(right, &cells.case(f, &rows, span)?, span)
 }
 
 /// The costs, in copies per item, that decide between a select and a gather of each case's cells (`Cells`). A gather pays `GATHERED` for every item, and `PICKED` plus the case's cost for each item that picks a case that computes. A select pays `CHOSEN` for every item, or `FUSED` where fusion runs it with the comparison that gives its mask, plus the cost of every case that computes. `GATHERED`, `PICKED` and `CHOSEN` come from a fit on 19 October 2026 on this Mac, an Apple M5 Max, to `-@[p] s` and `*@[p] s` on 65,536 floats with 10% to 90% of items picked. They put the crossover at about 22% picked for `-` and 55% for `*`. `FUSED` comes from `-@[p<]x` and `*@[p<]x` on a million floats on 20 October 2026, where a fused select cost 2.0 copies plus its kernel for `-`, and 2.3 for `*`. It puts the crossover at about 10% picked for `-` and 47% for `*`. CI's timings can refine all four.
@@ -151,8 +150,8 @@ fn select_cost(f: &Function, width: rustymath::buffer::FloatWidth) -> Option<u32
     match f.node() { FunctionNode::Primitive(Primitive::Identity(_)) => Some(0), FunctionNode::Primitive(p) => kernel(*p, false), _ => None }
 }
 
-/// A case's result, classified once: one cell for each cell that picks the case, or one item that fills them all, as `@` fills a selection.
-enum Made { Cells(Value), Fill(Value) }
+/// A case's result, classified once: one cell for each cell that picks the case, one item that fills them all, as `@` fills a selection, or the argument's own cells, which `⊢` keeps.
+enum Made { Cells(Value), Fill(Value), Kept }
 
 impl Made {
     /// `values` from a case whose cells have the list frame `rows`. A singleton fills; any other result aligns by key and needs one result per row.
@@ -162,14 +161,13 @@ impl Made {
         if values.shape().first() == rows.shape().first() { return Ok(Self::Cells(values)); }
         Err(Error::new(Kind::Length, "a case needs one result for each cell that picks it"))
     }
-    fn value(&self) -> &Value { match self { Self::Cells(v) | Self::Fill(v) => v } }
 }
 
-/// The cells of `right` along the axes that a selector's axes pair with, for `⍚` with a selector for each cell and for `@[p]`. The selector's axes pair with the argument's by name and then from the front. The selector, and a left argument that isn't a unit, are each laid over the frame as agreement lays them (`lookup`, `Laid`). Cells are read, and written, where they lie (`Framed`): no axis of either argument moves.
-struct Cells { framed: Framed, axes: Vec<usize>, lookup: Mapping, x: Option<Laid>, len: usize }
+/// The cells of `right` along the axes that a selector's axes pair with, for `⍚` with a selector for each cell and for `@[p]`. The selector's axes pair with the argument's by name and then from the front. The selector, and a left argument that isn't a unit, are each laid over the frame as agreement lays them (`lookup`, `Laid`). Cells are read, and written, where they lie (`Framed`): no axis of either argument moves. `left` is a unit left argument, which every case takes whole.
+struct Cells<'a> { framed: Framed, axes: Vec<usize>, lookup: Mapping, x: Option<Laid>, left: Option<&'a Value>, right: &'a Value, len: usize }
 
-impl Cells {
-    fn new(selector: &Value, left: Option<&Value>, right: &Value) -> Result<Self, Error> {
+impl<'a> Cells<'a> {
+    fn new(selector: &Value, left: Option<&'a Value>, right: &'a Value) -> Result<Self, Error> {
         let axes = rustymath::agreement::Agreement::paired_axes(right.layout(), selector.layout(), true);
         if axes.iter().any(|&a| a >= right.shape().len()) { return Err(Error::new(Kind::Rank, "the selector has an axis that the argument lacks")); }
         let framed = Framed::new(right.layout(), &axes)?;
@@ -177,7 +175,7 @@ impl Cells {
         let len = frame.count();
         let lookup = lookup(selector.layout(), &frame, len, "the selector doesn't agree with the argument")?;
         let x = left.filter(|x| !x.is_unit()).map(|x| Laid::new(x, &frame)).transpose()?;
-        Ok(Self { framed, axes, lookup, x, len })
+        Ok(Self { framed, axes, lookup, x, left, right, len })
     }
 
     /// The frame positions that `selector` marks 1, in order. A Boolean mask that lies in frame order goes straight to `⍸`'s kernel. Any other mask decodes as `picked` decodes it.
@@ -195,104 +193,77 @@ impl Cells {
         picked(selector, (!matches!(self.lookup, Mapping::Linear(1))).then_some(&self.lookup), self.len, cases)
     }
 
-    /// The left argument's cells at frame positions `rows`, or `None` where the left argument is a unit or absent.
-    fn left_cells(&self, rows: &[u32]) -> Result<Option<Value>, Error> { self.x.as_ref().map(|x| x.cells(rows)).transpose() }
+    /// The left argument that a case on the cells at frame positions `rows` takes: its cells at the same positions, or a unit whole.
+    fn left(&self, rows: &[u32]) -> Result<Option<Cow<'a, Value>>, Error> {
+        Ok(match &self.x { Some(x) => Some(Cow::Owned(x.cells(rows)?)), None => self.left.map(Cow::Borrowed) })
+    }
 
-    /// The result of case `f` on the cells of `right` at frame positions `rows`. `f` gets the left argument's cells at the same positions, or `left` whole where it's a unit. A constant case doesn't look at its cells.
-    fn case(&self, f: &Function, rows: &[u32], left: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {
+    /// The result of case `f` on the cells of `right` at frame positions `rows`. A constant case doesn't look at its cells.
+    fn case(&self, f: &Function, rows: &[u32], span: &Span) -> Result<Value, Error> {
         if let Some(a) = f.as_constant() { return Ok(a.clone()); }
-        let xs = self.left_cells(rows)?;
-        f.call_with(xs.map(Cow::Owned).or(left.map(Cow::Borrowed)), self.framed.read(right, rows)?, span)?.array(span)
+        f.call_with(self.left(rows)?, self.framed.read(self.right, rows)?, span)?.array(span)
     }
 
     /// `⍚` with a selector for each cell. Each case runs once, on the list of all the cells that pick it (`case`), and gives one result for each of them or one item for all of them (`Made`). Each cell picks the case that `cases_picked` gives its selector value. A case that no cell picks doesn't run. Numbers keep their kinds. A case of `⊢` doesn't run: when every other result has the argument's cells, the result starts from the argument, so `⊢`'s cells stay where they are. Otherwise `⊢`'s cells join the other results.
-    fn chosen(&self, selector: &Value, cases: &[Function], left: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {
+    fn chosen(&self, selector: &Value, cases: &[Function], span: &Span) -> Result<Value, Error> {
         let selector = &cases_picked(selector, cases.len(), span)?;
-        if self.len == 0 { return self.no_cells(selector, cases, left, right, span); }
+        if self.len == 0 { return self.no_cells(selector, cases, span); }
         let groups = self.picked(selector, cases.len())?;
         let picked: Vec<&[u32]> = groups.each().collect();
-        let keeps = |k: usize| matches!(cases[k].operation(), Some(Operation::Primitive(Primitive::Identity(false))));
         let mut made = Vec::new();
-        for (k, f) in cases.iter().enumerate() {
-            let rows = picked[k];
-            if rows.is_empty() || keeps(k) { continue; }
-            let values = self.case(f, rows, left, right, span)?;
-            let frame = listed(&self.framed.frame(), rows, &Default::default())?;
-            made.push((k, Made::new(values, &frame)?));
+        for (f, &rows) in cases.iter().zip(&picked).filter(|(_, rows)| !rows.is_empty()) {
+            let keeps = matches!(f.operation(), Some(Operation::Primitive(Primitive::Identity(false))));
+            let result = if keeps { Made::Kept } else { Made::new(self.case(f, rows, span)?, &listed(&self.framed.frame(), rows, &Default::default())?)? };
+            made.push((rows, result));
         }
-        let kept: Vec<usize> = (0..cases.len()).filter(|&k| keeps(k) && !picked[k].is_empty()).collect();
-        // The first case that some cell picks gives the fill. A kept case's cells are the argument's.
-        let fill = match (kept.first(), made.first()) {
-            (Some(&k), first) if first.is_none_or(|(j, _)| k < *j) => right.prototype(), (_, Some((_, m))) => m.value().prototype(), _ => right.prototype()
-        };
+        // The first case that some cell picks gives the fill, which the cells that pick no case take.
+        let fill = match made.first() { Some((_, Made::Cells(v) | Made::Fill(v))) => v.prototype(), _ => self.right.prototype() };
+        if let Some(&none) = picked.get(cases.len()) { made.push((none, Made::Fill(fill.clone().unit().described("invalid result")?))); }
         let cell = self.framed.cells();
-        let start = (!kept.is_empty() && made.iter().all(|(_, m)| matches!(m, Made::Fill(_)) || m.value().shape()[1..] == *cell.shape())).then_some(right);
-        if start.is_none() {
-            for &k in &kept { made.push((k, Made::Cells(self.framed.read(right, picked[k])?))); }
-            made.sort_by_key(|&(k, _)| k);
-        }
-        self.assembled(&picked, picked.get(cases.len()).copied().unwrap_or_default(), &made, fill, start)
+        let starts = made.iter().any(|(_, m)| matches!(m, Made::Kept))
+            && made.iter().all(|(_, m)| if let Made::Cells(v) = m { v.shape()[1..] == *cell.shape() } else { true });
+        if !starts { for (rows, m) in &mut made { if let Made::Kept = m { *m = Made::Cells(self.framed.read(self.right, rows)?); } } }
+        self.assembled(&made, fill, starts.then_some(self.right))
     }
 
-    /// The results of the cases as one array, laid out as `placed` gives it. `none` lists the cells that pick no case, which get `fill`. A fill result fills each cell of its case. Results whose cells differ in shape are padded, as Rank pads them, and a fill result spreads across the shape that the others pad to. `start`, where a case of `⊢` keeps its cells and every result has the argument's cells, is the argument, which the result starts from. Numbers keep their kinds.
-    fn assembled(&self, picked: &[&[u32]], none: &[u32], made: &[(usize, Made)], fill: Value, start: Option<&Value>) -> Result<Value, Error> {
-        let cells = || {
-            made.iter().filter_map(|(k, m)| match m { Made::Cells(v) => Some((*k, v)), Made::Fill(_) => None })
-        };
-        let mut layouts: Vec<_> = cells().map(|(_, v)| v.layout().axes(1..v.shape().len())).collect();
+    /// The results of the cases as one array, laid out as `placed` gives it: `made` gives each case's result with the cells that picked it, and a fill for the cells that pick no case. A fill result fills each cell of its case. Results whose cells differ in shape are padded with `fill`, as Rank pads them, and a fill result spreads across the shape that the others pad to. `start`, where a case of `⊢` keeps its cells and every result has the argument's cells, is the argument, which the result starts from. Numbers keep their kinds.
+    fn assembled(&self, made: &[(&[u32], Made)], fill: Value, start: Option<&Value>) -> Result<Value, Error> {
+        let mut layouts: Vec<_> =
+            made.iter().filter_map(|(_, m)| if let Made::Cells(v) = m { Some(v.layout().axes(1..v.shape().len())) } else { None }).collect();
         if start.is_some() || layouts.is_empty() { layouts.push(self.framed.cells()); }
         let cell = crate::array::Layout::assembled(layouts.iter()).described("invalid result cells")?;
-        let shape = cell.shape();
-        if cells().any(|(_, v)| v.shape()[1..] != *shape) {
-            let mut items = vec![fill.clone(); self.len];
-            for (k, m) in made {
-                let rows = picked[*k];
-                match m {
-                    Made::Cells(v) => {
-                        let cells = v.cells(v.shape().len() - 1).and_then(|c| c.framed()).described("invalid result")?;
-                        for (j, &i) in rows.iter().enumerate() { items[i as usize] = cells.at(j); }
-                    }
-                    Made::Fill(v) => {
-                        let n = cell.count();
-                        let mut spread = Gather::items(n);
-                        spread.fill(&v.at(0), n);
-                        let item = spread.finish(cell.clone(), fill.clone()).described("invalid result")?;
-                        for &i in rows { items[i as usize] = item.clone(); }
-                    }
-                }
-            }
-            // The case cells give the cells' layout. The scalar fills at cells that pick no case carry none.
-            let result = Value::assemble_layout(&self.framed.frame(), items.iter(), &fill, crate::array::Widening::Items, None, Some(&cell))
-                .described("invalid result")?;
-            let (_, positions) = placed(&self.framed, &self.axes, &cell)?;
-            if rustymath::gather::counts_up(&positions) { return Ok(result); }
-            return crate::primitive::transpose_axes(fronted(&self.axes, self.framed.layout.shape().len()), &result);
-        }
         let (layout, positions) = placed(&self.framed, &self.axes, &cell)?;
         let target = Framed::new(&layout, &positions)?;
-        let width = cell.count();
-        let mut data = Gather::items(self.len * width);
-        // Where every cell picks a case, the case that fills the most cells with one item fills the whole array first.
-        let base = if none.is_empty() && start.is_none() {
-            made.iter().filter(|(_, m)| matches!(m, Made::Fill(_))).max_by_key(|(k, _)| picked[*k].len()).map(|(k, _)| *k)
-        } else { None };
-        match start {
-            Some(argument) => data.walk(argument, 0, &[rustymath::gather::Steps::Stride { start: 0, len: argument.len(), step: 1 }], None),
-            None => data.fill(&made.iter().find(|(k, _)| Some(*k) == base).map_or_else(|| fill.clone(), |(_, m)| m.value().at(0)), self.len * width),
+        let len = self.len * cell.count();
+        let mut data = Gather::items(len);
+        // The group that takes the most cells of one item fills the whole array first.
+        let base = (0..made.len()).filter(|&i| start.is_none() && matches!(made[i].1, Made::Fill(_))).max_by_key(|&i| made[i].0.len());
+        match (start, base.map(|i| &made[i].1)) {
+            (Some(argument), _) => data.walk(argument, 0, &[rustymath::gather::Steps::Stride { start: 0, len: argument.len(), step: 1 }], None),
+            (None, Some(Made::Fill(v))) => data.fill(&v.at(0), len), _ => data.fill(&fill, len)
         }
         let mut write = |rows: &[u32], values: &Value| data.scatter(target.targets(rows).writes().expect("cells' targets are offsets or a walk"), values);
-        for (k, m) in made.iter().filter(|(k, _)| Some(*k) != base) { write(picked[*k], m.value()) }
-        if start.is_some() && !none.is_empty() { write(none, &fill) }
+        for (i, (rows, m)) in made.iter().enumerate() {
+            match m {
+                Made::Kept => (),
+                Made::Fill(v) => { if Some(i) != base { write(rows, v) } }
+                Made::Cells(v) if v.shape()[1..] == *cell.shape() => write(rows, v),
+                Made::Cells(v) => {
+                    let cells = v.major_cells().described("invalid result")?;
+                    let padded = Value::assemble_layout(&v.layout().axes(0..1), cells.iter(), &fill, crate::array::Widening::Items, None, Some(&cell));
+                    write(rows, &padded.described("invalid result")?)
+                }
+            }
+        }
         data.finish(layout, fill).described("invalid result")
     }
 
     /// `chosen` for a frame with no cells. As Each calls its operand on prototypes, the case that the selector's fill picks runs on the empty list of cells (`on_prototypes`). The result is empty, with that case's cells, laid out as `placed` gives it.
-    fn no_cells(&self, selector: &Value, cases: &[Function], left: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {
+    fn no_cells(&self, selector: &Value, cases: &[Function], span: &Span) -> Result<Value, Error> {
         let k = match crate::primitive::positions(&selector.prototype(), cases.len())?[..] {
             [k] if k != rustymath::gather::Steps::FILL => k, _ => return Err(Error::domain("the selector's fill picks no case"))
         };
-        let xs = self.left_cells(&[])?;
-        let result = on_prototypes(&cases[k], xs.as_ref().or(left), &self.framed.read(right, &[])?, span)?.array(span)?;
+        let result = on_prototypes(&cases[k], self.left(&[])?.as_deref(), &self.framed.read(self.right, &[])?, span)?.array(span)?;
         let cell = if result.is_singleton() { self.framed.cells() }
         else if result.shape().first() == Some(&0) { result.layout().axes(1..result.shape().len()) }
         else { Default::default() };
@@ -408,13 +379,13 @@ fn fronted(first: &[usize], n: usize) -> Vec<usize> { first.iter().copied().chai
 
 /// `f@g` for a function `g`: `f⍥g`, with the result written back. A `g` that selects writes it back where it took it from. Any other `g` is undone by its inverse.
 fn under_function(f: &Function, g: &Function, left: Option<&Value>, right: &Value, span: &Span) -> Result<Bound, Error> {
-    let (level, selected) = session().with_level(crate::transform::Kind::Label, |level| {
-        (level, crate::selection::labelled(right, level).and_then(|(labels, y)| Ok((labels, g.call_with(None::<&Value>, y, span)?.array(span)?))))
-    });
-    let (mut labels, selected) = selected?;
-    let read = labels.read(&selected, level);
+    let (mut labels, selected) = session().with_level(crate::transform::Kind::Label, |level| {
+        let (labels, y) = crate::selection::labelled(right, level)?;
+        Ok::<_, Error>((labels, g.call_with(None::<&Value>, y, span)?.array(span)?))
+    })?;
+    let read = labels.read(&selected);
     let x = left.map(|x| g.call_array(None, x, span)).transpose()?;
-    let result = f.call_with(x, crate::selection::strip(&selected, level), span)?.array(span)?;
+    let result = f.call_with(x, labels.strip(&selected), span)?.array(span)?;
     match read {
         Some(read) => {
             let (selection, values) = labels.replacements(read, &result)?;

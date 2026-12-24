@@ -67,8 +67,8 @@ impl PartialEq for SystemFunction {
         self.name == other.name && match (&self.call, &other.call) {
             (Call::Distribution(x, a), Call::Distribution(y, b)) => (x, a) == (y, b),
             (Call::Generator(x, a), Call::Generator(y, b)) => std::sync::Arc::ptr_eq(x, y) && a == b, (Call::Element(x), Call::Element(y)) => x == y,
-            (Call::Edge(x), Call::Edge(y)) => x == y, (Call::Canvas(x), Call::Canvas(y)) => x == y, #[cfg(web)]
-            (Call::Js(x), Call::Js(y)) => std::sync::Arc::ptr_eq(x, y), (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y)
+            (Call::Edge(x), Call::Edge(y)) => x == y, (Call::Canvas(x), Call::Canvas(y)) => x == y,
+            #[cfg(web)] (Call::Js(x), Call::Js(y)) => std::sync::Arc::ptr_eq(x, y), (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y)
         }
     }
 }
@@ -139,8 +139,8 @@ const BUILTINS: &[SystemFunction] = &[
     row("•svg", Call::Value(crate::xml::svg), Ambivalent, Whole, Some(record), None),
     row("•plot", Call::Value(crate::plot::plot), Ambivalent, Whole, Some(record), None),
     row("•image", Call::Value(crate::image::image), Ambivalent, Items(Vector), Some(float), Some((crate::image::encode, Ambivalent))),
-    row("•canvas", Call::Value(crate::canvas::factory), Monadic, Items(Text), Some(canvas), None), #[cfg(web)]
-    row("•js", Call::Value(crate::js::function), Monadic, Items(Text), Some(crate::js::prototype), None),
+    row("•canvas", Call::Value(crate::canvas::factory), Monadic, Items(Text), Some(canvas), None),
+    #[cfg(web)] row("•js", Call::Value(crate::js::function), Monadic, Items(Text), Some(crate::js::prototype), None),
     row("•vfi", Call::Value(crate::data::vfi), Ambivalent, Items(Text), Some(valid_numbers), None),
     row("•r", Call::Value(crate::regex::matches), Dyadic, Whole, Some(record), None),
     row("•replace", Call::Value(crate::regex::replace), Dyadic, Whole, Some(text), None),
@@ -160,14 +160,14 @@ const BUILTINS: &[SystemFunction] = &[
     row("•storage", Call::Active(storage), Monadic, Whole, Some(record), None), row("•float", Call::Active(to_float), Ambivalent, Whole, None, None),
     row("•time", Call::Time, Ambivalent, Whole, Some(seconds), None), row("•host", Call::Value(host), Monadic, Items(Text), Some(text), None),
     #[cfg(not(web))] row("•delay", Call::Effect(delay), Monadic, Whole, Some(seconds), None),
-    row("•date", Call::Value(crate::date::read), Ambivalent, Whole, Some(seconds), Some((crate::date::write, Ambivalent))), #[cfg(not(web))]
-    row("•path", Call::Value(crate::files::path), Ambivalent, Whole, Some(record), Some((crate::files::join, Monadic))), #[cfg(not(web))]
-    row("•metadata", Call::Value(crate::files::metadata), Monadic, Whole, Some(record), None), #[cfg(not(web))]
-    row("•readdir", Call::Value(crate::files::readdir), Ambivalent, Items(Text), Some(record), None), #[cfg(not(web))]
-    row("•copy", Call::Effect(crate::files::copy), Dyadic, Whole, Some(text), None), #[cfg(not(web))]
-    row("•rename", Call::Effect(crate::files::rename), Dyadic, Whole, Some(text), None), #[cfg(not(web))]
-    row("•remove", Call::Effect(crate::files::remove), Ambivalent, Items(Text), Some(text), None), #[cfg(not(web))]
-    row("•mkdir", Call::Effect(crate::files::mkdir), Ambivalent, Items(Text), Some(text), None),
+    row("•date", Call::Value(crate::date::read), Ambivalent, Whole, Some(seconds), Some((crate::date::write, Ambivalent))),
+    #[cfg(not(web))] row("•path", Call::Value(crate::files::path), Ambivalent, Whole, Some(record), Some((crate::files::join, Monadic))),
+    #[cfg(not(web))] row("•metadata", Call::Value(crate::files::metadata), Monadic, Whole, Some(record), None),
+    #[cfg(not(web))] row("•readdir", Call::Value(crate::files::readdir), Ambivalent, Items(Text), Some(record), None),
+    #[cfg(not(web))] row("•copy", Call::Effect(crate::files::copy), Dyadic, Whole, Some(text), None),
+    #[cfg(not(web))] row("•rename", Call::Effect(crate::files::rename), Dyadic, Whole, Some(text), None),
+    #[cfg(not(web))] row("•remove", Call::Effect(crate::files::remove), Ambivalent, Items(Text), Some(text), None),
+    #[cfg(not(web))] row("•mkdir", Call::Effect(crate::files::mkdir), Ambivalent, Items(Text), Some(text), None),
     row("•prefs", Call::Prefs, Monadic, Whole, Some(record), None),
     row("•glyphs", Call::Value(crate::symbols::catalogue), Monadic, Whole, Some(record), None),
     row("•nc", Call::Session(crate::Session::system_nc), Monadic, Items(Text), Some(number), None),

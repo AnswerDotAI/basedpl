@@ -11,12 +11,11 @@ pub(crate) struct WindowSpec { pub(crate) sizes: Vec<i64>, pub(crate) moves: Vec
 impl WindowSpec {
     /// The specification in `spec`: a record of `size`, `edge`, `step` and `fill`, or a unit or vector of sizes, or a two-row matrix of sizes above movements.
     pub(crate) fn new(spec: &Value) -> Result<Self, Error> {
-        let integers = |v: &Value| v.as_items().integers().described("window sizes and movements must be whole numbers").map(|n| n.to_vec());
         if spec.keys(0).is_some() {
             let options = crate::data::Options::new("window", Some(spec), None, &["size", "edge", "step", "fill"])?;
             let field = |key: &str| {
-                options.values.get(key)
-                    .map(|v| if v.shape().len() > 1 { Err(Error::new(Kind::Rank, format!("window {key} must be a unit or vector"))) } else { integers(v) })
+                options.values.get(key).map(
+                        |v| if v.shape().len() > 1 { Err(Error::new(Kind::Rank, format!("window {key} must be a unit or vector"))) } else { window_numbers(v) })
                     .transpose()
             };
             let sizes = field("size")?.ok_or_else(|| Error::domain("window options need size"))?;
@@ -27,10 +26,15 @@ impl WindowSpec {
             [] | [_] => spec.len(), [2, n] => *n, [_, _] => return Err(Error::new(Kind::Length, "window matrix needs two rows")),
             _ => return Err(Error::new(Kind::Rank, "window specification must be a unit, vector or two-row matrix"))
         };
-        let mut sizes = integers(spec)?;
+        let mut sizes = window_numbers(spec)?;
         let moves = sizes.split_off(count);
         Ok(Self { sizes, moves, edge: None, fill: None })
     }
+}
+
+/// The sizes or movements in `v`, one for each windowed axis.
+fn window_numbers(v: &Value) -> Result<Vec<i64>, Error> {
+    v.as_items().integers().described("window sizes and movements must be whole numbers").map(|n| n.to_vec())
 }
 
 pub(super) fn windows(spec: &Value, right: &Value, span: &Span) -> Result<Value, Error> { windowed(&WindowSpec::new(spec)?, right, span) }
@@ -78,17 +82,17 @@ pub(crate) fn relaid(core: CoreLayout, sources: &[&Layout]) -> Layout {
 
 /// `plan`'s layout before its renderer is chosen.
 fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreLayout, ReadPlan), Error> {
-    let fill = matches!(*form, Form::Call { fill: true, .. } | Form::Windows { fill: true, .. });
-    let missing = if fill { Missing::Scalar(inputs.len()) } else { Missing::Default };
+    let missing = match *form { Form::Call { fill: true, .. } | Form::Windows { fill: true, .. } => Missing::Scalar(inputs.len()), _ => Missing::Default };
     let right: &CoreLayout = inputs[0];
     let read = |layout: CoreLayout, map: Mapping| -> Result<(CoreLayout, ReadPlan), Error> {
         let len = generated_len(layout.shape())?;
         Ok((layout, ReadPlan::copy(0, right.count(), map, len, missing.clone())))
     };
     let planned = |plan: Plan| read(plan.layout, Mapping::from(plan.steps));
-    let same = || -> Result<(CoreLayout, ReadPlan), Error> { Ok((right.clone(), ReadPlan::input(0, right.count()))) };
-    // A unit reads as `n` axes of length 1.
-    let unit = |n: usize| CoreLayout::from(vec![1; n]);
+    // Every item of `right` in order, laid out by `layout`.
+    let whole = |layout: CoreLayout| Ok((layout, ReadPlan::input(0, right.count())));
+    // `right`'s layout, where a unit reads as `n` axes of length 1.
+    let ranked = |n: usize| if right.shape().is_empty() { Cow::Owned(CoreLayout::from(vec![1; n])) } else { Cow::Borrowed(right) };
     match *form {
         Form::Stack { ref frame } => {
             if frame.count() != inputs.len() || inputs.iter().any(|&layout| layout != inputs[0]) {
@@ -101,26 +105,23 @@ fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreL
             if counts.shape().len() > 1 { return Err(Error::new(Kind::Rank, "take/drop counts must be a unit or vector")); }
             let axes = params.get(1).map(|a| a.as_items().nonnegative_integers().described("invalid axis")).transpose()?;
             if axes.as_ref().is_some_and(|a| a.len() != counts.len()) { return Err(Error::new(Kind::Length, "counts do not agree with axes")); }
-            if counts.is_empty() { return same(); }
+            if counts.is_empty() { return whole(right.clone()); }
             let counts = counts.as_items().integers().described("invalid take/drop count")?;
             let counts: Vec<_> = counts.iter().enumerate().map(|(i, &n)| (axes.as_ref().map_or(i, |a| a[i]), structure::Count::of(n))).collect();
-            let unit = unit(counts.len());
-            planned(structure::take(if right.shape().is_empty() { &unit } else { right }, &counts, matches!(p, Primitive::Take))?)
+            planned(structure::take(&ranked(counts.len()), &counts, matches!(p, Primitive::Take))?)
         }
         Form::Call { p: Primitive::Replicate, axis, inverse, .. } => {
             let counts = replication_counts(&params[0])?;
-            let unit = unit(1);
-            let layout = if right.shape().is_empty() { &unit } else { right };
-            let axis = axis.unwrap_or(0);
-            planned(if inverse { structure::expand(layout, axis, &counts) } else { structure::repeat(layout, axis, &counts) }?)
+            let (layout, axis) = (ranked(1), axis.unwrap_or(0));
+            planned(if inverse { structure::expand(&layout, axis, &counts) } else { structure::repeat(&layout, axis, &counts) }?)
         }
         Form::Call { p: Primitive::Reverse, axis, .. } => {
             let axis = axis.expect("a rotation resolves its axis");
             let numbers = params.first().map(|a| a.as_items().integers().described("invalid rotation count")).transpose()?;
             let counts = params.first().zip(numbers.as_deref()).map(|(a, ns)| (a.shape(), ns));
+            let rotated = structure::rotate(&ranked(1), axis, counts)?;
             // A unit rotates as a vector of one item, which leaves it as it is.
-            if right.shape().is_empty() { structure::rotate(&unit(1), axis, counts)?; return same(); }
-            planned(structure::rotate(right, axis, counts)?)
+            if right.shape().is_empty() { whole(right.clone()) } else { planned(rotated) }
         }
         Form::Call { p: Primitive::Shape, .. } => {
             let dimensions = &params[0];
@@ -129,9 +130,8 @@ fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreL
             let len = generated_len(&shape)?;
             let names = shape_names(dimensions);
             // The same shape keeps `right`'s keys, under the axis names that `dimensions` gives.
-            if !shape.is_empty() && right.shape() == &shape[..] { return Ok((right.clone().inherit_names(names), ReadPlan::input(0, right.count()))); }
-            let layout = CoreLayout::from(shape);
-            let layout = if names.is_empty() { layout } else { layout.inherit_names(names) };
+            if !shape.is_empty() && right.shape() == &shape[..] { return whole(right.clone().inherit_names(names)); }
+            let layout = CoreLayout::from(shape).inherit_names(names);
             // The items in order, cycling where the shape holds more, and fills where there are none.
             let n = right.count();
             read(layout, Mapping::from(vec![if n == 0 { Steps::clipped(0, len, 0, 1) } else { Steps::padded(0, len, n, 1, Edge::Wrap) }]))
@@ -140,7 +140,7 @@ fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreL
             let (regrouped, axes) = match groups_of(groups, params, right, false)? {
                 None => (right.clone(), (0..right.shape().len()).rev().collect()), Some(groups) => split_axes(&groups, right)?
             };
-            if rustymath::gather::counts_up(&axes) { return Ok((regrouped, ReadPlan::input(0, right.count()))); }
+            if rustymath::gather::counts_up(&axes) { return whole(regrouped); }
             // A regroup moves no items, so the transpose of the regrouped layout reads `right`'s items directly.
             planned(structure::transpose(&regrouped, &axes)?)
         }
@@ -156,15 +156,13 @@ fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreL
         }
         Form::Call { p, .. } => Err(Error::new(crate::ErrorKind::Syntax, format!("{} has no structural plan", p.glyph()))),
         Form::Windows { edge, .. } => {
-            let integers = |v: &Value| v.as_items().integers().described("window sizes and movements must be whole numbers").map(|n| n.to_vec());
-            let (sizes, moves) = (integers(&params[0])?, integers(&params[1])?);
-            if sizes.is_empty() { return same(); }
+            let (sizes, moves) = (window_numbers(&params[0])?, window_numbers(&params[1])?);
+            if sizes.is_empty() { return whole(right.clone()); }
             let windows = Windows::new(&sizes, &moves, |size: structure::Count| edge.or(size.negative.then_some(Edge::Fill)), right.shape())?;
             let Some(pad) = windows.padding() else { return planned(windows.plan(right, right.shape())?) };
             // The windows read a padded copy of `right` by plain strides: a map over the padding's map, which a copy reads inner map first (`fusion::copied_through`).
-            let padded = pad.layout.shape().to_vec();
-            let plan = windows.plan(right, &padded)?;
-            let inner = ReadPlan::copy(0, right.count(), Mapping::from(pad.steps), generated_len(&padded)?, missing.clone());
+            let (padded, inner) = planned(pad)?;
+            let plan = windows.plan(right, padded.shape())?;
             let len = generated_len(plan.layout.shape())?;
             Ok((plan.layout, inner.remapped(Mapping::from(plan.steps), len, Missing::Invalid)))
         }
@@ -371,7 +369,7 @@ pub(crate) fn catenate_many(p: Primitive, axis: Option<&Value>, right: &Value) -
 }
 
 /// Catenate's plan: the joined layout, and a read of `left`'s items, source 0, then `right`'s, source 1. A unit becomes one cell, an argument with one axis fewer gains `axis` with one position, and `right`'s keyed axes other than `axis` take `left`'s order.
-fn catenated(left: &CoreLayout, right: &CoreLayout, axis: Option<usize>, first: bool) -> Result<(CoreLayout, ReadPlan), Error> {
+pub(super) fn catenated(left: &CoreLayout, right: &CoreLayout, axis: Option<usize>, first: bool) -> Result<(CoreLayout, ReadPlan), Error> {
     let rank = left.shape().len().max(right.shape().len()).max(1);
     let axis = axis.unwrap_or(if first { 0 } else { rank - 1 });
     if axis >= rank { return Err(Error::domain("catenate axis is outside result rank")); }

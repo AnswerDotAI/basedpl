@@ -14584,7 +14584,7 @@ The second reply is:
 
 `id` is optional. A reply includes its request's `id`, or `null` if the request has no `id`. Give an `id` to any request you might interrupt: `{"interrupt":2}` cancels request 2 and gets no reply. Wait for an evaluation to finish before starting another.
 
-Build each request with a JSON encoder, such as Python's [`json.dumps`](https://docs.python.org/3/library/json.html#json.dumps) or JavaScript's `JSON.stringify`, so that newlines in the source are escaped, and end it with a newline. Stdout contains only replies. Close stdin to end the session.
+Build each request with a JSON encoder, such as Python's `json.dumps` or JavaScript's `JSON.stringify`, so that newlines in the source are escaped, and end it with a newline. Stdout contains only replies. Close stdin to end the session.
 
 Malformed JSON, an invalid field or an invalid encoded array gives an error of kind `REQUEST` in that request's `result`, without ending the session.
 
@@ -14996,7 +14996,7 @@ t
 ["qty":["item":2]ρ["tea":2 "cake":5]ₓ₈ "price":["item":2]ρ["tea":3.5 "cake":4.25]]
 ```
 
-`.py` and `.np` copy the data. Foreign buffer exporters, including a `memoryview` or an [`array.array`](https://docs.python.org/3/library/array.html#array.array), supply shape and numeric items but no labels. Conversions between Rustymath and BasedPL arrays also preserve `.keys` and `.names` in either direction, without going through NumPy. Rustymath cannot represent BPL's nested, mixed or arbitrary exact values; convert those explicitly before passing them.
+`.py` and `.np` copy the data. Foreign buffer exporters, including a `memoryview` or an `array.array`, supply shape and numeric items but no labels. Conversions between Rustymath and BasedPL arrays also preserve `.keys` and `.names` in either direction, without going through NumPy. Rustymath cannot represent BPL's nested, mixed or arbitrary exact values; convert those explicitly before passing them.
 
 `np.asarray(a, copy=False)` gives a read-only view when the storage already has the requested export dtype. If converting the dtype requires a copy, `np.asarray(a, copy=False)` raises an error. Under dynamic kinds, ordinary integer storage narrower than 64 bits needs widening to `int64` for export. A [pending](/terms#term-pending) window, reversal or drop is exported as strides over its source's items, and its own items are never built. A pending reversal is exported with a negative stride.
 
@@ -17713,7 +17713,7 @@ Roll gives a random integer from 0 up to, but not including, its argument. With 
 ```
 
 ```output
-3 2 3 4 1
+5 4 4 3 3
 ```
 
 ```bpl
@@ -17721,7 +17721,7 @@ Roll gives a random integer from 0 up to, but not including, its argument. With 
 ```
 
 ```output
-0.1190446696 0.4851037957
+0.9058814615 0.62119298
 ```
 
 #### Dyadic [`¿`](/glyphs/inverted-question) (Deal)
@@ -17733,7 +17733,7 @@ Deal draws without replacement. `13¿52` gives 13 distinct integers from 0 to 51
 ```
 
 ```output
-29 12 43 31 10 0 50 44 33 19 18 41 20
+11 2 31 39 48 35 25 41 15 13 34 46 19
 ```
 
 ### [`π`](/glyphs/pi) (Pi Times)

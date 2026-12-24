@@ -2356,6 +2356,9 @@ k←["a":1 "b":0] ◇ k⍚[- ⊢] ["b":4 "a":5]   ⍝ ["b":¯4 "a":5]
 ⍝ — A cell whose key the selector lacks counts as NaN: it picks no case, and gets the result's fill
 k←["a":1] ◇ k⍚[- ⊢] ["b":4 "a":5]   ⍝ ["b":0 "a":5]
 
+⍝ — The fill of nested items is nested, beside a case of `⊢` too
+["a":0]⍚[⊢ -] ["b":[3 4] "a":[1 2]]   ⍝ ["b":[0 0] "a":[1 2]]
+
 ⍝ — A key that only the selector has is ignored
 ["a":1 "c":0]⍚[- 10×] ["b":4 "a":5]   ⍝ ["b":0 "a":50]
 
@@ -5777,6 +5780,14 @@ v←0.5+\⁻1.5 3.5 6.5ₛ ◇ [(•storage v).kind;v]   ⍝ ["float32";1 2 3]
 
 ⍝ — Inverse ravel and table give back a vector
 [,⁻ 1 2 3;⍪⁻ ⍪1 2 3]   ⍝ [1 2 3;1 2 3]
+
+⍝ — A join always has an axis, so no argument catenates to give an atom
+2,⁻5
+⍝ error: DOMAIN ERROR
+
+⍝ — A large array widens where a zero divides and where a root is complex
+3↑÷⌊ι70000   ⍝ [9223372036854775807 1 0]ₓ
+3↑√-(ι70000)ₓ   ⍝ (√0),√-1 2
 
 ⍝ — Inverse pairs and windows rebuild the array
 [↕⁻ ↕ι4ₓ;3↕⁻ 3↕"abcde"]   ⍝ [0 1 2 3;"abcde"]ₓ

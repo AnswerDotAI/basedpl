@@ -13,6 +13,13 @@ def kill_group(p):
     p.wait()
 
 
+def _stop_job(p, owner):
+    if owner: kill_group(p)
+    elif p.poll() is None:
+        p.kill()
+        p.wait()
+
+
 def bounded(
     cmd, # The command and its arguments, as `subprocess.Popen` takes them
     seconds:float=None, # Seconds that it may run; None: no limit
@@ -28,19 +35,12 @@ def bounded(
         stderr=subprocess.STDOUT if merge else subprocess.PIPE, text=True, start_new_session=owner, env=env, **kwargs) as p:
         try:
             try: out, err = p.communicate(input, timeout=seconds)
-            except BaseException as e:
-                if owner:
-                    kill_group(p)
-                    out, err = p.communicate()
-                else:
-                    p.kill()
-                    p.wait()
-                    out, err = (s.decode(errors='replace') if isinstance(s, bytes) else s or ''
-                        for s in (getattr(e, 'output', ''), getattr(e, 'stderr', '')))
-                if not isinstance(e, subprocess.TimeoutExpired): raise
-                tail = '\n'.join(f'    {line}' for line in (out + (err or '')).splitlines()[-20:])
-                cleanup = 'its process group was killed' if owner else 'its child was killed; the job owner must clean up descendants'
-                raise TimeoutError(f"`{Path(str(cmd[0])).name}` didn't finish in {seconds:.3g} s: {cleanup}. Pass a larger `timeout`, or run less at once." + (f" Its last lines:\n{tail}" if tail else '')) from None
-        finally:
-            if owner: kill_group(p)
+            finally: _stop_job(p, owner)
+        except subprocess.TimeoutExpired as e:
+            if owner: out, err = p.communicate()
+            else:
+                out, err = (s.decode(errors='replace') if isinstance(s, bytes) else s or '' for s in (e.output, e.stderr))
+            tail = '\n'.join(f'    {line}' for line in (out + (err or '')).splitlines()[-20:])
+            cleanup = 'its process group was killed' if owner else 'its child was killed; the job owner must clean up descendants'
+            raise TimeoutError(f"`{Path(str(cmd[0])).name}` didn't finish in {seconds:.3g} s: {cleanup}. Pass a larger `timeout`, or run less at once." + (f" Its last lines:\n{tail}" if tail else '')) from None
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)

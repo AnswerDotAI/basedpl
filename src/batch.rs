@@ -159,10 +159,10 @@ impl std::fmt::Display for Earlier {
 }
 
 /// A signature of the arguments of a map's batched try: for each argument, whether it's a batch, the kind of its items and the shape of one of its cells, and with `with_frame`, the shape of the map's frame, `frame`. Unlike `NOTHING` and `ALWAYS`, a signature sets bit 1. Bit 0 says whether the frame's shape is in it. The bits of `CAUSE` stay clear for the cause that a memory holds (`holding`).
-fn signature(left: Option<&Side>, right: &Side, frame: &[usize], with_frame: bool) -> u64 {
+fn signature(sides: &Arguments<Side>, frame: &[usize], with_frame: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
-    for side in left.into_iter().chain([right]) {
+    for side in sides.iter() {
         let (batched, value, cell) = match side { Side::Batched(v) => (true, v, &v.shape()[frame.len()..]), Side::Constant(c) => (false, c, c.shape()) };
         (batched, value.template_dtype().map(DType::index), cell).hash(&mut hasher);
     }
@@ -512,8 +512,17 @@ pub(crate) fn dual_of_wholes(tag: u64, primal: &Value, tangent: &Value) -> Optio
     Some(batch(b.level, crate::derivative::dual(tag, p, t), b.frame))
 }
 
-/// A map's arguments as its batched try reads them, each with the rank of its cells. An argument with a frame is laid over the map's frame (`Arguments::laid`). An argument with no frame is the same in every cell.
-pub(crate) struct Arguments { pub(crate) left: Option<(Value, usize)>, pub(crate) right: (Value, usize) }
+/// A map's arguments as its batched try reads them, each with the rank of its cells, or each as a `Side` of its run. An argument with a frame is laid over the map's frame (`Arguments::laid`). An argument with no frame is the same in every cell.
+pub(crate) struct Arguments<T = (Value, usize)> { pub(crate) left: Option<T>, pub(crate) right: T }
+
+impl<T> Arguments<T> {
+    fn iter(&self) -> impl Iterator<Item = &T> { self.left.iter().chain([&self.right]) }
+    /// `f` of each argument, or `None` where it gives none for one of them.
+    fn each<U>(self, mut f: impl FnMut(T) -> Option<U>) -> Option<Arguments<U>> {
+        let left = match self.left { Some(x) => Some(f(x)?), None => None };
+        Some(Arguments { left, right: f(self.right)? })
+    }
+}
 
 impl Arguments {
     /// `left` and `right`, each with the rank of its cells, laid over the map's frame through `agreement`, the pairing of their frames that the map's calls on each cell read. An argument with no frame stays as it is. `None` where a laid argument would pass the size limit.
@@ -577,11 +586,8 @@ pub(crate) fn cohorts<K: Ord>(
         let mut values = vec![Value::integer(0); count];
         for positions in cohorts.into_values() {
             let frame = Layout::from([positions.len()]);
-            let unsuited = || Ended::Fell("a cohort's arguments");
-            let Arguments { left, right } = arguments(&positions, &frame).ok_or_else(unsuited)?;
-            let x = match left { Some(x) => Some(side(x, &Entry::Begin, &frame).ok_or_else(unsuited)?), None => None };
-            let y = side(right, &Entry::Begin, &frame).ok_or_else(unsuited)?;
-            let whole = run(operand, x.as_ref(), &y, &frame, &Entry::Begin, false, span)?;
+            let sides = arguments(&positions, &frame).and_then(|a| a.each(|a| side(a, &Entry::Begin, &frame))).ok_or(Ended::Fell("a cohort's arguments"))?;
+            let whole = run(operand, &sides, &frame, &Entry::Begin, false, span)?;
             let cells = whole.cells(whole.shape().len() - 1).map_err(|_| Ended::Fell("a cohort's result"))?;
             for (i, position) in positions.into_iter().enumerate() {
                 values[position] = if cells.shape().is_empty() { whole.element(i) } else { cells.get(i).map_err(|_| Ended::Fell("a cohort's result"))? };
@@ -625,10 +631,10 @@ fn ragged(operand: &Function, arguments: Arguments, layout: &Layout, span: &Span
     })
 }
 /// One batched run of `operand` on the cells that `frame` lays out, entered by `entry`, with a batch of the cells of each batched side, and each constant as it is. It gives the whole of the cells' results (`whole_over`).
-fn run(operand: &Function, x: Option<&Side>, y: &Side, frame: &Layout, entry: &Entry, itemwise: bool, span: &Span) -> Result<Value, Ended> {
+fn run(operand: &Function, sides: &Arguments<Side>, frame: &Layout, entry: &Entry, itemwise: bool, span: &Span) -> Result<Value, Ended> {
     let call = |level: u64| -> Result<Value, Error> {
         let wrapped = |side: &Side| match side { Side::Batched(v) => batch(level, v.clone(), frame.shape().len()), Side::Constant(c) => c.clone() };
-        let value = operand.call_array(x.map(&wrapped).as_ref(), &wrapped(y), span)?;
+        let value = operand.call_array(sides.left.as_ref().map(&wrapped).as_ref(), &wrapped(&sides.right), span)?;
         // The run's cells share each name that `•index` draws, where calls on single cells would each draw their own (`transform::Levels::keep_fresh`).
         if session().holds_fresh(&value) { return Err(Stop::new(level, Cause::Effect).into()); }
         Ok(value)
@@ -646,7 +652,7 @@ fn run(operand: &Function, x: Option<&Side>, y: &Side, frame: &Layout, entry: &E
 }
 
 /// The whole of the cells' results from batched runs of `operand` on successive chunks of `chunk` cells of the frame that `frame` lays out, each run on its chunk's cells of the batched sides. The chunks' results join as the run over cells assembles its cells' results (`Widening::Items`). Each generator first gets back its state from before the try, so the chunks draw what one run on all the cells would draw.
-fn chunked(operand: &Function, x: Option<&Side>, y: &Side, frame: &Layout, chunk: usize, span: &Span) -> Result<Value, Ended> {
+fn chunked(operand: &Function, sides: &Arguments<Side>, frame: &Layout, chunk: usize, span: &Span) -> Result<Value, Ended> {
     crate::distribution::settle(&session().drawn, true);
     let (axes, cells) = (frame.shape().len(), frame.count());
     let mut wholes = Vec::new();
@@ -663,7 +669,8 @@ fn chunked(operand: &Function, x: Option<&Side>, y: &Side, frame: &Layout, chunk
             }
             Side::Constant(c) => Side::Constant(c.clone()),
         };
-        wholes.push(run(operand, x.map(&slice).as_ref(), &slice(y), &Layout::from(vec![len]), &Entry::Begin, true, span)?);
+        let sides = Arguments { left: sides.left.as_ref().map(&slice), right: slice(&sides.right) };
+        wholes.push(run(operand, &sides, &Layout::from(vec![len]), &Entry::Begin, true, span)?);
     }
     let cell = wholes[0].layout().axes(1..wholes[0].shape().len());
     if wholes.iter().any(|w| w.layout().axes(1..w.shape().len()) != cell) { return Err(Ended::Fell("the result")); }
@@ -694,24 +701,19 @@ pub(crate) fn tried(
     let memory = operand.remembers().map_or(NOTHING, |d| d.remembered());
     if memory & !CAUSE == ALWAYS { return fell_back(Earlier::of(memory), cells); }
     let Some(arguments) = arguments() else { return declined("an argument too large to lay over the frame") };
-    if !mixed && !session().transforming()
-        && arguments.left.iter().chain(std::iter::once(&arguments.right)).any(|(v, rank)| v.shape().len() > *rank && v.holds_values()) {
-            return ragged(operand, arguments, layout, span).or_else(|| declined("an argument that isn't compact"));
-        }
-    let Arguments { left, right } = arguments;
+    if !mixed && !session().transforming() && arguments.iter().any(|(v, rank)| v.shape().len() > *rank && v.holds_values()) {
+        return ragged(operand, arguments, layout, span).or_else(|| declined("an argument that isn't compact"));
+    }
     let entry = session().batched().map_or(Entry::Begin, |(level, outer)| Entry::Widen { level, outer });
     // The run's frame has no axis names. Every argument is laid over the frame already, so names stay on cell axes, which pair by name as separate calls on cells pair them. The result gets the frame's names back.
     let unnamed = if layout.has_names() { Cow::Owned(layout.clone().inherit_names(Vec::new())) } else { Cow::Borrowed(layout) };
     let run_frame = match &entry { Entry::Begin => unnamed, Entry::Widen { outer, .. } => Cow::Owned(outer.concat(&unnamed)) };
-    let as_side = |argument| side(argument, &entry, &run_frame);
-    let (x, y) = match (left.map(as_side), as_side(right)) {
-        (Some(None), _) | (_, None) => return declined("an argument that isn't compact"), (x, Some(y)) => (x.flatten(), y)
-    };
-    let signature = |with_frame: bool| signature(x.as_ref(), &y, run_frame.shape(), with_frame);
+    let Some(sides) = arguments.each(|a| side(a, &entry, &run_frame)) else { return declined("an argument that isn't compact") };
+    let signature = |with_frame: bool| signature(&sides, run_frame.shape(), with_frame);
     if memory != NOTHING && memory & !CAUSE == signature(memory & 1 == 1) { return fell_back(Earlier::of(memory), cells); }
-    let mut ran = run(operand, x.as_ref(), &y, &run_frame, &entry, true, span);
+    let mut ran = run(operand, &sides, &run_frame, &entry, true, span);
     if let Entry::Begin = entry {
-        while let Err(Ended::Stopped(stop, _)) = &ran && let Some(chunk) = stop.chunk() { ran = chunked(operand, x.as_ref(), &y, layout, chunk, span); }
+        while let Err(Ended::Stopped(stop, _)) = &ran && let Some(chunk) = stop.chunk() { ran = chunked(operand, &sides, layout, chunk, span); }
         crate::distribution::settle(&session().drawn, ran.is_err());
     }
     let whole = match ran {
