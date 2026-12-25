@@ -194,22 +194,19 @@ class Keyboard:
         self.name = f'BasedPL-{lang}'
         self.shortcuts = shortcuts(layout, lang, base)
 
-    def keylayout(self):
-        "Generate a BPL `.keylayout` over the native maps for this locale."
+    def _keymaps(self, states):
+        "State transitions by key code for each modifier combination."
         base, layout = self.base, self.layout
-        states = layout['states'] | base['states']
         bindings = {chord: layout['option'][char] for char, chord in self.shortcuts.items()}
         unmodified = {OPTION: PLAIN, OPTION_SHIFT: SHIFT, CONTROL_OPTION: PLAIN, CONTROL_OPTION_SHIFT: SHIFT}
         prefixes = {character(base['keys'][str(code)][unmodified[index]], base): name
             for (code, index), name in dead_keys(bindings).items()}
-        actions, keymaps, texts = [], [], {s['terminator'] for s in states.values()}
         for index in range(len(MODIFIERS)):
-            keys = []
+            keys = {}
             for code, values in base['keys'].items():
                 code = int(code)
                 chord = code, index
-                value = bindings.get(chord, values[index])
-                entries = {'none': value}
+                entries = keys[code] = {'none': bindings.get(chord, values[index])}
                 if chord not in bindings:
                     native_key = f'{code}:{index}'
                     entries |= {name: s['keys'][native_key] for name, s in base['states'].items() if native_key in s['keys']}
@@ -219,8 +216,17 @@ class Keyboard:
                     entries |= {name: s['keys'][char] for name, s in layout['states'].items() if char in s['keys']}
                 if code == SPACE: entries |= {name: s['terminator'] for name, s in layout['states'].items()}
                 if code in (DELETE, ESCAPE): entries |= {name: '' for name in states}
+            yield keys
+
+    def keylayout(self):
+        "Generate a BPL `.keylayout` over the native maps for this locale."
+        states = self.layout['states'] | self.base['states']
+        actions, keymaps, texts = [], [], {s['terminator'] for s in states.values()}
+        for index, mapping in enumerate(self._keymaps(states)):
+            keys = []
+            for code, entries in mapping.items():
                 texts.update(v.get('output', '') if isinstance(v, dict) else v for v in entries.values())
-                if len(entries) == 1 and isinstance(value, str): keys.append(f'<key code="{code}" output={attribute(value)}/>')
+                if len(entries) == 1 and isinstance(value := entries['none'], str): keys.append(f'<key code="{code}" output={attribute(value)}/>')
                 else:
                     action = f'k{code}-m{index}'
                     transitions = ''.join(f'   {when(s, v)}\n' for s, v in entries.items())
@@ -229,7 +235,7 @@ class Keyboard:
             keymaps.append(f'  <keyMap index="{index}">\n' + ''.join(f'   {k}\n' for k in keys) + '  </keyMap>\n')
         maxout = max(len(t.encode('utf-16-le')) // 2 for t in texts)
         selects = ''.join(f'  <keyMapSelect mapIndex="{i}"><modifier keys="{m}"/></keyMapSelect>\n' for i, (m, _) in enumerate(MODIFIERS))
-        terms = ''.join(f'  <when state={attribute(name)} output={attribute(s["terminator"])}/>\n' for name, s in states.items() if s['terminator'])
+        terms = ''.join(f'  {when(name, s["terminator"])}\n' for name, s in states.items() if s['terminator'])
         keyboard_id = -24681 - list(SOURCES).index(self.lang)
         return f'''<?xml version="1.1" encoding="UTF-8"?>
 <!DOCTYPE keyboard SYSTEM "file://localhost/System/Library/DTDs/KeyboardLayout.dtd">

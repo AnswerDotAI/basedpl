@@ -164,11 +164,9 @@ def _binary(f, x, y):
     if isinstance(f, str): f = _glyph(f)
     if isinstance(x, _Expression) or isinstance(y, _Expression): return _Expression(x, f, y)
     composed = isinstance(x, _Combinators) or isinstance(y, _Combinators)
-    try:
-        if composed: operands = [o if isinstance(o, _Combinators) else _array(o) for o in (x, y)]
-        else: args = [_array(o) for o in (x, y)]
+    try: args = [o if isinstance(o, _Combinators) else _array(o) for o in (x, y)]
     except TypeError: return NotImplemented
-    return fork(operands[0], f, operands[1]) if composed else f._invoke(args)
+    return fork(args[0], f, args[1]) if composed else f._invoke(args)
 
 def _unary(f, y):
     if y is NotImplemented: return NotImplemented
@@ -187,7 +185,4 @@ _matrix_product = _glyph('+').inner_product(_glyph('×')).rank(2)
 
 def _matmul(x, y):
     if isinstance(x, _Combinators) or isinstance(y, _Combinators): raise TypeError('inner product requires two arrays or two functions')
-    if isinstance(x, _Expression) or isinstance(y, _Expression): return _Expression(x, _matrix_product, y)
-    try: x, y = (o if isinstance(o, Array) else Array(o) for o in (x, y))
-    except TypeError: return NotImplemented
-    return _matrix_product(x, y)
+    return _binary(_matrix_product, x, y)

@@ -54,7 +54,7 @@ def _value(raw, as_array=False):
         if (text := raw.text) is not None: return text
         keys = raw.keys
         if not any(k is not None for k in keys): return _numpy(raw)
-        return _dataframe(raw) if len(raw.shape) > 1 else dict(zip(_labels(keys[0]), raw.tolist()))
+        return _dataframe(raw) if len(raw.shape) > 1 else dict(zip(_labels(keys[0]), raw.flat_items()))
     if 'atom' in raw:
         result = _item(raw['atom'])
         if not as_array: return result
@@ -150,13 +150,10 @@ def _text(raw):
     if isinstance(raw['prototype'], str) and all(isinstance(c, str) for c in raw['data']): return ''.join(raw['data'])
 
 def _raw(raw):
-    "`parts` as a dict: a compact array's `_Array` gives its shape, keys, names and items from `tolist`, with no NumPy"
+    "`parts` as a dict: a compact array's shape, labels and flat items, without NumPy"
     if not isinstance(raw, _Array): return raw
     shape, keys, names = _axes(raw)
-    data = raw.tolist()
-    if not shape: data = [data]
-    for _ in shape[1:]: data = [o for row in data for o in row]
-    result = dict(shape=shape, data=data)
+    result = dict(shape=shape, data=raw.flat_items())
     if any(k is not None for k in keys): result['axis_keys'] = keys
     if any(n is not None for n in names): result['axis_names'] = names
     return result

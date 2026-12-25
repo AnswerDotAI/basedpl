@@ -319,11 +319,11 @@ impl PyArray {
     #[getter]
     fn holds_functions(&self) -> PyResult<bool> { Ok(self.value()?.holds_functions()) }
     fn parts(&self, py: Python<'_>) -> PyResult<Py<PyAny>> { array(py, self.value()?) }
-    /// The items as nested lists of Python scalars, or one scalar at rank 0, read without NumPy. Only compact items convert.
-    fn tolist<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    /// Compact items in row-major order as a flat Python list, without NumPy.
+    fn flat_items<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let value = self.stored(py)?;
         let items = value.view().ok_or_else(|| PyTypeError::new_err("only compact items convert to a list"))?;
-        rustymath_buffer::tolist(py, items, value.shape())
+        rustymath_buffer::tolist(py, items, &[items.len()])
     }
     /// The string that an unkeyed, unnamed character vector holds, or `None`.
     #[getter]
