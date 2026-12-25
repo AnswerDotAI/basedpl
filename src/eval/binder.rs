@@ -587,14 +587,14 @@ impl Binder {
                 let value = binder.stack.pop().map(|entity| entity.value(source)).transpose()?;
                 let (start, value) = session.assigned(&nodes[..i], value, span)?;
                 cursor = start;
-                pending.push(Entity::new(Term::Binding(value), narrow(&span.range), true, None));
+                binder.push(Entity::new(Term::Binding(value), narrow(&span.range), true, None));
                 continue;
             }
             loop {
                 if let Some(call) = binder.reduce(session.capture.get(), source)? {
                     // A dfn's final user-defined call returns to the caller's loop instead of adding a Rust frame.
                     let last = assignment.is_none() && cursor == 0 && pending.is_empty() && binder.stack.is_empty();
-                    if tail && last && tails(&call.function) { session.stacks.borrow_mut().extend([binder.stack, pending]); return Ok(Reduced::Tail(call)); }
+                    if tail && last && tails(&call.function) { session.stacks.borrow_mut().extend([pending, binder.stack]); return Ok(Reduced::Tail(call)); }
                     let bound = call.function.call_with(call.left.map(Cow::Owned), Cow::Owned(call.right), &call.span)?;
                     let entity = Entity::held(Bound { expression: call.expression, ..bound.given() }, narrow(&call.span.range));
                     binder.push(entity);
@@ -607,7 +607,7 @@ impl Binder {
             }
         }
         let entity = binder.stack.pop().expect("nonempty expression");
-        session.stacks.borrow_mut().extend([binder.stack, pending]);
+        session.stacks.borrow_mut().extend([pending, binder.stack]);
         Ok(Reduced::Entity(entity))
     }
     // A browser worker's small stack limits recursion. In wasm, inlining this into `reduced` would put its locals in the frame that `reduced` keeps across each call, at every level of recursion. V8's Liftoff gives each local a slot, whether or not its path runs.

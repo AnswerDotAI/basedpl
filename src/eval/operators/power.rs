@@ -136,7 +136,7 @@ pub(in crate::eval) fn inverse(f: &Function, bound: Option<(&Value, bool)>, righ
         }
         Composed(Before, [Operand::Value(a), Operand::Function(g)]) if bound.is_none() => { return inverse(g, Some((a, true)), right, span); }
         Composed(After, [Operand::Function(g), Operand::Value(a)]) if bound.is_none() => { return inverse(g, Some((a, false)), right, span); }
-        Composed(After, [Operand::Function(g), Operand::Function(h)]) => {
+        Composed(op @ (After | Before), [Operand::Function(g), Operand::Function(h)]) if *op == After || bound.is_some() => {
             let Some((a, first)) = bound else {
                 // One argument makes a hook, `ω g h ω`. Only `×↢*` has a known inverse.
                 use crate::{number::{Arithmetic, Math}, primitive::Primitive as P};
@@ -145,9 +145,10 @@ pub(in crate::eval) fn inverse(f: &Function, bound: Option<(&Value, bool)>, righ
                 }
                 return Err(Error::domain("this hook has no known inverse"));
             };
-            if !first { let fixed = h.call_array(None, a, span)?; return inverse(g, Some((&fixed, false)), right, span); }
-            let y = inverse(g, bound, right, span)?.array(span)?;
-            return h.inverse(span)?.call_with(None::<&Value>, y, span);
+            let (pre, main, on_bound) = if *op == After { (h, g, !first) } else { (g, h, first) };
+            if on_bound { let fixed = pre.call_array(None, a, span)?; return inverse(main, Some((&fixed, first)), right, span); }
+            let y = inverse(main, bound, right, span)?.array(span)?;
+            return pre.inverse(span)?.call_with(None::<&Value>, y, span);
         }
         Composed(Atop, [Operand::Function(g), Operand::Function(h)]) => {
             let y = g.inverse(span)?.call_array(None, right, span)?;
@@ -157,11 +158,6 @@ pub(in crate::eval) fn inverse(f: &Function, bound: Option<(&Value, bool)>, righ
             let fixed = left.map(|a| h.call_array(None, a, span)).transpose()?;
             let y = inverse(g, fixed.as_ref().map(|a| (a, first)), right, span)?.array(span)?;
             return h.inverse(span)?.call_with(None::<&Value>, y, span);
-        }
-        Composed(Before, [Operand::Function(g), Operand::Function(h)]) if bound.is_some() => {
-            if first { let fixed = g.call_array(None, left.unwrap(), span)?; return inverse(h, Some((&fixed, true)), right, span); }
-            let y = inverse(h, bound, right, span)?.array(span)?;
-            return g.inverse(span)?.call_with(None::<&Value>, y, span);
         }
         Composed(Valences, [Operand::Function(g), Operand::Function(h)]) => {
             return if bound.is_some() { inverse(h, bound, right, span) } else { inverse(g, None, right, span) };

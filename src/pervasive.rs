@@ -95,6 +95,18 @@ pub(crate) fn booleans(p: Primitive, dyadic: bool) -> bool {
     formula(p, arity, false, false, rustymath::tolerant::Tolerance::DEFAULT).is_some_and(|op| op.visit(arity, Of))
 }
 
+/// `p`'s table on Booleans, from its formula: bit `2*x+y` for two arguments (`dyadic`), or bit `y` for one. A call, fold or scan of `gᵇ` with such a `g` runs as `Primitive::Bitwise` of the table (`Function::primitive_for`).
+pub(crate) fn truth_table(p: Primitive, dyadic: bool) -> Option<u8> {
+    struct Of;
+    impl Visit for Of {
+        type Out = Option<u8>;
+        fn visit<K: rustymath::facts::Formula<N>, const N: usize>(self, object: K) -> Self::Out { object.truth_table() }
+    }
+    let arity = 1 + usize::from(dyadic);
+    let table = formula(p, arity, false, false, rustymath::tolerant::Tolerance::DEFAULT)?.visit(arity, Of)?;
+    Some(if dyadic { table } else { table & 3 })
+}
+
 /// The formula that `p` computes, resolved for arguments of types `types` in `variant` and compared within the tolerance of `variant`'s kind (`Numeric::tolerance_of`): the one rule that turns a call into a kernel. `code` is a constant left argument that picks the formula, as `○`'s does. A resolution depends on nothing else, so each one is kept and reused, and a call doesn't resolve its kernel again. `None` where `p` has no formula for them.
 fn resolved(p: Primitive, code: Option<i64>, variant: rustymath::domain::Variant, types: &[DType], numeric: Numeric) -> Option<Kernel> {
     use crate::number::Math;
@@ -625,6 +637,6 @@ fn failure(e: rustymath::error::Error) -> crate::number::Failure {
 mod fold;
 mod product;
 mod scan;
-pub(crate) use fold::{fold, fold_groups, picks, sliding_2d, truth_table};
+pub(crate) use fold::{fold, fold_groups, picks, sliding_2d};
 pub(crate) use product::{inner, reads_widened};
 pub(crate) use scan::{inverse_scan, scan};

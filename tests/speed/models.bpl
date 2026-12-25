@@ -190,7 +190,6 @@ dx-0.5 × dx+0.5
 ⍝⍝: 2.4	14	27	instructions macos 10.821 linux 7.053	allocated macos 20.277 linux 20.277
 
 ⍝ `√ₐ` gives a real result whatever the values, so its gradient keeps its trace under dynamic kinds and replays as one compiled stage with its two recorded selects. Expected: `{+/√ₐω}∂ dv` 3 copies, as `{+/√ω}∂ dv` expects: a square root and a division of each item, in one pass. `+/√ₐdv` costs what `+/√dv` costs: 3.14 and 3.04 copies on 1 November 2026.
-⍝⍝⍝ held macos 7.1: 17 to 20% slower than the release of early November 2026 (meta/prerelease-review.md); cause not traced
 {+/√ₐω}∂ dv
 ⍝⍝: 6	20	16	instructions macos 28.452 linux 19.041	allocated macos 31.326 linux 31.326
 +/√ₐdv

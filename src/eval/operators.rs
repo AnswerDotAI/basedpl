@@ -44,7 +44,7 @@ impl<'a> BodyCaller<'a> {
 pub(super) fn marked(f: &Function, mark: crate::number::Mark, left: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {
     use crate::primitive::Marked;
     let dyadic = left.is_some();
-    let Some((p, marked)) = primitive(f, dyadic).and_then(|p| Some((p, p.marked(mark, dyadic)?))) else {
+    let Some((p, marked)) = f.primitive_for(dyadic).and_then(|p| Some((p, p.marked(mark, dyadic)?))) else {
         return converted_by(&f.call(left, right, span)?.array(span)?, mark, span);
     };
     match marked {
@@ -70,14 +70,18 @@ pub(super) fn converted_by(value: &Value, mark: crate::number::Mark, span: &Span
     }
 }
 
-/// `gᵇ`, which is `f`, called on `left` and `right`, where `operand` is `g`. A dyadic call takes `f`'s primitive where `g`'s Boolean kernel gives its truth table (`Function::dyadic_primitive`), as folds and scans do. Otherwise the call builds the table by calling `g` on Booleans: for a monadic call, whose table comes from `g`'s monadic form, and for a `g` that isn't a primitive.
-pub(super) fn bitwise(f: &Function, operand: &Function, left: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {
-    if left.is_some() && let Some(p) = f.dyadic_primitive() { return p.call(left, right, span); }
+/// `operandᵇ` called on `left` and `right`. Where `operand`'s formula for this valence declares a Boolean truth table (`pervasive::truth_table`), the call runs directly as `Primitive::Bitwise` of that table, as folds and scans do. Otherwise it builds the table by calling `operand` on Booleans.
+pub(super) fn bitwise(operand: &Function, left: Option<&Value>, right: &Value, span: &Span) -> Result<Value, Error> {
+    let dyadic = left.is_some();
+    if let Some(table) = operand.primitive_for(dyadic).and_then(|p| crate::pervasive::truth_table(p, dyadic)) {
+        return Primitive::Bitwise(table).call(left, right, span);
+    }
     let mut table = 0;
-    for i in 0..if left.is_some() { 4 } else { 2 } {
+    for i in 0..if dyadic { 4 } else { 2 } {
         let boolean = |b| Value::Number(crate::Number::from_bool(b));
-        let (x, y) = (boolean(i & 2 != 0), boolean(i & 1 != 0));
-        let result = operand.call_array(left.map(|_| &x), &y, span)?.boolean().described("a bitwise operand must return a Boolean")?;
+        let x = dyadic.then(|| boolean(i & 2 != 0));
+        let y = boolean(i & 1 != 0);
+        let result = operand.call_array(x.as_ref(), &y, span)?.boolean().described("a bitwise operand must return a Boolean")?;
         table |= u8::from(result) << i;
     }
     Primitive::Bitwise(table).call(left, right, span)
@@ -176,10 +180,5 @@ fn stencil(f: &Function, spec: &Value, right: &Value, span: &Span) -> Result<Bou
     rank(f, &ranks, None, &windows, span)
 }
 
-/// The primitive in `f`, when `f` is a primitive whose form for this valence is a pervasive function, or a `gᵇ` called with two arguments (`Function::dyadic_primitive`). Each and Outer call such a primitive on whole arrays.
-fn pervasive_primitive(f: &Function, dyadic: bool) -> Option<Primitive> { primitive(f, dyadic).filter(|p| p.facts(dyadic).pervasive()) }
-
-/// The primitive that `f` computes with two arguments (`dyadic`) or one: its own, or a dfn's admitted one (`Function::operation`), and with two arguments also a `gᵇ`'s (`Function::dyadic_primitive`). Display and syntax read `Function::as_primitive` instead.
-fn primitive(f: &Function, dyadic: bool) -> Option<Primitive> {
-    if dyadic { f.dyadic_primitive() } else { match f.operation()? { Operation::Primitive(p) => Some(p), _ => None } }
-}
+/// The primitive in `f`, when `f` computes a pervasive primitive for this valence (`Function::primitive_for`). Each and Outer call such a primitive on whole arrays.
+fn pervasive_primitive(f: &Function, dyadic: bool) -> Option<Primitive> { f.primitive_for(dyadic).filter(|p| p.facts(dyadic).pervasive()) }

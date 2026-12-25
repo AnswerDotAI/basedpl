@@ -75,11 +75,13 @@ impl Group {
             self.nodes.push(j);
             return true;
         }
-        if let Step::Fold { p, kind, axis, ref seed, ref of } = *step {
+        if let Step::Fold { p, kind, axis, ref seed, ref of, numeric } = *step {
             let last = self.nodes.iter().rev().copied().find(|&i| !matches!(program.nodes[i].origin, Origin::Step(Step::Copy { .. })));
             let items = program.nodes[of.of].desc.dtype();
-            if kind.scan || last != Some(of.of) || of.layout.shape()[axis] < 2 || !(folds(p, items, &node.desc) || alternates(p, items)) { return false; }
-            if seed.as_ref().is_some_and(|s| !program.nodes[s.of].desc.atom || !seeds(p, items, program.nodes[s.of].desc.dtype(), node.desc.dtype())) {
+            if kind.scan || last != Some(of.of) || of.layout.shape()[axis] < 2 || !(folds(p, items, &node.desc, numeric) || alternates(p, items)) {
+                return false;
+            }
+            if seed.as_ref().is_some_and(|s| !program.nodes[s.of].desc.atom || !seeds(p, items, program.nodes[s.of].desc.dtype(), node.desc.dtype(), numeric)) {
                 return false;
             }
             self.closed = true;
@@ -142,8 +144,8 @@ fn read_through(program: &Program, readers: &[Vec<usize>], j: usize) -> bool {
 }
 
 /// Whether a block stage folds items of `dtype` by `p` a block at a time (`reduction`): floats by `+`, `×`, `⌈` and `⌊`, integers by `⌈` and `⌊`, and by `+` where `result`'s integers wrap (`Numeric::wraps`), and Booleans by the reductions their truth tables name.
-fn folds(p: Primitive, dtype: DType, result: &Desc) -> bool {
-    reduction(p, dtype).is_some_and(|f| f.stage(dtype, Numeric::current().wraps(result.kind.dtype, result.kind.fixed)))
+fn folds(p: Primitive, dtype: DType, result: &Desc, numeric: Numeric) -> bool {
+    reduction(p, dtype, numeric).is_some_and(|f| f.stage(dtype, numeric.wraps(result.kind.dtype, result.kind.fixed)))
 }
 
 /// Whether a block stage folds items of `dtype` by `p` through rustymath's `Alternated`, a block at a time: floats by `-`, and by `÷` through `ScaledProduct`, whose running quotient keeps its exponent apart, so it stays in range however many blocks it takes. No compiled part folds this way, and `short_window` takes only the reductions of `folds`.
@@ -153,25 +155,27 @@ fn alternates(p: Primitive, dtype: DType) -> bool {
 }
 
 /// Whether a stage's fold by `p` of items of `items` takes a seed of type `seed` into a result of type `result`, combining the seed with each total at the end (`Blocks::folded`): a fold of floats with a float seed, whose result keeps the items' width, of integers with an integer seed, by `⌈` or `⌊`, or by `+` into a result of the items' width, and a count of Booleans by `+` with an integer seed. A sum of integers into a wider integer folds after the stage, because a compiled part sums integers at the items' width.
-fn seeds(p: Primitive, items: DType, seed: DType, result: DType) -> bool { reduction(p, items).is_some_and(|f| f.seeds(items, seed, result)) }
+fn seeds(p: Primitive, items: DType, seed: DType, result: DType, numeric: Numeric) -> bool {
+    reduction(p, items, numeric).is_some_and(|f| f.seeds(items, seed, result))
+}
 
 /// The reduction by which a stage folds items of `dtype` by `p`: the fold of `p`'s kernel there (`Kernel::fold`), which for Booleans is the one their truth table names.
-pub(super) fn reduction(p: Primitive, dtype: DType) -> Option<Reduce> { pervasive::kernel_at(p, None, dtype, 2, Numeric::current())?.fold() }
+pub(super) fn reduction(p: Primitive, dtype: DType, numeric: Numeric) -> Option<Reduce> { pervasive::kernel_at(p, None, dtype, 2, numeric)?.fold() }
 
 /// Whether a stage folds a fold by `p` and `kind` along `len` positions of items of `items`, into a result that `result` describes, as one step of `p` for each position (`Collected::window`): a fold, not a scan, along 2 to `DIRECT` positions, by a reduction that a stage folds (`folds`), into a result of its items' type, as a sum of Booleans isn't.
-pub(crate) fn short_window(p: Primitive, kind: FoldKind, len: usize, items: DType, result: &Desc) -> bool {
-    !kind.scan && (2..=reduce::DIRECT).contains(&len) && items == result.dtype() && folds(p, items, result)
+pub(crate) fn short_window(p: Primitive, kind: FoldKind, len: usize, items: DType, result: &Desc, numeric: Numeric) -> bool {
+    !kind.scan && (2..=reduce::DIRECT).contains(&len) && items == result.dtype() && folds(p, items, result, numeric)
 }
 
 /// For fold `j` along an axis of at most `DIRECT` positions of a copy, or along a second such axis of that copy's short fold by the same function, the copy and each folded axis of the copy with its length, the first fold's first. A stage reads each position of those axes as an input of its own (`Collected::window`). `None` for any other node, and for a fold that `short_window` refuses.
 pub(super) fn short_fold(program: &Program, j: usize) -> Option<(usize, Vec<(usize, usize)>)> {
     let node = &program.nodes[j];
-    let Origin::Step(Step::Fold { p, kind, axis, seed: None, ref of }) = node.origin else { return None };
+    let Origin::Step(Step::Fold { p, kind, axis, seed: None, ref of, numeric }) = node.origin else { return None };
     // A fold of the copy laid out again folds axes that the copy's map doesn't name.
     if of.layout != program.nodes[of.of].desc.layout { return None; }
     let of = of.of;
     let (items, len) = (program.nodes[of].desc.dtype(), program.nodes[of].desc.shape()[axis]);
-    if !short_window(p, kind, len, items, &node.desc) { return None; }
+    if !short_window(p, kind, len, items, &node.desc, numeric) { return None; }
     match program.nodes[of].origin {
         Origin::Step(Step::Copy { .. }) => Some((of, vec![(axis, len)])),
         Origin::Step(Step::Fold { p: inner, .. }) if inner == p => {

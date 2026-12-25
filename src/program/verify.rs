@@ -47,9 +47,9 @@ fn planned(nodes: &[Node], node: &Node, step: &Step) -> Result<Desc, &'static st
         Step::Copy { of, .. } => plan::copy(&nodes[*of].desc, &node.desc.layout),
         Step::Gather { of, .. } if node.desc.atom => plan::item(&desc(of)),
         Step::Gather { of, .. } => plan::copy(&desc(of), &node.desc.layout),
-        Step::Fold { p, kind, axis, seed, of } => {
+        Step::Fold { p, kind, axis, seed, of, numeric } => {
             let (seed, items) = (seed.as_ref().map(desc), desc(of));
-            let (planned, along) = plan::fold_desc(*p, *kind, Some(*axis), seed.as_ref(), &items, Numeric::current())?;
+            let (planned, along) = plan::fold_desc(*p, *kind, Some(*axis), seed.as_ref(), &items, *numeric)?;
             if along == *axis { Ok(planned) } else { Err("an axis other than the one that planning gives") }
         }
         Step::Product { f, g, left, right, stacked } => {

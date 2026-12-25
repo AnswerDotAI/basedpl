@@ -258,7 +258,7 @@ impl Primitive {
                 }
             }
             Self::Bitwise(_) => {
-                &const { row("ᵇ", "superscript-b", monad("bitwise", 0, PERVASIVE.form(Constant)), dyad("bitwise", [0, 0], PERVASIVE.form(Constant))) }
+                &const { row("ᵇ", "superscript-b", monad("bitwise", 0, PERVASIVE.form(Constant)), dyad("bitwise", [0, 0], PERVASIVE.axes().form(Constant))) }
             }
             Self::Math(Ceiling) => {
                 &const {
@@ -476,6 +476,9 @@ impl Primitive {
             // `[a b] betainc x` reads its pair, then calls `BetaincAt` with it on x, which maps x as any function of one argument does.
             Self::Special(Special::Betainc) => &const { row("•special\"betainc\"", "betainc", NO_MONAD, dyad("betainc", [1, 0], of(Own))) },
             Self::Special(Special::BetaincAt(_)) => &const { row("•special\"betainc\"", "betainc", monad("betainc", 0, PERVASIVE.cost(600)), NO_DYAD) },
+            Self::Exact(Exact::Quotient) => {
+                &const { row("÷", "obelus", monad("reciprocal", 0, PERVASIVE), dyad("divide", [0, 0], PERVASIVE.axes().form(Constant)).identity(Formula)) }
+            }
             Self::Exact(e) => e.primitive().info(),
             Self::Real(r) => r.primitive().info(),
             Self::MatrixDivide => {
@@ -542,13 +545,13 @@ impl Primitive {
             Some(x) => (dyad.facts.extension == Extension::Rank && (above(x, dyad.ranks[0]) || above(right, dyad.ranks[1]))).then(|| dyad.ranks.to_vec()),
         }
     }
-    /// Whether this form, called with `dyadic` arguments, applies a kernel to each pair of items (`pervasive_apply`). Arithmetic, math functions, the `Exact` functions, dyadic comparisons and the functions that `•special` makes, called with their valence, do, except the forms that `run_axis` gives code of their own: monadic `⊼`, `⊽`, `∨` and `∧`, and dyadic `~`. `run_axis` and `scalar_call` both decide by it.
+    /// Whether this form, called with `dyadic` arguments, applies a kernel to each pair of items (`pervasive_apply`). Arithmetic, math functions, bitwise functions, the `Exact` functions, dyadic comparisons and the functions that `•special` makes, called with their valence, do, except the forms that `run_axis` gives code of their own: monadic `⊼`, `⊽`, `∨` and `∧`, and dyadic `~`. `run_axis` and `scalar_call` both decide by it.
     #[inline]
     pub(crate) fn scalar(self, dyadic: bool) -> bool {
         match self {
-            Self::Arithmetic(_) | Self::Exact(_) | Self::Real(_) => true, Self::Math(Math::Nand | Math::Nor | Math::Gcd | Math::Lcm) => dyadic,
-            Self::Math(Math::Not) => !dyadic, Self::Math(_) => true, Self::Compare(_) => dyadic, Self::Special(Special::Betainc) => false,
-            Self::Special(s) => !s.combines() && s.dyadic() == dyadic, _ => false
+            Self::Arithmetic(_) | Self::Exact(_) | Self::Real(_) | Self::Bitwise(_) => true,
+            Self::Math(Math::Nand | Math::Nor | Math::Gcd | Math::Lcm) => dyadic, Self::Math(Math::Not) => !dyadic, Self::Math(_) => true,
+            Self::Compare(_) => dyadic, Self::Special(Special::Betainc) => false, Self::Special(s) => !s.combines() && s.dyadic() == dyadic, _ => false
         }
     }
     /// Whether this form only selects or rearranges the items of its right argument. Under and selective assignment write back through such a form.

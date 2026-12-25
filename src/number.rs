@@ -514,10 +514,10 @@ impl Mark {
     /// The marker spelled by `text`.
     pub(crate) fn of(text: &str) -> Option<Self> { MARKS.iter().find(|(s, _)| *s == text).map(|(_, m)| *m) }
     /// The zero of the marked numbers, the prototype of an empty marked list.
-    pub(crate) fn zero(self) -> Number {
+    pub(crate) fn zero(self, numeric: Numeric) -> Number {
         match self {
             Self::Exact => Number::from_integer(0), Self::Width(w) => Number::float(0.0, w), Self::Fixed(w) => Number::fixed(0, w),
-            Self::Real => Number::float(0.0, Numeric::current().width), Self::Rational => Number::rational(BigRational::zero())
+            Self::Real => Number::float(0.0, numeric.width), Self::Rational => Number::rational(BigRational::zero())
         }
     }
     /// The marker of an integer that is fixed at `fixed`, or ordinary: plain `ₓ` for an ordinary integer, and under static kinds for a fixed integer of the `int` width, which their ordinary integers are.

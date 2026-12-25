@@ -128,7 +128,7 @@ fn cell_rule(f: &Function, y: &Value, k: usize, span: &Span) -> Option<Result<Va
         N::Fold(g, kind) => folded_cells(pervasive_primitive(g, true)?, *kind, &[kind.default_axis(k)], None, y, k, span),
         N::Composed(Before, [V(a), F(g)]) => primitive_cells(g.dyadic_primitive()?, Some(a), y, k, span),
         N::Composed(Axis, [F(g), V(spec)]) if spec.keys(0).is_none() => {
-            let p = primitive(g, false)?;
+            let p = g.primitive_for(false)?;
             if !p.facts(false).axes || !matches!(p.facts(false).cells, CellRule::Same | CellRule::Every | CellRule::Encloses) { return None; }
             let frame = y.shape().len() - k;
             let cell = y.layout().axes(frame..y.shape().len());
@@ -138,7 +138,7 @@ fn cell_rule(f: &Function, y: &Value, k: usize, span: &Span) -> Option<Result<Va
         }
         N::Composed(Atop, [F(g), F(h)]) => {
             // A fold of each cell's items, joined into one axis as monadic `,` joins them (`CellRule::Every`), folds all the cell axes at once. That takes folds in turn where the primitive allows them. Folds in turn reach sliding folds over windows.
-            if let (N::Fold(op, kind), Some(p)) = (g.node(), primitive(h, false)) {
+            if let (N::Fold(op, kind), Some(p)) = (g.node(), h.primitive_for(false)) {
                 let frame = y.shape().len() - k;
                 let axes = Value::integers(vec![k], (frame..frame + k).map(|a| a as i64).collect()).expect("axes are integers");
                 if p.facts(false).cells == CellRule::Every && !kind.scan && k > 0 && folds_whole(op, None, y) {

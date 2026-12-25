@@ -494,8 +494,7 @@ fn literal_token(kind: &TokenKind) -> bool {
 }
 
 /// Reads the numbers and `⍬`s inside each `[…]` and `(…)` that has a number marker again, from their own source text, at any depth: as exact after `ₓ`, and as floats or complex numbers of the marked width after `ₕ`, `ₛ` or `ₚ`. Booleans stay as they are. The marker after a group that holds anything but literals (`literal_token`) applies to the group, as after a name. Gives the byte ranges of those markers, for highlighting.
-fn mark_literals(tokens: &mut Vec<Token>) -> Result<Vec<std::ops::Range<usize>>, Error> {
-    let numeric = Numeric::current();
+fn mark_literals(tokens: &mut Vec<Token>, numeric: Numeric) -> Result<Vec<std::ops::Range<usize>>, Error> {
     let (mut open, mut marked, mut markers) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..tokens.len() {
         match tokens[i].kind {
@@ -526,7 +525,7 @@ fn mark_literals(tokens: &mut Vec<Token>) -> Result<Vec<std::ops::Range<usize>>,
                             let n = if text.starts_with('$') { n.to_rational() } else { literal_number(&format!("{text}ᵣ"), numeric) };
                             Value::Number(n.described("ᵣ marks real numbers").at(&token.span)?)
                         }
-                        (TokenKind::Literal(_), _) if text.chars().map(canonical).eq(['⍬']) => zilde(mark.zero()),
+                        (TokenKind::Literal(_), _) if text.chars().map(canonical).eq(['⍬']) => zilde(mark.zero(numeric)),
                         _ => continue,
                     };
                     token.kind = TokenKind::Literal(value);
@@ -581,7 +580,8 @@ pub(crate) fn is_script(text: &str) -> bool {
     if !text.starts_with(|c: char| !c.is_ascii()) || text.chars().any(char::is_whitespace) { return false; }
     let mut chars = Characters::new(text, false);
     matches!(
-        token(&Source::new("<script>", text), &mut chars), Ok(Some(TokenKind::Script(..) | TokenKind::Joiner(_) | TokenKind::Operator(OperatorKind::Super(_))))
+        token(&Source::new("<script>", text), &mut chars, Numeric::DEFAULT),
+        Ok(Some(TokenKind::Script(..) | TokenKind::Joiner(_) | TokenKind::Operator(OperatorKind::Super(_))))
     ) && chars.peek().is_none()
 }
 
@@ -697,7 +697,7 @@ fn header(tokens: &[Token], context: &mut ParseContext) -> bool {
 
 type Highlights = Vec<(std::ops::Range<usize>, &'static str)>;
 
-/// Header preferences live in `context`; numeric construction uses its thread-local scope, never the process's settings store.
+/// Header preferences live in `context`; numeric construction takes `context.numeric` explicitly.
 fn lexed(source: &Arc<Source>, context: &mut ParseContext, mut highlights: Option<&mut Highlights>) -> Result<Vec<Token>, ParseFailure> {
     let len = source.text.len();
     let mut chars = Characters::new(&source.text, context.aliases);
@@ -705,20 +705,23 @@ fn lexed(source: &Arc<Source>, context: &mut ParseContext, mut highlights: Optio
     if source.text.starts_with("#!") { while chars.next_if(|&(_, c)| c != '\n').is_some() {} }
     let (mut tokens, mut line_break) = (Vec::new(), None);
     let (mut leading, mut prefix_start, mut depth) = (true, 0, 0usize);
+    let advance = |tokens: &[Token], next, context: &mut ParseContext, chars: &mut Characters<'_>| {
+        let ok = header(tokens, context);
+        chars.aliases = context.aliases;
+        (ok, next)
+    };
     while let Some(&(start, c)) = chars.peek() {
         let span = |end| Span { source: source.clone(), range: start..end };
         if c == '\n' {
             if leading && depth == 0 && tokens.len() > prefix_start {
-                leading = header(&tokens[prefix_start..], context);
-                chars.aliases = context.aliases;
-                prefix_start = tokens.len();
+                (leading, prefix_start) = advance(&tokens[prefix_start..], tokens.len(), context, &mut chars);
             }
             chars.next();
             if tokens.last().is_some_and(|t: &Token| !absorbs_line_break(&t.kind, true)) { line_break = Some(span(start + 1)); }
             continue;
         }
         let canonical = chars.spelling();
-        let kind = match crate::settings::under(context.numeric, || token(source, &mut chars)) {
+        let kind = match token(source, &mut chars, context.numeric) {
             Ok(kind) => kind,
             Err(failure) => {
                 let Some(classes) = highlights.as_deref_mut() else { return Err(failure); };
@@ -747,21 +750,18 @@ fn lexed(source: &Arc<Source>, context: &mut ParseContext, mut highlights: Optio
             TokenKind::Close(_) | TokenKind::BracketClose(_) | TokenKind::BraceClose => depth = depth.saturating_sub(1), _ => ()
         }
         if leading && depth == 0 && matches!(kind, TokenKind::Separator) {
-            leading = header(&tokens[prefix_start..], context);
-            chars.aliases = context.aliases;
-            prefix_start = tokens.len() + 1;
+            (leading, prefix_start) = advance(&tokens[prefix_start..], tokens.len() + 1, context, &mut chars);
         }
         tokens.push(Token { kind, span: span(position(&mut chars, len)) });
     }
-    let floored = crate::settings::under(context.numeric, || mark_literals(&mut tokens))?;
+    let floored = mark_literals(&mut tokens, context.numeric)?;
     if let Some(classes) = highlights { for (range, class) in classes.iter_mut() { if floored.contains(range) { *class = "monadic-operator"; } } }
     Ok(tokens)
 }
 
 /// Reads the token that starts `chars`, or `None` after white space or a comment.
-fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<TokenKind>, ParseFailure> {
+fn token(source: &Arc<Source>, chars: &mut Characters<'_>, numeric: Numeric) -> Result<Option<TokenKind>, ParseFailure> {
     let canonical = chars.spelling();
-    let numeric = Numeric::current();
     let len = source.text.len();
     let Some(&(start, raw)) = chars.peek() else { return Ok(None) };
     let c = canonical(raw);
@@ -771,7 +771,7 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
     let raised = |end, (kind, message)| ParseFailure::Invalid(Error::new(kind, message).at(&span(end)));
     let marked = |chars: &mut Characters<'_>| mark(chars).map_err(|e| raised(position(chars, len), e));
     let real = |chars: &mut Characters<'_>| real_literal(chars).map_err(|message| stopped(chars, message));
-    Ok(Some(if c.is_ascii_digit() || matches!(c, '¯' | '∞') || (c == '.' && chars.clone().nth(1).is_some_and(|(_, c)| c.is_ascii_digit())) {
+    Ok(Some(if number_part(chars.clone()) {
         real(chars)?;
         if suffix(chars, IMAGINARY) {
             real(chars)?;
@@ -824,7 +824,7 @@ fn token(source: &Arc<Source>, chars: &mut Characters<'_>) -> Result<Option<Toke
                 }
                 TokenKind::Literal(crate::keyed::text(&text))
             }
-            '⍬' => TokenKind::Literal(zilde(marked(chars)?.map_or(numeric.float(0.0), Mark::zero))),
+            '⍬' => TokenKind::Literal(zilde(marked(chars)?.map_or(numeric.float(0.0), |m| m.zero(numeric)))),
             // `$` and one letter: a literal constant, or `$e`, the error a handler caught. `$n` and `$m` take a width mark.
             '$' => {
                 let aliases = chars.aliases;
@@ -931,21 +931,20 @@ impl Parser<'_> {
             self.pos += 1;
             let mut span = token.span.clone();
             // Fold the attached power before script strands: `2 3² ³` is `[2 9]³`, not `[2 729]`.
-            if let Some(Piece::Node(last)) = pieces.last_mut() && last.span.source.text[last.span.range.end..span.range.start].chars().all(|c| c == '⁝')
-                && let NodeKind::Literal(Value::Number(n)) = &last.kind {
-                    let raised = match token.kind {
-                        TokenKind::Script(ScriptKind::Super, k) => {
-                            Some(Primitive::Math(Math::Power).number(Some(n), &Number::from_integer(k).marked(true), Numeric::current()))
-                        }
-                        TokenKind::Operator(OperatorKind::Super(Superscript::Transpose)) => Some(Ok(n.clone())),
-                        _ => None,
-                    };
-                    if let Some(raised) = raised {
-                        last.span.range.end = span.range.end;
-                        last.kind = NodeKind::Literal(Value::Number(raised.at(&last.span)?));
-                        continue;
+            if let Some(Piece::Node(last)) = pieces.last_mut() && spans_touch(&last.span, &span) && let NodeKind::Literal(Value::Number(n)) = &last.kind {
+                let raised = match token.kind {
+                    TokenKind::Script(ScriptKind::Super, k) => {
+                        Some(Primitive::Math(Math::Power).number(Some(n), &Number::from_integer(k).marked(true), Numeric::current()))
                     }
+                    TokenKind::Operator(OperatorKind::Super(Superscript::Transpose)) => Some(Ok(n.clone())),
+                    _ => None,
+                };
+                if let Some(raised) = raised {
+                    last.span.range.end = span.range.end;
+                    last.kind = NodeKind::Literal(Value::Number(raised.at(&last.span)?));
+                    continue;
                 }
+            }
             let kind = match &token.kind {
                 TokenKind::Separator => { pieces.push(Piece::Diamond); continue; }
                 TokenKind::Semicolon => { pieces.push(Piece::Semicolon(span)); continue; }
@@ -973,17 +972,18 @@ impl Parser<'_> {
                 TokenKind::Function(f) => NodeKind::Function(Builtin::Primitive(*f)),
                 TokenKind::Operator(op) => NodeKind::Operator(*op),
                 TokenKind::Script(script, index) => {
-                    let mut indices = vec![Value::Number(Number::from_integer(*index))];
-                    while let Some(Token { kind: TokenKind::Script(next_script, index), span: next }) = self.tokens.get(self.pos) {
+                    let mut rest = Vec::new();
+                    while let Some(Token { kind: TokenKind::Script(next_script, next_index), span: next }) = self.tokens.get(self.pos) {
                         let gap = &span.source.text[span.range.end..next.range.start];
                         if next_script != script || gap.is_empty() || !gap.chars().all(char::is_whitespace) { break; }
-                        indices.push(Value::Number(Number::from_integer(*index)));
+                        if rest.is_empty() { rest.push(*index); }
+                        rest.push(*next_index);
                         span.range.end = next.range.end;
                         self.pos += 1;
                     }
-                    let list = indices.len() > 1;
-                    NodeKind::Script(
-                        *script, if list { Value::new([indices.len()], indices).described("invalid script list").at(&span)? } else { indices.remove(0) })
+                    let value = if rest.is_empty() { Value::integer(*index) }
+                    else { Value::integers([rest.len()], rest).described("invalid script list").at(&span)? };
+                    NodeKind::Script(*script, value)
                 }
                 TokenKind::Joiner(joiner) => NodeKind::Joiner(*joiner),
                 TokenKind::Name(name) => NodeKind::Name(Name::new(name), false),
@@ -1096,10 +1096,11 @@ fn rows(pieces: Vec<Piece>, span: &Span) -> Result<NodeKind, ParseFailure> {
     Ok(array_literal(cells, ListForm::Rows))
 }
 
+/// Whether only token separators, if anything, come between two spans in the source.
+fn spans_touch(a: &Span, b: &Span) -> bool { a.source.text.get(a.range.end..b.range.start).is_some_and(|gap| gap.chars().all(|c| canonical(c) == '⁝')) }
+
 /// Whether only token separators, if anything, come between two nodes in the source.
-pub(crate) fn touching(a: &Node, b: &Node) -> bool {
-    a.span.source.text.get(a.span.range.end..b.span.range.start).is_some_and(|gap| gap.chars().all(|c| canonical(c) == '⁝'))
-}
+pub(crate) fn touching(a: &Node, b: &Node) -> bool { spans_touch(&a.span, &b.span) }
 
 /// Brackets build arrays. A space separates items, `;` separates items that contain spaces, and `◇` or a line break separates major cells. Brackets round one item make a one-item vector.
 fn brackets(pieces: Vec<Piece>, span: &Span) -> Result<NodeKind, ParseFailure> {
@@ -1127,7 +1128,7 @@ fn brackets(pieces: Vec<Piece>, span: &Span) -> Result<NodeKind, ParseFailure> {
 
 /// `[…]` or `(…)` with a number marker, whose numbers the lexer has already read as the marker says. Every item must be a literal, and an empty `[]` is the empty vector of the marked numbers.
 fn marked_literal(kind: NodeKind, span: &Span, mark: Mark) -> Result<NodeKind, ParseFailure> {
-    if matches!(&kind, NodeKind::ArrayLiteral(literal) if literal.cells.is_empty()) { return Ok(NodeKind::Literal(zilde(mark.zero()))); }
+    if matches!(&kind, NodeKind::ArrayLiteral(literal) if literal.cells.is_empty()) { return Ok(NodeKind::Literal(zilde(mark.zero(Numeric::current())))); }
     let node = Node { kind, span: span.clone() };
     if let Some(item) = non_literal(std::slice::from_ref(&node), &|_| false) {
         return Err(invalid(&item.span, &format!("{} needs every item to be a literal", mark.marker())));

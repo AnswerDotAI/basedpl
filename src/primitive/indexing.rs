@@ -531,46 +531,39 @@ pub(crate) fn at_indices(right: &Value, indices: &Value, span: &Span) -> Result<
 /// The selection that the selector `paths` makes as pick paths: the item or cell at the end of each, as `⊃` reads it. Without a suffix, the paths all end at items, or all at cells of one shape. A suffix selects within each path's cell, planned against that cell's own layout, so each cell reads its own keys and names, and the suffix's selections must agree in shape. Where they differ in keys or names, the result's axes keep only their lengths.
 fn paths_selection(right: &Value, paths: &Value, prefix: usize, suffix: &[IndexPart<Value>], paired: bool, span: &Span) -> Result<Selection, Error> {
     let mut targets = Targets::Offsets(Vec::with_capacity(paths.len()));
-    if prefix == 0 && suffix.is_empty() {
-        let mut end = None::<Frame>;
-        for path in paths.elements() {
-            let frame = pick_targets(&path, right, &mut targets)?;
-            if end.get_or_insert_with(|| frame.clone()).shape() != frame.shape() {
-                return Err(Error::new(Kind::Length, "paths end at cells of different shapes"));
-            }
-        }
-        let cell = match end { Some(Frame::Array(cell)) => Some(cell), Some(Frame::Direct) => None, None => prototype_cell(paths, right)? };
-        return Ok(Selection { frame: cell.map_or_else(|| Frame::of(paths), |cell| Frame::Array(paths.layout().concat(&cell))), targets });
-    }
-    // Each distinct cell layout is planned once: the cell, the offsets its plan reads within the cell, and the plan's layout. A target is a fill where the path or the plan reads one.
-    let mut plans: Vec<(crate::array::Layout, Vec<usize>, crate::array::Layout)> = Vec::new();
+    // Each distinct cell layout is planned once: the cell, optional suffix offsets within the cell (`None` means `0..cell.count()`), and the plan's layout. A target is a fill where the path or the plan reads one.
+    let mut plans: Vec<(crate::array::Layout, Option<Vec<usize>>, crate::array::Layout)> = Vec::new();
     for path in paths.elements() {
         let (steps, end) = path_end(&path, right)?;
         let (first, cell) = match end { End::Item(at) => (at, crate::array::Layout::default()), End::Cell(first, cell) => (Some(first), cell) };
         let i = match plans.iter().position(|(c, ..)| *c == cell) {
             Some(i) => i,
             None => {
-                let plan = suffix_plan(&cell, suffix, paired, span)?;
-                if plans.first().is_some_and(|(.., row)| row.shape() != plan.layout.shape()) {
+                let (offsets, row) = if suffix.is_empty() { (None, cell.clone()) }
+                else { let plan = suffix_plan(&cell, suffix, paired, span)?; (Some(Steps::combined(0, &plan.steps)), plan.layout.into()) };
+                if plans.first().is_some_and(|(.., first)| first.shape() != row.shape()) {
                     return Err(Error::new(Kind::Length, "paths select cells of different shapes"));
                 }
-                plans.push((cell, Steps::combined(0, &plan.steps), plan.layout.into()));
+                plans.push((cell, offsets, row));
                 plans.len() - 1
             }
         };
-        for &o in &plans[i].1 {
-            match first {
-                None if o != Steps::FILL => targets.push(&steps), None => targets.push_after(&steps, o),
-                Some(f) => targets.push_after(&steps, if f == Steps::FILL || o == Steps::FILL { Steps::FILL } else { f + o })
-            }
-        }
+        let mut push = |o: usize| match first {
+            None if o != Steps::FILL => targets.push(&steps), None => targets.push_after(&steps, o),
+            Some(f) => targets.push_after(&steps, if f == Steps::FILL || o == Steps::FILL { Steps::FILL } else { f + o })
+        };
+        match &plans[i].1 { Some(offsets) => { for &o in offsets { push(o) } } None => { for o in 0..plans[i].0.count() { push(o) } } }
     }
     let row = match &plans[..] {
-        [] => suffix_plan(&prototype_cell(paths, right)?.unwrap_or_default(), suffix, paired, span)?.layout.into(),
-        [(.., row), rest @ ..] if rest.iter().all(|(.., other)| other == row) => row.clone(), [(.., row), ..] => crate::array::Layout::from(row.shape())
+        [] => {
+            let cell = prototype_cell(paths, right)?.unwrap_or_default();
+            if suffix.is_empty() { cell } else { suffix_plan(&cell, suffix, paired, span)?.layout.into() }
+        }
+        [(.., row), rest @ ..] if rest.iter().all(|(.., other)| other == row) => row.clone(),
+        [(.., row), ..] => crate::array::Layout::from(row.shape()),
     };
     let layout = crate::array::Layout::from(vec![1; prefix]).concat(paths.layout()).concat(&row);
-    Ok(Selection { frame: if layout.shape().is_empty() { Frame::Direct } else { Frame::Array(layout) }, targets })
+    Ok(Selection { frame: if layout.shape().is_empty() { Frame::of(paths) } else { Frame::Array(layout) }, targets })
 }
 
 /// The plan that `suffix` makes within a cell with layout `cell`.

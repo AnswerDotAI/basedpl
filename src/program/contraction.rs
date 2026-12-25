@@ -109,7 +109,7 @@ fn factored(
     let plus = Primitive::Arithmetic(Arithmetic::Plus);
     let (sum, axis) = crate::plan::fold_desc(plus, kind, Some(sk.len()), None, &items, numeric)?;
     let of = Read::new(laid.added(nodes, stepping.of), items.layout.clone());
-    let sum = nodes.add(Node { desc: sum, origin: Origin::Step(Step::Fold { p: plus, kind, axis, seed: None, of }) });
+    let sum = nodes.add(Node { desc: sum, origin: Origin::Step(Step::Fold { p: plus, kind, axis, seed: None, of, numeric }) });
     let x = spread(nodes, sum, frame, &kept, &holds(&sk));
     let y = if nodes[constant.of].desc.atom { Read::node(nodes, constant.of) } else {
         let ck = reads(constant);
@@ -136,7 +136,7 @@ pub(crate) fn fold_of_copy(nodes: &mut Nodes, p: Primitive, kind: FoldKind, of: 
     let items = nodes[source].desc.clone();
     let (desc, b) = crate::plan::fold_desc(p, kind, Some(b), None, &items, numeric).ok()?;
     let read = Read::node(nodes, source);
-    let folded = nodes.add(Node { desc, origin: Origin::Step(Step::Fold { p, kind, axis: b, seed: None, of: read }) });
+    let folded = nodes.add(Node { desc, origin: Origin::Step(Step::Fold { p, kind, axis: b, seed: None, of: read, numeric }) });
     // Each other axis of the copy reads the axis of the fold's result that holds the source axis it stepped along.
     let kept: Vec<usize> = (0..frame.len()).filter(|&a| a != axis).collect();
     let holds: Vec<Option<usize>> = kept.iter().map(|&a| along[a].map(|c| if c < b { c } else { c - 1 })).collect();

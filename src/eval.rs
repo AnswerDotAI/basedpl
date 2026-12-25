@@ -288,19 +288,25 @@ impl Function {
     fn node(&self) -> &FunctionNode { &self.node.kind }
     /// The primitive this function is, where it is one.
     pub(crate) fn as_primitive(&self) -> Option<Primitive> { match self.node() { FunctionNode::Primitive(p) => Some(*p), _ => None } }
-    /// The primitive this function is when called with two arguments: its own primitive, a dfn's admitted primitive (`Definition::admitted`), a marked primitive's own function (`Primitive::marked`), as `*ₐ` is `Real::Pow`, `p⁻`'s primitive where it has one (`Primitive::left_inverse`), as `○⁻` is `Math::Arc`, or for `gᵇ`, `Primitive::Bitwise` of `g`'s truth table, where `g`'s Boolean kernel gives one (`pervasive::truth_table`). A dyadic call of `gᵇ`, and folds and scans, which call their operand with two arguments, use it to run `gᵇ` through the kernels. A monadic `gᵇ` reads `g`'s monadic form, which this table doesn't describe.
-    pub(crate) fn dyadic_primitive(&self) -> Option<Primitive> {
+    /// The primitive this function computes when called with two arguments (`dyadic`) or one: its own primitive, a dfn's admitted primitive (`Definition::admitted`), a marked primitive's own function (`Primitive::marked`), as `*ₐ` is `Real::Pow`, for `gᵇ`, `Primitive::Bitwise` of `g`'s truth table (`pervasive::truth_table`), and dyadically `p⁻`'s primitive where it has one (`Primitive::left_inverse`), as `○⁻` is `Math::Arc`.
+    pub(crate) fn primitive_for(&self, dyadic: bool) -> Option<Primitive> {
         match self.node() {
             FunctionNode::Primitive(p) => Some(*p),
             FunctionNode::Defined(c) => c.definition.admitted(),
-            FunctionNode::Modified(OperatorKind::Bitwise, Operand::Function(g)) => crate::pervasive::truth_table(g.dyadic_primitive()?).map(Primitive::Bitwise),
-            FunctionNode::Modified(OperatorKind::Super(Superscript::Mark(mark)), Operand::Function(f)) => match f.dyadic_primitive()?.marked(*mark, true)? {
-                crate::primitive::Marked::Primitive(p) => Some(p), crate::primitive::Marked::Arguments(_) => None
-            },
-            FunctionNode::Inverse(g) => g.dyadic_primitive()?.left_inverse(),
+            FunctionNode::Modified(OperatorKind::Bitwise, Operand::Function(g)) => {
+                crate::pervasive::truth_table(g.primitive_for(dyadic)?, dyadic).map(Primitive::Bitwise)
+            }
+            FunctionNode::Modified(OperatorKind::Super(Superscript::Mark(mark)), Operand::Function(f)) => {
+                match f.primitive_for(dyadic)?.marked(*mark, dyadic)? {
+                    crate::primitive::Marked::Primitive(p) => Some(p), crate::primitive::Marked::Arguments(_) => None
+                }
+            }
+            FunctionNode::Inverse(g) if dyadic => g.primitive_for(true)?.left_inverse(),
             _ => None,
         }
     }
+    /// The primitive this function is when called with two arguments (`primitive_for(true)`).
+    pub(crate) fn dyadic_primitive(&self) -> Option<Primitive> { self.primitive_for(true) }
     /// The operation this function names, where it names one (`FunctionNode::operation`).
     pub(crate) fn operation(&self) -> Option<Operation> { self.node().operation() }
     /// The dfn that this function runs, where it's a dfn or a dfn operator's derived function.
@@ -736,7 +742,7 @@ impl Function {
             FunctionNode::Primitive(Primitive::Execute) => return session().execute(left, right, span),
             FunctionNode::Inverse(f) => return inverse(f, left.map(|a| (a, true)), right, span),
             FunctionNode::Modified(OperatorKind::Each, Operand::Function(f)) => return each(f, left, right, span),
-            FunctionNode::Modified(OperatorKind::Bitwise, Operand::Function(f)) => bitwise(self, f, left, right, span),
+            FunctionNode::Modified(OperatorKind::Bitwise, Operand::Function(f)) => bitwise(f, left, right, span),
             FunctionNode::Modified(OperatorKind::Super(Superscript::Mark(mark)), Operand::Function(f)) => marked(f, *mark, left, right, span),
             FunctionNode::Modified(OperatorKind::Outer, Operand::Function(f)) => return outer(f, left, right, span),
             FunctionNode::Modified(OperatorKind::Key, Operand::Function(_)) => return key(self, left, right, span),

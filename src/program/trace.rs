@@ -8,7 +8,6 @@ use crate::{
     transform::{Carrier, Ended, Kind, Op, Pairing}
 };
 use rustymath::{agreement::Mapping, buffer::DType, domain::Range, structure::IndexPart};
-use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, atomic::{AtomicUsize, Ordering}};
 
 /// The node of a traced value that isn't in the program, such as an item that code with no rule for traces read (`Carrier::storage`). Any call on it stops the trace.
@@ -394,7 +393,7 @@ pub(crate) fn call(op: Op<'_>, left: Option<&Value>, right: &Value, level: u64) 
             let (seed, y) = (x.as_ref().map(desc), desc(&args.1));
             plan::fold_desc(p, kind, axis, seed.as_ref(), &y, numeric).map(|(desc, axis)| {
                 let (left, right) = reads();
-                tracer.builder().nodes.folded(p, kind, axis, left, right, desc)
+                tracer.builder().nodes.folded(p, kind, axis, left, right, desc, numeric)
             })
         }
         (Operation::Product(f, g), Pairing::Axis(None) | Pairing::Matrices, Some(x)) => {
@@ -805,12 +804,9 @@ pub(crate) fn programmed(
     let (outcome, names, event) = match lookup {
         Lookup::Applies(outcome, names) => (outcome, Some(names), "replayed"),
         Lookup::Changing => {
-            let reason = "a free value that changes on every call";
-            programs.add(Entry { key: key.clone(), captured: Vec::new(), outcome: Outcome::Stopped { reason, any_key: false },
-                unreused_builds: AtomicUsize::new(0) });
-            if purpose == Purpose::Call { return declined(reason); }
-            crate::events::stopped(reason, right.len(), || None);
-            return None;
+            let outcome = Outcome::Stopped { reason: "a free value that changes on every call", any_key: false };
+            programs.add(Entry { key: key.clone(), captured: Vec::new(), outcome: outcome.clone(), unreused_builds: AtomicUsize::new(0) });
+            (outcome, None, "stopped")
         }
         Lookup::Trace(unreused_builds) => {
             if defer_trace { return None; }
@@ -828,7 +824,7 @@ pub(crate) fn programmed(
                 Err(Ended::Passed(error)) => return Some(Err(error)),
             };
             let entry = Entry { key: key.clone(), captured, outcome: outcome.clone(), unreused_builds: AtomicUsize::new(unreused_builds) };
-            let names = entry.reread(data);
+            let names = matches!(outcome, Outcome::Built(_)).then(|| entry.reread(data)).flatten();
             programs.add(entry);
             (outcome, names, "built")
         }
@@ -843,16 +839,7 @@ pub(crate) fn programmed(
     };
     let names = names?;
     let program = &recording.program;
-    fn leaves(value: &Value) -> Cow<'_, [Value]> {
-        if !crate::transform::nested(value) { return Cow::Borrowed(std::slice::from_ref(value)); }
-        let mut all = Vec::new();
-        crate::transform::visit(value, &mut |leaf| {
-            all.push(leaf.clone());
-            Ok(())
-        }).expect("reading an argument's leaves never fails");
-        Cow::Owned(all)
-    }
-    let (x, y) = (left.map(|l| leaves(l)).unwrap_or_default(), leaves(right));
+    let (x, y) = (left.map(crate::transform::leaves).unwrap_or_default(), crate::transform::leaves(right));
     let inputs: Vec<&Value> = recording.inputs.iter().map(|input| match *input {
         Input::Left(k) => &x[k], Input::Right(k) => &y[k], Input::Name(i) => names[i].as_ref().expect("a free name that a program reads has a value")
     }).collect();

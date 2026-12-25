@@ -167,9 +167,9 @@ impl Nodes {
         let desc = crate::plan::convert(&of.desc(self), to)?;
         Ok(self.stepped(desc, Step::Convert { of, numeric }))
     }
-    pub(crate) fn folded(&mut self, p: Primitive, kind: FoldKind, axis: usize, seed: Option<Read>, of: Read, desc: Desc) -> Read {
-        if seed.is_none() && let Some(read) = contraction::routed(self, p, kind, &of, &[axis], &desc, Numeric::current()) { return read; }
-        self.stepped(desc, Step::Fold { p, kind, axis, seed, of })
+    pub(crate) fn folded(&mut self, p: Primitive, kind: FoldKind, axis: usize, seed: Option<Read>, of: Read, desc: Desc, numeric: Numeric) -> Read {
+        if seed.is_none() && let Some(read) = contraction::routed(self, p, kind, &of, &[axis], &desc, numeric) { return read; }
+        self.stepped(desc, Step::Fold { p, kind, axis, seed, of, numeric })
     }
     pub(crate) fn structured(&mut self, form: Form, params: Vec<Read>, inputs: Vec<Read>, fill: Option<Read>, desc: Desc, plan: ReadPlan) -> Read {
         if fill.is_none() && let Some((source, map)) = plan.positional(desc.shape())
@@ -295,8 +295,8 @@ pub(crate) enum Step {
     Structural { inputs: Vec<Read>, form: Form, params: Vec<Read>, fill: Option<Read>, plan: ReadPlan },
     /// The items of `of` that `by`'s parts select, as `.[]` or `⌷` reads them, planned at replay on the parts' values (`primitive::parts_plan`), where a part's positions are a value that the program computes, such as an argument's.
     Gather { of: Read, by: Selector },
-    /// A fold or scan by `p` along `axis`, with an atom seed (`plan::fold`).
-    Fold { p: Primitive, kind: FoldKind, axis: usize, seed: Option<Read>, of: Read },
+    /// A fold or scan by `p` along `axis`, with an atom seed (`plan::fold`), under `numeric`.
+    Fold { p: Primitive, kind: FoldKind, axis: usize, seed: Option<Read>, of: Read, numeric: Numeric },
     /// The product `f.g` (`plan::product`), or where `stacked`, `f.g⍤2` on each pair of matrices of two stacks (`Product::stacked_desc`).
     Product { f: Primitive, g: Primitive, left: Read, right: Read, stacked: bool },
     /// `yes` where the Booleans of `mask` are true and `no` where they're false, each an array of the mask's layout or an atom (`plan::select`).
