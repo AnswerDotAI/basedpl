@@ -1,4 +1,5 @@
 "Parse BPL source into a tree of nodes, for tools that read or rewrite source."
+from itertools import pairwise
 from dataclasses import dataclass
 from fastcore.tools import replace_spans as edit
 from . import BplError, symbols
@@ -50,7 +51,7 @@ def linear(text):
             return f'({own})' if separated or attached else own
         cells = n.children
         semis = (n.kind == 'ArrayLiteral' and n.text.startswith('[') and any(len(c.children) > 1 for c in cells)
-            and all(text[a.span[1]:b.span[0]].isspace() for a, b in zip(cells, cells[1:])))
+            and all(text[a.span[1]:b.span[0]].isspace() for a, b in pairwise(cells)))
         parts, pos, prev = [], n.span[0], None
         for c in cells:
             gap = text[pos:c.span[0]]

@@ -126,7 +126,6 @@ class Worker:
         with self._write_lock:
             if self._active is None: return
             self.process.stdin.write(json.dumps(dict(interrupt=self._active))+'\n')
-            self.process.stdin.flush()
 
     def request(
         self,
@@ -139,7 +138,8 @@ class Worker:
         for name, seconds in [('timeout', timeout), ('grace', grace), ('stall', stall)]:
             if seconds is not None and (not math.isfinite(seconds) or seconds < 0): raise ValueError(f'{name} must be finite and nonnegative')
         within = None if timeout is None else timeout+grace
-        with self._request_lock, (timing(shared=True) if self.lock and not {'timing', 'costs'} & payload.keys() else nullcontext()):
+        shared = self.lock and {'timing', 'costs'}.isdisjoint(payload)
+        with self._request_lock, (timing(shared=True) if shared else nullcontext()):
             if self.process.poll() is not None: raise RuntimeError('worker is closed; its session is lost')
             self._id += 1
             message = dict(payload, id=self._id)
@@ -151,7 +151,6 @@ class Worker:
                     self._started = self._heard = time.monotonic()
                     self._waiting = False
                     self.process.stdin.write(message)
-                    self.process.stdin.flush()
                 return self._reply(within, stall)
             except KeyboardInterrupt as e:
                 try:

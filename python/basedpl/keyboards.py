@@ -202,11 +202,12 @@ class Keyboard:
         unmodified = {OPTION: PLAIN, OPTION_SHIFT: SHIFT, CONTROL_OPTION: PLAIN, CONTROL_OPTION_SHIFT: SHIFT}
         prefixes = {character(base['keys'][str(code)][unmodified[index]], base): name
             for (code, index), name in dead_keys(bindings).items()}
-        actions, keymaps, texts = {}, [], []
+        actions, keymaps, texts = [], [], {s['terminator'] for s in states.values()}
         for index in range(len(MODIFIERS)):
             keys = []
             for code, values in base['keys'].items():
-                chord = (int(code), index)
+                code = int(code)
+                chord = code, index
                 value = bindings.get(chord, values[index])
                 entries = {'none': value}
                 if chord not in bindings:
@@ -216,18 +217,18 @@ class Keyboard:
                     char = character(values[unmodified.get(index, index)], base)
                     if name := prefixes.get(char): entries[name] = states[name]['terminator']
                     entries |= {name: s['keys'][char] for name, s in layout['states'].items() if char in s['keys']}
-                if int(code) == SPACE: entries |= {name: s['terminator'] for name, s in layout['states'].items()}
-                if int(code) in (DELETE, ESCAPE): entries |= {name: '' for name in states}
-                texts += [v.get('output', '') if isinstance(v, dict) else v for v in entries.values()]
+                if code == SPACE: entries |= {name: s['terminator'] for name, s in layout['states'].items()}
+                if code in (DELETE, ESCAPE): entries |= {name: '' for name in states}
+                texts.update(v.get('output', '') if isinstance(v, dict) else v for v in entries.values())
                 if len(entries) == 1 and isinstance(value, str): keys.append(f'<key code="{code}" output={attribute(value)}/>')
                 else:
-                    actions[id := f'k{code}-m{index}'] = entries
-                    keys.append(f'<key code="{code}" action="{id}"/>')
+                    action = f'k{code}-m{index}'
+                    transitions = ''.join(f'   {when(s, v)}\n' for s, v in entries.items())
+                    actions.append(f'  <action id="{action}">\n{transitions}  </action>\n')
+                    keys.append(f'<key code="{code}" action="{action}"/>')
             keymaps.append(f'  <keyMap index="{index}">\n' + ''.join(f'   {k}\n' for k in keys) + '  </keyMap>\n')
-        texts += [s['terminator'] for s in states.values()]
         maxout = max(len(t.encode('utf-16-le')) // 2 for t in texts)
         selects = ''.join(f'  <keyMapSelect mapIndex="{i}"><modifier keys="{m}"/></keyMapSelect>\n' for i, (m, _) in enumerate(MODIFIERS))
-        acts = ''.join(f'  <action id="{id}">\n' + ''.join(f'   {when(s, v)}\n' for s, v in entries.items()) + '  </action>\n' for id, entries in actions.items())
         terms = ''.join(f'  <when state={attribute(name)} output={attribute(s["terminator"])}/>\n' for name, s in states.items() if s['terminator'])
         keyboard_id = -24681 - list(SOURCES).index(self.lang)
         return f'''<?xml version="1.1" encoding="UTF-8"?>
@@ -242,7 +243,7 @@ class Keyboard:
  <keyMapSet id="keys">
 {"".join(keymaps)} </keyMapSet>
  <actions>
-{acts} </actions>
+{"".join(actions)} </actions>
  <terminators>
 {terms} </terminators>
 </keyboard>

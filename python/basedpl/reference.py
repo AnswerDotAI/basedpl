@@ -236,9 +236,10 @@ def _april_case(source, line, form):
     raw = text[form[0].start():form[-1].end()]
     if not form[2][0].startswith('"'):
         return dict(id=f'{source}:{line}', upstream=raw, status='question', reason='host-wrapper assertion: extract its language behavior before excluding', code='')
-    program = 3 if head in ('for', 'for-printed') else 2
-    if not form[program][0].startswith('"'): raise ValueError(f'non-string April program at {line}')
-    code = lisp_string(form[program][0])
+    titled = head in ('for', 'for-printed')
+    program, *expectation = form[3 if titled else 2:]
+    if not program[0].startswith('"'): raise ValueError(f'non-string April program at {line}')
+    code = lisp_string(program[0])
     case = record(source, line, code, upstream=raw)
     if head == 'provision':
         case['role'] = 'setup'
@@ -247,13 +248,13 @@ def _april_case(source, line, form):
     if head == 'is-error':
         case.update(expected_error='', reason='upstream requires an error; classify its kind against Dyalog before enabling')
         return case
-    expected = text[form[program+1].start():form[-1].start()].strip()
-    case.update(description=lisp_string(form[2][0]) if program==3 else '', expected_lisp=expected)
+    expected = text[expectation[0].start():form[-1].start()].strip()
+    case.update(description=lisp_string(form[2][0]) if titled else '', expected_lisp=expected)
     if head == 'for-printed':
         case['expected_output'] = lisp_string(expected)
         if case['status'] == 'pending': case.update(status='question', reason='April display/exact-number policy differs; review presentation contract')
     else:
-        try: case['expected'] = _read_lisp(form[program+1:-1])
+        try: case['expected'] = _read_lisp(expectation[:-1])
         except (ValueError, StopIteration, TypeError) as e: case['expectation_note'] = str(e)
     if '⋆' in code:
         case['code'] = re.sub(_dyalog_skip+r"|⋆", lambda m: '*' if m[0] == '⋆' else m[0], code)
@@ -428,12 +429,11 @@ def scan(directory='provenance', source='', match='', timeout=.25, report=REPORT
             rows.append(dict(file=str(path), case=case, **result))
     finally:
         if worker is not None: worker.close()
-    result = dict(inventory=dict(inventory), results=rows)
-    path = Path(report)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n')
+    inventory = dict(inventory)
+    result = dict(inventory=inventory, results=rows)
+    Path(report).mk_write(json.dumps(result, ensure_ascii=False, indent=2)+'\n')
     print(f'{len(rows)} checked: {dict(Counter(r["status"] for r in rows))}')
-    print(f'Not scanned: {dict(inventory)}')
+    print(f'Not scanned: {inventory}')
     print(f'Review: {report}')
     return result
 

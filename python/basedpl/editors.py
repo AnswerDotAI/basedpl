@@ -104,7 +104,8 @@ def quarto(text, glyphs):
 
 def hanzi_grammar(xml):
     "Hanzi-sensitive rules followed by an include of the BPL grammar."
-    root, patterns = ET.fromstring(xml), _HANZI_PATTERNS
+    root = ET.fromstring(xml)
+    patterns = {v: _HANZI_PATTERNS[k] for k, v in _BPL_PATTERNS.items() if v != _HANZI_PATTERNS[k]}
     root.set('name', 'BPL (Hanzi)')
     root.set('extensions', '*.hpl')
     contexts = root.find('./highlighting/contexts')
@@ -116,12 +117,7 @@ def hanzi_grammar(xml):
         if attr == 'Comment':
             rule.set('String', SPELLINGS['⍝'][1:])
             rule.set('context', 'Comment##BPL')
-        elif attr == 'Name' and '$e' not in value: rule.set('String', patterns['Name'])
-        elif rule.tag == 'RegExpr' and '$e' in value: rule.set('String', patterns['DollarError'])
-        elif rule.tag == 'RegExpr' and '$[tf]' in value: rule.set('String', patterns['DollarNumber'])
-        elif rule.tag == 'RegExpr' and '$[ad]' in value: rule.set('String', patterns['DollarString'])
-        elif rule.tag == 'RegExpr' and '•' in value: rule.set('String', patterns['System'])
-        elif rule.tag == 'RegExpr' and any(c in value for c in '∞⍬'): rule.set('String', patterns['Empty' if '⍬' in value else 'Number'])
+        elif rule.tag == 'RegExpr' and value in patterns: rule.set('String', patterns[value])
         elif rule.tag == 'AnyChar' and attr in HANZI: rule.set('String', HANZI[attr])
         else: normal.remove(rule)
     ET.SubElement(normal, 'IncludeRules', context='Normal##BPL')

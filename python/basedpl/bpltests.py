@@ -557,12 +557,13 @@ def _demangle(text, limit):
 
 def _perf_counts(text, callers=0):
     "Count sampled leaf symbols from perf script's IP/symbol call-chain blocks."
-    stacks = (block.split('\n', callers+1) for block in map(str.strip, text.split('\n\n')) if block)
+    depth = callers+1
+    stacks = (block.split('\n', depth)[:depth] for block in map(str.strip, text.split('\n\n')) if block)
     def symbol(frame):
         fields = frame.split(None, 1)
         if len(fields) != 2: raise ValueError(f'unrecognized perf sample: {frame!r}')
         return fields[1]
-    samples = Counter('\t'.join(map(symbol, stack[:callers+1])) for stack in stacks)
+    samples = Counter('\t'.join(map(symbol, stack)) for stack in stacks)
     if not samples: raise ValueError(f'perf returned no samples:\n{text}')
     if all(name.split('\t', 1)[0] == '[unknown]' for name in samples): raise ValueError('perf returned no symbolized samples; check the executable symbols and DWARF unwinding')
     return samples, samples.total()
@@ -994,13 +995,17 @@ def speed_costs(
     if wasm is None:
         rows = _timing_request(build, limit, kwargs, costs=dict(files=files, cases=cases, prefs=prefs))['costs']
     else:
-        script = f'import {{ costs }} from {json.dumps(_PKG.as_uri())}; import {{ readFileSync }} from "node:fs"; process.stdout.write(JSON.stringify(costs(JSON.parse(readFileSync(0, "utf8")), {json.dumps(cases)}, {json.dumps(prefs)})))'
+        script = f'''import {{ costs }} from {json.dumps(_PKG.as_uri())};
+import {{ readFileSync }} from 'node:fs';
+const args = JSON.parse(readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(costs(...args)));'''
         with timing(), limit.running():
-            p = bounded([_node(), '--no-liftoff', '--input-type=module', '-e', script], limit.left(), input=json.dumps(files), env=_wasm_env(wasm))
+            p = bounded([_node(), '--no-liftoff', '--input-type=module', '-e', script], limit.left(),
+                        input=json.dumps([files, cases, prefs]), env=_wasm_env(wasm))
         if p.returncode: raise ValueError(p.stderr)
         if p.stderr: sys.stderr.write(p.stderr)
         rows = json.loads(p.stdout)
-    return SpeedCosts.from_records(rows, platform=None if wasm else _platform())
+    return SpeedCosts.from_records(rows, platform=_platform() if wasm is None else None)
 
 
 _CASE_LINE = r'^[ \t]*(?:\S*Z )?(?P<tap># )?(?P<section>\w+) (?P<label>\S.*): '
@@ -1298,24 +1303,24 @@ def wasm_stack(
         result.append((name, per, full_kb-per*n))
     return result
 
-def _timed_build(name, cmd, env):
-    "The seconds that the build `cmd` takes in basedpl's root with `env` added. A failed build raises `ValueError` with its output."
+def _timed_build(build):
+    "Run a build in basedpl's root. Report its time on success or its output on failure."
+    name, cmd, env = build
     start = time.monotonic()
     p = subprocess.run(cmd, cwd=_ROOT, env=os.environ | env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if p.returncode: raise ValueError(f'{name} failed:\n{p.stdout}')
-    return time.monotonic() - start
+    if p.returncode: return False, f'{name} failed:\n{p.stdout}'
+    return True, f'{name}: {time.monotonic()-start:.0f} s'
 
 def target_builds(
     out:Path, # The directory for the browser package, which `wasm_test` then tests
     profile:str='release', # The native and wasm build profile
 ):
     "Build what CI builds and this Mac's daily builds leave out: basedpl's and rustymath's libraries for Linux x86-64, as `disasm`'s `x86` builds them, and the browser package, with `cargo wasm --out`. The two builds run at once. It gives each build's time, or raises `ValueError` naming each build that failed."
-    builds = {'Linux x86-64 libraries': (_x86_build(profile), _X86_ENV), f'browser package in {out}': (['cargo', 'wasm', '--profile', profile, '--out', str(Path(out).expanduser())], {})}
-    with ThreadPoolExecutor(len(builds)) as pool: running = {name: pool.submit(_timed_build, name, cmd, env) for name, (cmd, env) in builds.items()}
+    builds = [('Linux x86-64 libraries', _x86_build(profile), _X86_ENV),
+              (f'browser package in {out}', ['cargo', 'wasm', '--profile', profile, '--out', str(Path(out).expanduser())], {})]
     rows, failed = [], []
-    for name, f in running.items():
-        try: rows.append(f'{name}: {f.result():.0f} s')
-        except ValueError as e: failed.append(str(e))
+    with ThreadPoolExecutor(len(builds)) as pool:
+        for ok, row in pool.map(_timed_build, builds): (rows if ok else failed).append(row)
     if failed: raise ValueError('\n\n'.join([*failed, *rows]))
     return Report('\n'.join(rows))
 
@@ -1506,13 +1511,13 @@ def _run(steps, logs, jobs, keep_going):
         _stop_job(p, owner)
         rows[name] = (name, status, time.monotonic()-start, log)
     try:
-        while pending or running:
+        while True:
             for name, (p, _, start, timeout) in list(running.items()):
                 if p.poll() is not None: end(name, 'failed' if p.returncode else 'ok')
                 elif timeout is not None and time.monotonic()-start > timeout: end(name, 'timed out')
-            failed = next((r for r in rows.values() if r[1] != 'ok'), None)
-            if failed and not owner: raise RuntimeError(f'{failed[0]} {failed[1]}; stopping the containing job')
-            if failed and not keep_going: break
+            if failed := next((r for r in rows.values() if r[1] != 'ok'), None):
+                if not owner: raise RuntimeError(f'{failed[0]} {failed[1]}; stopping the containing job')
+                if not keep_going: break
             passed = {name for name, status, *_ in rows.values() if status == 'ok'}
             ready = [s for s in pending if passed.issuperset(s.after)]
             for s in [s for s in ready if not s.timing] or ready[:1]:
@@ -1523,8 +1528,7 @@ def _run(steps, logs, jobs, keep_going):
             time.sleep(0.5)
     finally:
         for name in list(running): end(name, 'stopped')
-    rows |= {s.name: (s.name, 'not run', 0, '') for s in pending}
-    return [rows[s.name] for s in steps]
+    return [rows.get(s.name, (s.name, 'not run', 0, '')) for s in steps]
 
 class Prerelease(list):
     "Each step of a `prerelease` run, as `(name, status, seconds, log)` rows, and the run's notes."
