@@ -3,7 +3,7 @@ from basedpl.bpltests import _command, _loops, _perf_counts
 
 
 def test_worker_repetition():
-    def steps(expr): return json.loads(_command(expr, 4, '', '')[1])['steps']['steps']
+    def steps(expr): return json.loads(_command(expr, 4, '', ''))['steps']['steps']
     assert steps('Nρ0') == 1 and steps('"N" ⍝ N') == 4
 
 

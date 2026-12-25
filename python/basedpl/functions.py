@@ -104,7 +104,6 @@ def _python_name(name):
     name = normalize('NFKC', name.replace('-', '_'))
     return name+'_' if iskeyword(name) else name
 
-def _symbol_names(s): return tuple(_python_name(s[k]) for k in ('name', 'monad', 'dyad'))
 # Every documented name of an operator is a property, in Python spelling. Its glyph name gives the derived function with both
 # valences, and each name for what it does gives the valences that name covers. A dyadic operator's property waits for its right
 # operand. `f.axis(axes)` spells `⍠`, `f.undo` spells `⁻`, and number-marker properties use their native word names.
@@ -115,7 +114,7 @@ _operator_names = {}  # An operator's glyph: its default name, then its names wi
 for _s in symbols:
     if not _s['kind'].endswith('-operator'): continue
     _glyph, _dyadic = _s['glyph'], _s['kind'] == 'dyadic-operator'
-    _name, _monad, _dyad = _symbol_names(_s)
+    _name, _monad, _dyad = (_python_name(_s[k]) for k in ('name', 'monad', 'dyad'))
     _operators[_name] = (_glyph, _dyadic, 0)
     for _valence, _alias in enumerate((_monad, _dyad), 1):
         if _alias: _operators[_alias] = (_glyph, _dyadic, _valence if _dyad else 0)
@@ -130,11 +129,12 @@ def _operator(name, glyph, dyadic, valence):
 for _name, _spec in _operators.items(): setattr(_Combinators, _name, _operator(_name, *_spec))
 for _name in _marks.values(): setattr(Array, _name, property(lambda self, name=_name: getattr(bpl.same, name)(self)))
 
-_builtins = {}
-for _spelling, _name, *_forms in _builtin_names:
-    for _alias in (_spelling, _name): _builtins[_alias] = _builtins[_python_name(_alias)] = (_spelling, 0)
-    for _valence, _alias in enumerate(_forms, 1):
-        if _alias: _builtins[_alias] = _builtins[_python_name(_alias)] = (_spelling, _valence)
+_builtins, _names = {}, {}
+for _spelling, *_forms in _builtin_names:
+    _names[_spelling] = tuple(map(_python_name, _forms))
+    _builtins[_spelling] = _builtins[_python_name(_spelling)] = (_spelling, 0)
+    for _valence, (_alias, _python) in enumerate(zip(_forms, _names[_spelling])):
+        if _alias: _builtins[_alias] = _builtins[_python] = (_spelling, _valence)
 
 __all__ = ['Function', 'Operator', 'fork', 'atop', *(name for name in _builtins if name.isidentifier() and not iskeyword(name) and not hasattr(builtins, name))]
 

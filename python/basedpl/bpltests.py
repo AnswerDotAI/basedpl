@@ -409,13 +409,12 @@ _RETIRED = dict(darwin=re.compile(r'^\s*(\d+)\s+instructions retired$', re.M), l
 
 
 def _retired(command, bpl, settings, limit):
-    "The instructions that a fresh `bpl` process retires running `command`, the arguments and standard input that `_command` gives, in the environment that `worker.environment` gives for `settings`, killed once `limit` (`worker.Limit`) runs out. A step that fails raises its error."
+    "The instructions that a fresh `bpl` process retires running `command`, the JSONL input that `_command` gives, in the environment that `worker.environment` gives for `settings`, killed once `limit` (`worker.Limit`) runs out. A step that fails raises its error."
     if sys.platform not in _RETIRED: raise ValueError(f'no instruction counter on {sys.platform}')
-    args, requests = command
     with tempfile.NamedTemporaryFile('r') as report:
         counter = ['/usr/bin/time', '-l', '-o', report.name] if sys.platform == 'darwin' else [
             'perf', 'stat', '-x,', '-e', 'instructions:u', '-o', report.name, '--', 'env', '-u', 'PERF_BUILDID_DIR']
-        p = bounded([*counter, bpl, *args], limit.left(), input=requests, env=environment(**settings))
+        p = bounded([*counter, bpl, '--worker'], limit.left(), input=command, env=environment(**settings))
         text = report.read()
         if p.returncode: raise ValueError(f'{counter[0]} exited {p.returncode}:\n{p.stdout}{p.stderr}{text}')
         _counted_reply(p.stdout)
@@ -429,10 +428,10 @@ _SETTLE, _SPAN = 5e8, 5e8
 _ROUGH = 1e8
 
 def _command(case, n, setup, prefs, forever=False):
-    "The `bpl --worker` arguments and standard input for one instruction-count or sampling process. A `steps` request runs `setup` with `N` set to `n`, then each step evaluates `case` at top level and forces its value. A case that doesn't name `N` runs `n` steps; one that names it runs once and makes its own repetition. With `forever`, one `profile` request prepares and forces two warm runs, signals readiness, then repeats in that same Session until the process is killed."
+    "The `bpl --worker` JSONL input for one instruction-count or sampling process. A `steps` request runs `setup` with `N` set to `n`, then each step evaluates `case` at top level and forces its value. A case that doesn't name `N` runs `n` steps; one that names it runs once and makes its own repetition. With `forever`, one `profile` request prepares and forces two warm runs, signals readiness, then repeats in that same Session until the process is killed."
     named = not forever and any(t.kind=='Name' and t.text=='N' for t in parse_bpl(case).walk())
     spec = dict(prefs=prefs, setup=f'{setup}\nN←{n}', cases=[case], steps=10**12 if forever else 1 if named else n)
-    return ['--worker'], json.dumps({'profile' if forever else 'steps': spec})+'\n'
+    return json.dumps({'profile' if forever else 'steps': spec})+'\n'
 
 def _counted_reply(line):
     result = json.loads(line)['result']
@@ -570,16 +569,15 @@ def _profiled(command, bpl, seconds, limit, settings, out):
         if sys.platform == 'linux':
             (directory/'buildid').mkdir()
             env['PERF_BUILDID_DIR'] = str(directory/'buildid')
-        args, requests = command
         errors = directory/'stderr.txt'
-        with errors.open('w') as stderr, subprocess.Popen([bpl, *args],
+        with errors.open('w') as stderr, subprocess.Popen([bpl, '--worker'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, env=env) as p:
             printed = bytearray()
             try:
                 if out is not None:
-                    (directory/'command.json').write_text(json.dumps(dict(argv=p.args, pid=p.pid, stdin=requests,
+                    (directory/'command.json').write_text(json.dumps(dict(argv=p.args, pid=p.pid, stdin=command,
                         settings=settings, jit_disasm=env.get('BASEDPL_JIT_DISASM')), indent=2, default=str))
-                p.stdin.write(requests.encode())
+                p.stdin.write(command.encode())
                 p.stdin.close()
                 _profile_ready(p, limit, errors, printed)
                 _record(p.pid, seconds, directory, limit)
@@ -703,7 +701,7 @@ def run(path):
     debugger.HandleCommand('settings set target.skip-prologue false')
     target = debugger.CreateTarget(a['bpl'])
     point = target.BreakpointCreateByRegex(a['pattern'])
-    info = lldb.SBLaunchInfo(a['command'])
+    info = lldb.SBLaunchInfo(['--worker'])
     info.AddOpenFileAction(0, a['input'], True, False)
     process, hits, result = target.Launch(info, lldb.SBError()), 0, {}
     while process.GetState() == lldb.eStateStopped:
@@ -741,8 +739,8 @@ def _counted_call(command, pattern, skip, build, within, settings, limit=100_000
     with tempfile.TemporaryDirectory() as d:
         steps, args, out = Path(d)/'steps.py', Path(d)/'args.json', Path(d)/'out.json'
         steps.write_text(_LLDB_STEPS)
-        (requests := Path(d)/'requests.txt').write_text(command[1])
-        args.write_text(json.dumps(dict(bpl=bpl, command=command[0], input=str(requests), pattern=pattern,
+        (requests := Path(d)/'requests.txt').write_text(command)
+        args.write_text(json.dumps(dict(bpl=bpl, input=str(requests), pattern=pattern,
             skip=skip, out=str(out), limit=limit, allocator=_ALLOCATOR.pattern)))
         try:
             with within.running(): p = bounded(['lldb', '--batch', '--no-lldbinit', '-o', f'command script import {steps}', '-o', f'script steps.run({str(args)!r})'], within.left(), env=environment(**settings))

@@ -2,10 +2,8 @@
 from fractions import Fraction
 from itertools import repeat
 from json import dumps
-from . import _Array, _Function, _raw, _text, symbols
-from .functions import Function, _builtins, _python_name, _symbol_names, _operator_names, _marks
-
-_names = {s['glyph']: _symbol_names(s) for s in symbols if s['kind'] == 'function'}
+from . import _Array, _Function, _raw, _text
+from .functions import Function, _builtins, _names, _operator_names, _marks
 
 def _pick(names, dyad):
     "Choose a function name or operator property for one argument, two or both (`dyad=None`). Fall back to the default spelling for that glyph."
@@ -30,17 +28,18 @@ def _atom(o):
     return repr(o)
 
 def _literal(a):
-    raw = a.parts()
-    if (text := _text(raw)) is not None: return repr(text)
-    raw = _raw(raw)
-    if 'atom' in raw:
-        o = raw['atom']
+    if a.is_atom:
+        o = a.parts()['atom']
         return _apl(o) if isinstance(o, _Function) else _atom(o)
-    if len(raw['shape']) == 1 and raw['data'] and not any(k in raw for k in ('axis_keys', 'axis_names')):
-        if all(isinstance(o, (int, float, complex, tuple)) for o in raw['data']):
-            return '[' + ', '.join(_atom(o) for o in raw['data']) + ']'
-        texts = [_text(o) if isinstance(o, (dict, _Array)) else None for o in raw['data']]
-        if all(s is not None for s in texts): return repr(texts)
+    if len(a.shape) == 1:
+        raw = a.parts()
+        if (text := _text(raw)) is not None: return repr(text)
+        raw = _raw(raw)
+        if raw['data'] and not any(k in raw for k in ('axis_keys', 'axis_names')):
+            if all(isinstance(o, (int, float, complex, tuple)) for o in raw['data']):
+                return '[' + ', '.join(_atom(o) for o in raw['data']) + ']'
+            texts = [_text(o) if isinstance(o, (dict, _Array)) else None for o in raw['data']]
+            if all(s is not None for s in texts): return repr(texts)
     return f'bpl({dumps(a.literal(), ensure_ascii=False)})'
 
 class _Printer:
@@ -66,9 +65,7 @@ class _Printer:
         r = self.render
         match f.parts():
             case kind, []:
-                if kind in _names: return _pick(_names[kind], dyad), 100
-                name = _python_name(kind.removeprefix('•'))
-                if _builtins.get(name, (None,))[0] == kind: return name, 100
+                if (names := _names.get(kind)) and _builtins[names[0]][0] == kind: return _pick(names, dyad), 100
             case 'fn', [a]: return f'{_literal(a)}.fn', 100
             case 'inverse', [a]: return f'{r(a, dyad, 100)}.undo', 100
             case kind, [a] if kind in _marks: return f'{r(a, dyad, 100)}.{_marks[kind]}', 100

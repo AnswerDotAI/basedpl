@@ -111,7 +111,7 @@ On Linux, install `perf` and `binutils`, then allow user events `instructions:u`
 
 Syd1 selects the installed perf 6.11.11 through `~/.local/bin/perf`; its HWE tools package is marked manually installed. Distro perf 7.0.14/libdw applied an incorrect 0x1000 ELF load bias to native BPL frames. Readable symbols alone did not establish valid callers. Matching `libc6-dbg` resolves libc internals. The selected perf and the shared `c++filt` step have been verified on native and formatter call chains without a BPL rebuild.
 
-Linux allocation stacks: install `heaptrack` without GUI recommends (`sudo apt-get install --no-install-recommends heaptrack`). No Rust rebuild is needed. Generate the existing worker `steps` request with `bpltests._command(case, 16, setup)`; use the same setup, explicit numeric mode and forced-call count for both pinned binaries. Run captures through `basedpl.procs.bounded` with a 30 s limit and `worker.environment(compile="never")`. The underlying commands are:
+Linux allocation stacks: install `heaptrack` without GUI recommends (`sudo apt-get install --no-install-recommends heaptrack`). No Rust rebuild is needed. Pass the JSONL from `bpltests._command(case, 16, setup, prefs)` as stdin for `bpl --worker`. Match setup, explicit numeric mode and forced-call count for both pinned binaries. Run captures through `basedpl.procs.bounded` with a 30 s limit and `worker.environment(compile="never")`. The underlying commands are:
 
 ```sh
 heaptrack --record-only -o capture /path/to/pinned/bpl --worker < request.jsonl

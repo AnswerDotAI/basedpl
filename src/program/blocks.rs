@@ -947,7 +947,7 @@ fn reading(m: &Mapping, block: usize, run: usize) -> Reading {
 struct Run<'a> { inputs: Vec<Binding<'a>>, constants: Cow<'a, [[Option<Number>; 3]]>, tally: &'a Tally, compiled: bool }
 
 /// How a stage splits its items under `sizes`, with input reads planned for that block size.
-struct Laid { sizes: crate::settings::Sizes, block: usize, reads: Vec<Reading>, plans: Vec<ReadPlan> }
+struct Laid { #[cfg(native_jit)] sizes: crate::settings::Sizes, block: usize, reads: Vec<Reading>, plans: Vec<ReadPlan> }
 
 impl Laid {
     /// The split of a stage of `n` items that reads `inputs`. The block size is the sizes' own, halved until the buffers that a block fills at once hold at most `fusion::BUFFERED` bytes, or the whole rows that an input's map asks for through `Mapping::line_block`, where it skips items as a transpose's does. A block fills `count` buffers, as many as the steps would take if every buffer had one type, and reads a block of each input, every one counted at `size` bytes an item, the stage's widest type: an input that `reading` copies counts twice, for its buffer and the items it gathers, and a repeated item counts as none. A fold's bits depend on this size, because a fold adds its items a block at a time.
@@ -959,7 +959,7 @@ impl Laid {
         let mut block = sizes.block;
         while block > sizes.run && buffers(block) * block * size > crate::fusion::BUFFERED { block /= 2; }
         let block = inputs.iter().fold(block, |b, x| b.max(x.map.line_block(size)));
-        Self { sizes, block, plans: inputs.iter().map(|x| x.plan(n, block)).collect(), reads: inputs.iter().map(|x| reading(&x.map, block, sizes.run)).collect()
-        }
+        Self { #[cfg(native_jit)] sizes, block, plans: inputs.iter().map(|x| x.plan(n, block)).collect(),
+            reads: inputs.iter().map(|x| reading(&x.map, block, sizes.run)).collect() }
     }
 }
