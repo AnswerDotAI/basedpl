@@ -108,46 +108,7 @@ def literal(array):
     return '{}0' if array is None else _captured_literal(json.dumps(array))
 
 
-# Keep related corpus phrases together rather than packing lines by width.
-# chkstyle: ignore-node
-_BOILERPLATE = {'reviewed independent reference expectation', 'reviewed independent upstream expectation',
-    'shared Rust reference checker passes', 'independent upstream expectation passes',
-    'Reviewed concrete example checked in Dyalog and through the Rust reference worker',
-    'Alternate recipe independently checked in Dyalog and through the Rust reference worker',
-    'Small concrete arrays/functions chosen for the APLcart recipe',
-    'Supply small inputs appropriate to the documented recipe', 'Small concrete arrays/functions',
-    'Small concrete operands', 'Concrete operands for the original recipe', 'Concrete operands',
-    'Concrete TIO example', 'original recipe and example retained', 'original TIO example retained',
-    'Concrete TIO output expressions collected as one value', 'TIO output expressions collected as one value',
-    'displayed values saved once in statement order and returned together', 'comments removed',
-    'Concrete operands for catalogue syntax form', 'named derived functions are also called',
-    'one-based index/axis operands', 'generated data evaluated at IO=1',
-    'Evaluate the original expression at origin 1', 'original origin-0 expectation retained',
-    'Remove executable shebang and comments', 'Return the final value instead of explicit output',
-    'Translate zero-origin ranges and subscripts to fixed origin one',
-    'Origin-one port checked against Dyalog through the Rust reference worker',
-    'Fixed origin 1 bounds', '?0 follows Dyalog uniform-real semantics',
-    'Deterministic shape/range/permutation/error assertion despite random operands',
-    'not yet enabled', 'check prerequisites and expected result',
-    'self-contained April library', 'self-contained April array library example',
-    'self-contained April array library', 'self-contained pure glyph example',
-    'self-contained April library with cross-library dependencies and demo setup',
-    'original independent expectation', 'original independent result preserved',
-    'operand aliases standardised', 'fixed origin one and standard operand aliases',
-    'fixed origin one, standard ∧ and operand aliases', 'origin one', 'no library definitions required'}
-_BOILERPLATE = {s.casefold() for s in _BOILERPLATE}
-
-
-def description(row):
-    "Extract existing prose and remove recognized import bookkeeping without paraphrasing."
-    def clean(s): return ' '.join(s.split()).rstrip('.')
-    notes = {}
-    if title := clean(source_title(row)): notes[title.casefold()] = title
-    for key in ('reason', 'adaptation'):
-        for clause in re.split(r';\s*|(?<=[a-z])\.\s+(?=[A-Z])', row.get(key, '')):
-            note = clean(clause)
-            if note and note.casefold() not in _BOILERPLATE: notes.setdefault(note.casefold(), note)
-    return '; '.join(notes.values())
+def description(row): return ' '.join(source_title(row).split())
 
 
 def convert(row):

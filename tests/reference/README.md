@@ -63,7 +63,7 @@ An optional final `⍝ ⎕: text` checks explicit output. Write `\n` for a newli
 
 An optional `⍝ input: text` line, just before any `⍝ ⎕:` line, gives the lines that `⎕` reads, with the same escapes. `•nget "-"` reads the lines that remain. Without it, reading `⎕` is a `VALUE` error. Case headers, section headings, `⍝ =>`, `⍝ input:` and `⍝ ⎕:` lines are reserved fixture syntax.
 
-The header of a ported case starts with the upstream description, assertion or leading program comment, with known import and review boilerplate removed. Notes on the port's adaptations follow on the same line. Some descriptions keep inaccurate upstream wording. Some cases have no description, where the upstream source gave none.
+New ports use the inventory's `description` as the case title. Where it's absent, `source_title` can recover an upstream assertion or leading program comment. Put any porting detail the reader needs in `description`. Review reasons and adaptation notes stay in the inventory.
 
 Use `basedpl.bpltests.parse(text)` to read records as `Case` objects, including optional expectations and budgets. `testkit/src/reference.rs` owns the parser used by Python, native checks and timing, the worker and the browser build. Two cases in one file can't share an id. `render(cases)` writes checked records back and rejects a result that doesn't read back as the same cases. It does not rewrite shared setups or timed files. The expectations of ported cases reproduce captured values, shapes and recursive prototypes. They aren't inferred from the program under test.
 
