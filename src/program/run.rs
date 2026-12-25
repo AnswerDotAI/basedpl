@@ -166,9 +166,9 @@ pub(crate) fn run<'a>(step: &Step, nodes: &[Node], node: &dyn Fn(usize) -> &'a V
             let (plan, direct) = crate::primitive::parts_plan(source.layout(), &parts, by.paired, span)?;
             crate::primitive::planned_read(&source, plan, direct, None)
         }
-        Step::Fold { p, kind, axis, seed, of } => {
+        Step::Fold { p, kind, axis, seed, of, numeric } => crate::settings::under(*numeric, || {
             Operation::Fold(*p, *kind).call(Pairing::Axis(Some(*axis)), seed.as_ref().map(value).as_deref(), &value(of), span)
-        }
+        }),
         Step::Product { f, g, left, right, stacked } => {
             Operation::Product(*f, *g).call(Pairing::stacked(*stacked), Some(&value(left)), &value(right), span).inspect(|_| {
                 if crate::events::running() { crate::explain::fast(crate::events::Route::Contraction, step.glyph()); }

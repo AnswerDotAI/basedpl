@@ -70,6 +70,3 @@ pub(crate) fn picks(p: Primitive, data: View<'_>, dims: [usize; 3], of: reduce::
     let max = match p { Primitive::Math(Math::Ceiling) => true, Primitive::Math(Math::Floor) => false, _ => return None };
     reduce::view_picks(data, dims, of, max)
 }
-
-/// `p`'s table on Booleans, indexed by `2*x+y`, from its formula. A dyadic call, fold or scan of `gᵇ` with such a `g` runs as `Primitive::Bitwise` of the table (`Function::dyadic_primitive`).
-pub(crate) fn truth_table(p: Primitive) -> Option<u8> { table_kernel(p, true, DType::Boolean, DType::Boolean, [None; 2], Numeric::EXACT)?.truth_table() }

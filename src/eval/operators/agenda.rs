@@ -384,6 +384,7 @@ fn under_function(f: &Function, g: &Function, left: Option<&Value>, right: &Valu
         Ok::<_, Error>((labels, g.call_with(None::<&Value>, y, span)?.array(span)?))
     })?;
     let read = labels.read(&selected);
+    if read.is_none() && g.discards(false) { return Err(Error::domain("Under can't use the inverse of a function that drops items")); }
     let x = left.map(|x| g.call_array(None, x, span)).transpose()?;
     let result = f.call_with(x, labels.strip(&selected), span)?.array(span)?;
     match read {
@@ -391,7 +392,6 @@ fn under_function(f: &Function, g: &Function, left: Option<&Value>, right: &Valu
             let (selection, values) = labels.replacements(read, &result)?;
             Ok(Bound::from(selection.write(right, &values, span)?))
         }
-        None if g.discards(false) => Err(Error::domain("Under can't use the inverse of a function that drops items")),
         None => g.inverse(span)?.call_with(None::<&Value>, result, span),
     }
 }

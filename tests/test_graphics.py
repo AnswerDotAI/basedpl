@@ -46,6 +46,7 @@ def test_plot_labels():
     assert abs(ends['aa'] - ends['bb']) >= 10
     close = texts('["mark":"point" "labels":["aa" "bb" ""]] •plot ["x":[1 1.01 10] "v":[5 5 5]]')
     assert abs(close['aa'] - close['bb']) >= 10
+    teq(bpl('"image/svg+xml"⊃•mime ["labels":0] •plot [1 2 3]').py, bpl('"image/svg+xml"⊃•mime •plot [1 2 3]').py)
 
 def test_plot_cells():
     "Cell rows run down the plot as the matrix prints, and each run of equal colours in a row is one rectangle."

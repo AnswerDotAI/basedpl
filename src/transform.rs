@@ -245,6 +245,14 @@ pub(crate) fn visit(value: &Value, leaf: &mut dyn FnMut(&Value) -> Result<(), Er
     value.elements().try_for_each(|e| visit(&e, leaf))
 }
 
+/// The leaves of `value` in `walk`'s order, borrowed when `value` is not nested.
+pub(crate) fn leaves(value: &Value) -> std::borrow::Cow<'_, [Value]> {
+    if !nested(value) { return std::borrow::Cow::Borrowed(std::slice::from_ref(value)); }
+    let mut all = Vec::new();
+    visit(value, &mut |leaf| { all.push(leaf.clone()); Ok(()) }).expect("collecting leaves never fails");
+    std::borrow::Cow::Owned(all)
+}
+
 /// The offset that `id` names, where ids count positions from 1 and 0 names a fill (`Steps::FILL`). Reverse mode's records and label levels both name items by such ids.
 pub(crate) fn id_offset(id: usize) -> usize { id.checked_sub(1).unwrap_or(rustymath::gather::Steps::FILL) }
 /// The id that names `offset`, the inverse of `id_offset`: 0 for a fill, and the position counted from 1 otherwise.

@@ -10,6 +10,7 @@ import atexit, json, os, re, socket, subprocess
 from pathlib import Path
 from shutil import which
 from fastcore.basics import store_attr
+from fastcore.net import recv_exact
 from .notebooks import AplOut
 
 __all__ = ['find_dyalog', 'start_dyalog', 'ride_send', 'ride_recv', 'AplError', 'AplPrompt', 'ride_run', 'Apl']
@@ -54,21 +55,11 @@ def ride_send(sock, msg):
     sock.sendall((len(b)+4).to_bytes(4,'big')+b)
 
 
-def _recvall(sock, n):
-    parts = []
-    while n:
-        b = sock.recv(n)
-        if not b: raise ConnectionError('Dyalog closed the connection')
-        parts.append(b)
-        n -= len(b)
-    return b''.join(parts)
-
-
 def ride_recv(sock):
     "Receive one RIDE message, JSON-decoded unless it's a handshake string"
-    hdr = _recvall(sock, 8)
+    hdr = recv_exact(sock, 8)
     assert hdr[4:8]==b'RIDE', f"Bad RIDE header: {hdr}"
-    msg = _recvall(sock, int.from_bytes(hdr[:4],'big')-8).decode()
+    msg = recv_exact(sock, int.from_bytes(hdr[:4],'big')-8).decode()
     msg = re.sub(r'[\x00-\x1f]', lambda m: f'\\u{ord(m[0]):04x}', msg)
     return json.loads(msg) if msg[0]=='[' else msg
 

@@ -69,11 +69,7 @@ impl Linearized {
     pub(crate) fn parts(&self) -> &[Value] { &self.parts }
 
     /// The derivative along `v`, which has the argument's layout.
-    pub(crate) fn jvp(&self, v: &Value, span: &Span) -> Result<Value, Error> {
-        let mut seeds = Vec::with_capacity(self.parts.len());
-        crate::transform::visit(v, &mut |leaf| { seeds.push(leaf.clone()); Ok(()) })?;
-        self.evaluated(&seeds, span)
-    }
+    pub(crate) fn jvp(&self, v: &Value, span: &Span) -> Result<Value, Error> { self.evaluated(&crate::transform::leaves(v), span) }
 }
 
 /// Runs `f` once, with each part of `right` that `∂` differentiates seeded with a tape value at tape level `level`, as the tangent of a dual at level `tag`. Gives those parts, the result without tangents, and the read of the result's tangent, laid out as the result. The read is `None` where the result doesn't depend on `right`.
@@ -170,7 +166,7 @@ fn transpose(tape: &Program, u: Value, seeds: usize, span: &Span) -> Result<Vec<
         let Some(u) = back.cotangents[j].take() else { continue };
         match &nodes[j].origin {
             Origin::Input(k) => {
-                let u = widened(u, &nodes[j].desc)?;
+                let u = widened(laid(&u, &nodes[j].desc.layout, span)?, &nodes[j].desc)?;
                 grads[*k] = Some(match grads[*k].take() { Some(g) => PLUS.call(Some(&g), &u, span)?, None => u });
             }
             Origin::Held(_) => {}
@@ -197,7 +193,8 @@ impl Back<'_> {
     /// Adds `v`, a cotangent laid out as `read` reads its node, to that node's cotangent, where the node depends on a seed.
     fn add(&mut self, read: &Read, v: Value) -> Result<(), Error> {
         if !self.live(read.of) { return Ok(()); }
-        let v = laid(&v, &self.nodes[read.of].desc.layout, self.span)?;
+        let desc = &self.nodes[read.of].desc;
+        let v = if v.is_atom() && !desc.atom { v } else { laid(&v, &desc.layout, self.span)? };
         let sum = match self.cotangents[read.of].take() { Some(old) => PLUS.call(Some(&old), &v, self.span)?, None => v };
         self.cotangents[read.of] = Some(sum);
         Ok(())
@@ -223,7 +220,9 @@ impl Back<'_> {
                 return self.add(read, back);
             }
         let desc = &self.nodes[read.of].desc;
-        let mut sum = self.cotangents[read.of].take().unwrap_or_else(|| desc.layout.zeros(&desc.zero()));
+        let mut sum = match self.cotangents[read.of].take() {
+            Some(old) if old.is_atom() && !desc.atom => laid(&old, &desc.layout, self.span)?, Some(old) => old, None => desc.layout.zeros(&desc.zero())
+        };
         sum_at(&mut sum, places, items, self.span)?;
         self.cotangents[read.of] = Some(sum);
         Ok(())
@@ -318,6 +317,11 @@ impl Back<'_> {
     /// Adds the cotangents of `step`'s operands that depend on a seed, from `u`, the cotangent of the node that `step` makes, which `desc` describes.
     fn step(&mut self, step: &Step, u: Value, desc: &Desc) -> Result<(), Error> {
         let span = self.span;
+        let keeps_atom = matches!(step, Step::Convert { .. } | Step::Select { .. }) || matches!(step, Step::Map { left, plan, .. } if matches!(
+            plan.p.facts(left.is_some()).linear, Some(LinearMap::Same | LinearMap::Negation | LinearMap::Product | LinearMap::Quotient)
+        ));
+        let u = if u.is_atom() && !keeps_atom { laid(&u, &desc.layout, span)? } else { u };
+        let full = |u: Value, other: &Value| if u.is_atom() && other.layout() != &desc.layout { laid(&u, &desc.layout, span) } else { Ok(u) };
         match step {
             Step::Map { left, right, plan } => match (plan.p.facts(left.is_some()).linear, left) {
                 (Some(LinearMap::Same), None) => self.add(right, u),
@@ -326,12 +330,14 @@ impl Back<'_> {
                 (Some(LinearMap::Difference), Some(l)) => { self.add_summed(l, &u, 0)?; self.add_summed(right, &negated(&u, span)?, 0) }
                 (Some(LinearMap::Product), Some(l)) => {
                     let (t, c) = if self.live(l.of) { (l, right) } else { (right, l) };
+                    let c = self.held(c)?;
                     // `u` first keeps this node's order of named axes.
-                    let v = TIMES.call(Some(&u), &self.held(c)?, span)?;
+                    let v = TIMES.call(Some(&full(u, &c)?), &c, span)?;
                     self.add_summed(t, &v, 0)
                 }
                 (Some(LinearMap::Quotient), Some(l)) => {
-                    let v = Primitive::Arithmetic(Arithmetic::Divide).call(Some(&u), &self.held(right)?, span)?;
+                    let r = self.held(right)?;
+                    let v = Primitive::Arithmetic(Arithmetic::Divide).call(Some(&full(u, &r)?), &r, span)?;
                     self.add_summed(l, &v, 0)
                 }
                 _ => Err(untransposable(plan.p.glyph())),
@@ -342,7 +348,7 @@ impl Back<'_> {
                 };
                 self.add(of, u)
             }
-            Step::Fold { p, kind, axis, seed: None, of } if Operation::Fold(*p, *kind).facts(false).and_then(|r| r.linear) == Some(LinearMap::Sum) => {
+            Step::Fold { p, kind, axis, seed: None, of, .. } if Operation::Fold(*p, *kind).facts(false).and_then(|r| r.linear) == Some(LinearMap::Sum) => {
                 if !kind.scan && self.add_slid(of, *axis, &u)? { return Ok(()); }
                 let v = if kind.scan { reversed_scan(*kind, *axis, &u, span)? } else { spread(&u, *axis, &of.layout, span)? };
                 self.add(of, v)
@@ -408,6 +414,7 @@ impl Back<'_> {
             }
             Step::Select { mask, yes, no } => {
                 let mask = self.held(mask)?;
+                let u = full(u, &mask)?;
                 let chosen = TIMES.call(Some(&u), &mask, span)?;
                 if self.live(no.of) { self.add_summed(no, &Primitive::Arithmetic(Arithmetic::Minus).call(Some(&u), &chosen, span)?, 0)?; }
                 self.add_summed(yes, &chosen, 0)
@@ -461,6 +468,7 @@ fn walk_shape(map: &Mapping, otherwise: &[usize]) -> Vec<usize> {
 
 /// The cotangent of a `+` fold along `along` from `u`, the fold's cotangent: each summed item takes its lane's, as a length-1 axis broadcast back to `layout`.
 fn spread(u: &Value, along: usize, layout: &Layout, span: &Span) -> Result<Value, Error> {
+    if u.is_atom() { return Ok(u.clone()); }
     let mut shape = u.shape().to_vec();
     shape.insert(along, 1);
     Ok(expand(&crate::primitive::reshape_to(&shape, u, span)?, layout))

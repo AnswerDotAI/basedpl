@@ -426,27 +426,30 @@ pub(crate) fn structured(desc: &Desc, plan: &rustymath::agreement::ReadPlan, inp
 
 fn structural_value(desc: &Desc, plan: &rustymath::agreement::ReadPlan, inputs: &[&Value], fill: Option<&Value>, defer: bool) -> Result<Value, Error> {
     let layout = desc.layout.clone();
-    let sources: Vec<&Value> = inputs.iter().copied().chain(fill).collect();
-    let prototype = inputs[0].prototype();
-    let item = |i: usize| match plan.at(i) {
-        Run::Source { source, first, .. } => Ok(if source < inputs.len() { inputs[source].at(first) } else { sources[source].clone() }),
-        Run::Fill => Ok(prototype.clone()), Run::Invalid => Err(Error::new(rustymath::error::Kind::Index, "a structural read reaches no source")),
-        Run::Index { .. } => unreachable!("a structural plan reads sources, never indices")
+    let item = |i: usize, prototype: Option<&Value>| match plan.at(i) {
+        Run::Source { source, first, .. } => Ok(if source < inputs.len() { inputs[source].at(first) } else { fill.expect("structural fill source").clone() }),
+        Run::Fill => Ok(prototype.cloned().unwrap_or_else(|| inputs[0].prototype())),
+        Run::Invalid => Err(Error::new(rustymath::error::Kind::Index, "a structural read reaches no source")),
+        Run::Index { .. } => unreachable!("a structural plan reads sources, never indices"),
     };
-    if layout.shape().is_empty() && sources.iter().all(|v| v.is_atom()) {
-        return if desc.atom { item(0) } else { item(0)?.relaid(layout).described("a structural copy") };
+    if layout.shape().is_empty() && inputs.iter().copied().chain(fill).all(Value::is_atom) {
+        return if desc.atom { item(0, None) } else { item(0, None)?.relaid(layout).described("a structural copy") };
     }
     if let [source] = inputs && let Some(copy) = copy_through(source, plan, &layout, fill, defer) { return copy.described("a structural copy"); }
     let len = generated_len(layout.shape())?;
-    let held: Vec<Cow<'_, Value>> = sources.iter().map(|&v| if v.is_atom() { Cow::Owned(Layout::from([1]).filled(v)) } else { Cow::Borrowed(v) }).collect();
-    let views: Option<Vec<Binding<'_>>> = held.iter().map(|v| v.view().map(Binding::full)).collect();
-    if let (Some(views), Some(dtype)) = (views, desc.kind.dtype) {
-        let mut out = Buffer::with_capacity(dtype, len);
-        PlanRead { sources: &views, plan }.read_into(0..len, dtype, true, &mut out)?;
-        return Value::from_bounded(layout, out, desc.kind.fixed, desc.range).described("a structural result");
+    if let Some(dtype) = desc.kind.dtype {
+        let held: Vec<Cow<'_, Value>> =
+            inputs.iter().copied().chain(fill).map(|v| if v.is_atom() { Cow::Owned(Layout::from([1]).filled(v)) } else { Cow::Borrowed(v) }).collect();
+        if let Some(views) = held.iter().map(|v| v.view().map(Binding::full)).collect::<Option<Vec<_>>>() {
+            let mut out = Buffer::with_capacity(dtype, len);
+            PlanRead { sources: &views, plan }.read_into(0..len, dtype, true, &mut out)?;
+            return Value::from_bounded(layout, out, desc.kind.fixed, desc.range).described("a structural result");
+        }
     }
+    let sources: Vec<&Value> = inputs.iter().copied().chain(fill).collect();
+    let prototype = inputs[0].prototype();
     let mut data = crate::array::Gather::with_widening(&sources, len, crate::array::Widening::Arrays);
-    for i in 0..len { data.add(item(i)?); }
+    for i in 0..len { data.add(item(i, Some(&prototype))?); }
     data.finish(layout, prototype).described("a structural result")
 }
 
@@ -692,7 +695,7 @@ pub(crate) fn fold(value: &Value, p: Primitive, kind: FoldKind, axes: &[usize], 
             (nodes, stored) = (program.nodes, false);
         } else {
             let seed = seed.map(|s| nodes.held(s, Desc::held(s)));
-            let result_read = nodes.folded(p, kind, axis, seed, of, desc);
+            let result_read = nodes.folded(p, kind, axis, seed, of, desc, pending.numeric);
             let at = result_read.of;
             let program = Program { outputs: outputs.iter().copied().chain(shared.then_some(root)).collect(), ..Program::new(nodes, result_read) };
             let plan = crate::program::planned(&program);
@@ -727,7 +730,7 @@ fn staged(pending: &Pending, p: Primitive, kind: FoldKind, axis: usize, items: &
     let copy = |p: &Pending| p.work().as_ref().and_then(copy_source).is_some();
     let work = pending.work();
     let over_copy = work.as_ref().and_then(copy_source).and_then(|(source, _)| source.pending()).is_some_and(|q| copy(q));
-    over_copy && last > rustymath::reduce::DIRECT && crate::program::blocks::short_window(p, kind, shape[axis], items.dtype(), result)
+    over_copy && last > rustymath::reduce::DIRECT && crate::program::blocks::short_window(p, kind, shape[axis], items.dtype(), result, pending.numeric)
 }
 
 impl Pending {

@@ -157,15 +157,13 @@ jv×2.5
 jv=jv
 ⍝⍝: 0.62	0.5	1.1	instructions macos 2.405 linux 1.583	allocated macos 1.081 linux 1.081
 
-⍝⍝⍝ held macos 0.46: 0.81 to 0.92 copies in November and December 2026, against the 0.6 of `jv+jv`; cause not traced
 jv∧ᵇjv
 ⍝⍝: 0.76	0.5	0.73	instructions macos 4.215 linux 2.387	allocated macos 2.112 linux 2.112
 
-⍝⍝⍝ held macos 0.341: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
 b×jv
 ⍝⍝: 0.62	0.54	0.69	instructions macos 2.998 linux 1.968	allocated macos 2.585 linux 2.585
 
-⍝⍝⍝ held macos 2.9 linux 2.81: a Boolean-by-integer product costs over twice the 1.1 expected on the Mac and Syd1; cause not traced
+⍝⍝⍝ held linux 2.81: Boolean-by-integer product was held before the masked multiply fast path; Syd1 not remeasured yet
 b×kv
 ⍝⍝: 2.2	2.5	3.8	instructions macos 9.212 linux 6.623	allocated macos 10.085 linux 10.085
 
@@ -411,7 +409,6 @@ i{+/ω}⌸v
 +\⁻v
 ⍝⍝: 2	1.9	2.4	instructions macos 3.258 linux 2.113	allocated macos 8.105 linux 8.105
 
-⍝⍝⍝ held macos 0.35: 0.54 to 0.62 copies in November and December 2026; cause not traced
 ≠\⁻b
 ⍝⍝: 0.5	0.5	0.5	instructions macos 2.558 linux 1.593	allocated macos 3.105 linux 3.105
 
@@ -525,7 +522,6 @@ cnt⍚[- ⊢ 10×] v
 
 ⍝ A select runs cases that can't fail on every item and keeps the result of the case each item picks, where enough items pick a case that computes.
 ⍝ Expected: `-@[0>]s` 2 copies: a tolerant comparison and a negation, blended; `(0>)⍚[- 2×] s` 2.5 copies: a tolerant comparison and two cases, blended.
-⍝⍝⍝ held macos 4.23: open.md lists the masked selects among the speed audit's outliers
 -@[0>]s
 ⍝⍝: 4	11	17	instructions macos 11.997 linux 8.348	allocated macos 17.254 linux 17.254
 

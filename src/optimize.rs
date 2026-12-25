@@ -40,33 +40,39 @@ fn run<F: Native + Float + Factor>(f: &Function, options: &Options, start: &Valu
     let tolerance = options.number("tolerance")?;
     let settings = optimize::Options { method, bounds: bounds.as_ref().map(|(lower, upper)| Bounds { lower, upper }), tolerance: tolerance.map(F::narrow),
         evaluations: count(options, "evaluations", 1)?, population: count(options, "population", 1)?, seed: count(options, "seed", 0)?.unwrap_or(0) as u64 };
+    let precondition = options.values.get("precondition").map(|g| match g {
+        Value::Function(g) => Ok(g.clone()), _ => Err(Error::domain("⇄ precondition must be a function"))
+    }).transpose()?;
     let report = options.boolean("report", false)?;
     let batch = options.boolean("batch", false)?;
     let check = |task| settings.check(task, n).map_err(Error::from);
-    // A method that can use a derivative linearises once at the start, which finds whether `∂` differentiates `f`, and gives its value there.
-    let derivatives = if solve { matches!(method, None | Some(Method::LevenbergMarquardt | Method::Cg | Method::Minres)) } else {
-        let task = Task::Minimize { gradient: true };
-        check(task)?;
-        settings.method_for(task, n) == Method::Lbfgs
-    };
     let mut operand = Operand { f, point, last: None, affine: linear, span };
-    let differentiable = derivatives && match operand.linearized(&x) {
-        Ok(_) => true, Err(e) if matches!(e.kind, ErrorKind::Unsupported) => false, Err(e) => return Err(e)
+    let try_linearize = |operand: &mut Operand<'_>| match operand.linearized(&x) {
+        Ok(_) => Ok(true), Err(e) if matches!(e.kind, ErrorKind::Unsupported) => Ok(false), Err(e) => Err(e)
     };
     let found = if !solve {
-        if derivatives && !differentiable { check(Task::Minimize { gradient: false })?; }
+        let task = Task::Minimize { gradient: true };
+        check(task)?;
+        if settings.method_for(task, n).uses_derivatives() && !try_linearize(&mut operand)? { check(Task::Minimize { gradient: false })?; }
         optimize::minimize(&mut Goal { operand, batch }, &x, &settings)?
     } else {
+        check(if linear { Task::Linear { equations: n, adjoint: true } } else { Task::Solve { residuals: 1 } })?;
+        let eager = !linear && settings.method_for(Task::Solve { residuals: n }, n).uses_derivatives();
+        let differentiable = eager && try_linearize(&mut operand)?;
         let r0 = operand.value(&x)?;
         let first = reals::<F>(&r0)?;
         let m = first.len();
-        // A square linear system takes no products with the transpose, so it's solved directly, not through normal equations that would square A's condition number.
-        let adjoint = differentiable && !(linear && m == n);
-        check(if linear { Task::Linear { equations: m, adjoint } } else { Task::Solve { residuals: m } })?;
-        let precondition = options.values.get("precondition").map(|g| match g {
-            Value::Function(g) => Ok(g.clone()), _ => Err(Error::domain("⇄ precondition must be a function"))
-        }).transpose()?;
-        let mut residual = Residual { operand, precondition, values: Point::of(&r0, width), products: adjoint };
+        let products = if linear {
+            // A square linear system takes no products with the transpose, so it's solved directly, not through normal equations that would square A's condition number.
+            let adjoint = m != n && try_linearize(&mut operand)?;
+            check(Task::Linear { equations: m, adjoint })?;
+            adjoint
+        } else {
+            let task = Task::Solve { residuals: m };
+            check(task)?;
+            if !eager && settings.method_for(task, n).uses_derivatives() { try_linearize(&mut operand)? } else { differentiable }
+        };
+        let mut residual = Residual { operand, precondition, values: Point::of(&r0, width), products };
         if linear { optimize::solve_affine(&mut residual, &x, &first, &settings)? } else { optimize::solve(&mut residual, &x, &first, &settings)? }
     };
     point.result(&found, report)

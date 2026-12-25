@@ -72,12 +72,10 @@ v×v+1
 ⍝ Each over a nested array whose 10,000 items are vectors of 8 small integers. Each passes its operand each item, as Rank passes each row of the matrix that holds them. Where every item is a compact array of one layout and dtype, a batched map stacks the items into one array and runs as Rank does.
 ⍝ Expected: `{ω+1ₓ}¨nest` and `{+/ω}¨nest` 2.5 copies: as `{ω+1ₓ}¹irow` and `+/¹irow`, which cost 1.88 and 2.02 on 30 October 2026, and a copy of the 80,000 one-byte items into one array.
 ⍝ On 30 October 2026 `{ω+1ₓ}¨nest` cost 33 times its Rank form, and `{+/ω}¨nest` 12 times. Stacking costs about 18 ns an item, and assembling `{ω+1ₓ}¨nest`'s 10,000 result arrays about 30 more. Before then each called its dfn once for each item, at 416 and 357.
-⍝⍝⍝ held macos 62.9: stacking and assembling the items; Linux and wasm hold estimates of 1.7 and 1.4 times the macOS cost
 ⍝⍝⍝ route batching
 {ω+1ₓ}¨nest
 ⍝⍝: 5	760	720	instructions macos 260.262 linux 261.597	allocated macos 31.784 linux 31.784
 
-⍝⍝⍝ held macos 24.7: stacking and assembling the items; Linux and wasm hold estimates of 1.7 and 1.4 times the macOS cost
 ⍝⍝⍝ route batching
 {+/ω}¨nest
 ⍝⍝: 5	570	570	instructions macos 95.507 linux 97.45	allocated macos 3.459 linux 3.459
@@ -238,7 +236,6 @@ X,X
 
 ⍝ A fold or scan by a dfn along the rows of `X` runs as one batched map over the rows. Each stage is one call, on every row at once. Each sits beside its primitive form.
 ⍝ Expected: `{α+ω}/X` 1.5 copies: seven batched calls over 4,096 rows, about a microsecond each; `+/X` 0.25 copies: reads 32,768 items; `{α+0.9×ω}\X` 2 copies: seven batched calls over 4,096 rows, and the scan's writes; `+\X` 0.75 copies: reads and writes 32,768 items, with lanes of 8 waiting on additions.
-⍝⍝⍝ held macos 3.71: each batched step first copies a column of `X`, read at stride 8, out contiguously (open.md, dfn operands of scans, folds, outer products); stage 6's loop nodes
 {α+ω}/X
 ⍝⍝: 3	4.6	3.9	instructions macos 13.356 linux 8.688	allocated macos 1.502 linux 1.502
 

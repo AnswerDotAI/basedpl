@@ -563,10 +563,11 @@ pub(super) fn radix(left: &Value, right: &Value, encode: bool) -> Result<Value, 
     let positions = Mapping::contract(left.layout(), left.shape().len().saturating_sub(1), right.layout(), right.shape().len().saturating_sub(1))?;
     let len = decode_length(xlen, ylen)?;
     // The general path gives a cell of one digit that digit unchanged, exact or not.
-    if let (Mapping::Single, Mapping::Linear(1)) = (&agreement.left, &agreement.right) {
-        if len > 1 && !agreement.layout.shape().is_empty() && (0..ylen).all(|k| positions.index(k) == k) {
+    if let (Mapping::Single, Mapping::Linear(1) | Mapping::Single) = (&agreement.left, &agreement.right) {
+        if agreement.len > 0 && len > 1 && (0..ylen).all(|k| positions.index(k) == k) {
             if let Some(result) = decode_compact(left, right, xlen, ylen, len, &agreement.layout) {
-                return result.wrapped(settings).described("invalid decode result");
+                let result = result.wrapped(settings).described("invalid decode result")?;
+                return Ok(if agreement.layout.shape().is_empty() { result.at(0) } else { result });
             }
         }
     }
@@ -583,15 +584,12 @@ pub(super) fn radix(left: &Value, right: &Value, encode: bool) -> Result<Value, 
                 [] => zero.clone(),
                 [d] => (*d).clone(),
                 ds if ds.iter().chain(&bases).all(|n| !n.is_unbounded() && n.as_integer().is_some()) => {
-                    // Machine integers decode in steps that wrap at `i64`, as the compact path decodes them. The first digit stands in for the first base.
+                    // Machine integers decode in steps that wrap at `i64`, as the compact path decodes them.
                     let int = |n: &Number| n.as_integer().expect("a machine integer");
-                    let bases: Vec<i64> = std::iter::once(ds[0]).chain(bases.iter().copied()).map(int).collect();
-                    Number::from_integer(rustymath::integer::decode(&bases, &ds.iter().map(|&n| int(n)).collect::<Vec<_>>())[0])
+                    Number::from_integer(ds[1..].iter().zip(&bases).fold(int(ds[0]), |v, (&d, &b)| v.wrapping_mul(int(b)).wrapping_add(int(d))))
                 }
                 ds => with_field!(bases.iter().chain(ds).copied(), T, width => {
-                    // The first digit stands in for the first base, in the domain that the other numbers chose.
-                    let bases: Vec<T> = std::iter::once(ds[0]).chain(bases.iter().copied()).map(T::of).collect();
-                    rustymath::polynomial::decode(&bases, &ds.iter().map(|&n| T::of(n)).collect::<Vec<_>>()).remove(0).number(width)
+                    ds[1..].iter().zip(&bases).fold(T::of(ds[0]), |mut v, (&d, &b)| { v *= &T::of(b); v += &T::of(d); v }).number(width)
                 }),
             }.machine_result(&[left, right], settings),
         ));

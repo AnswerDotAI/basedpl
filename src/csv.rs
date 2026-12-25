@@ -114,7 +114,7 @@ fn import(source: &str, opts: &Options) -> Result<Value, Error> {
         .double_quote(opts.double_quote).trim(if opts.trim { csv::Trim::All } else { csv::Trim::None });
     let mut reader = builder.from_reader(source.as_bytes());
     // Each record's fields one after another, and where each field starts. Every record has as many fields as the first.
-    let (mut fields, mut starts, mut count, mut record) = (String::new(), vec![0], 0, csv::StringRecord::new());
+    let (mut fields, mut starts, mut count, mut record) = (String::with_capacity(source.len()), vec![0], 0, csv::StringRecord::new());
     while reader.read_record(&mut record).map_err(|e| Error::new(Kind::Length, format!("CSV {e}")))? {
         check()?;
         count = record.len();
@@ -135,21 +135,29 @@ fn import(source: &str, opts: &Options) -> Result<Value, Error> {
         let cells: Vec<_> = (usize::from(header)..rows).map(|i| Some(field(i, j)).filter(|s| !s.is_empty() && !missing.iter().any(|m| **m == **s))).collect();
         let name = names[j].map_or_else(|| (j + 1).to_string(), str::to_string);
         let text = typed.as_ref().is_some_and(|t| keyed::name(t).is_some());
-        let parsed: Vec<_> = cells.iter().map(|s| s.filter(|_| !text).and_then(|s| opts.number(s))).collect();
-        let found = parsed.iter().flatten().count();
-        let numeric = !text && (typed.is_some() || found > 0 && found == cells.iter().flatten().count());
         let integer = |dtype| matches!(dtype, Some(DType::Integer(_)));
-        let integers = typed.as_ref().map_or_else(|| numeric && parsed.iter().flatten().all(|n| integer(n.dtype())), |t| integer(t.dtype()));
+        let mut parsed = Vec::new();
+        let (numeric, integers) = if let Some(t) = &typed { (!text, integer(t.dtype())) } else {
+            let mut int = true;
+            for (i, s) in cells.iter().enumerate().filter_map(|(i, s)| s.map(|s| (i, s))) {
+                let Some(n) = opts.number(s) else { parsed.clear(); break; };
+                if parsed.is_empty() { parsed.reserve(cells.len() - i); }
+                int &= integer(n.dtype());
+                parsed.push(n);
+            }
+            (!parsed.is_empty(), !parsed.is_empty() && int)
+        };
         let fill = opts.fill(specified, integers, numeric)?;
         let column = if numeric {
             let fill = match fill {
                 Some(Fill::Number(n)) => n, None => Numeric::current().float(f64::NAN),
                 _ => return Err(Error::domain(format!("CSV column {name:?} needs a numeric fill")))
             };
-            let numbers = parsed.into_iter().zip(&cells).enumerate().map(|(i, (n, s))| match (n, s) {
-                (Some(n), _) => Ok(Value::Number(n)), (None, None) => Ok(Value::Number(fill.clone())),
-                (None, Some(s)) => Err(Error::domain(format!("CSV row {}, column {}: invalid number {s:?}", i + 1 + usize::from(header), j + 1)))
-            }).collect::<Result<_, _>>()?;
+            let mut nums = parsed.into_iter();
+            let numbers = cells.iter().enumerate().map(|(i, s)| match s {
+                None => Ok(Value::Number(fill.clone())), Some(_) if typed.is_none() => Ok(Value::Number(nums.next().unwrap())), Some(s) => opts.number(s)
+                    .map(Value::Number).ok_or_else(|| Error::domain(format!("CSV row {}, column {}: invalid number {s:?}", i + 1 + usize::from(header), j + 1)))
+            }).collect::<Result<Vec<_>, _>>()?;
             let column = crate::data::imported(vec![cells.len()], numbers, |i| cells[i].is_none(), Value::integer(0)).described("invalid CSV column")?;
             crate::data::typed_column("•csv", &name, column, typed.as_ref(), cells.contains(&None))?
         } else {
@@ -171,10 +179,11 @@ fn export(table: &Value, opts: &Options) -> Result<Value, Error> {
     if columns.iter().any(|c| c.shape().len() != 1) { return Err(Error::new(Kind::Rank, "CSV columns must be vectors")); }
     let rows = columns.first().map_or(0, Value::len);
     if columns.iter().any(|c| c.len() != rows) { return Err(Error::new(Kind::Length, "CSV columns must have equal lengths")); }
-    let header = opts.common.boolean("header", table.keys(0).is_some())?;
-    let names: Vec<_> = (0..columns.len()).map(|j| table.keys(0).and_then(|k| k.names()[j].as_deref())).collect();
-    let fills = opts.columns("fills", &names)?.into_iter().zip(&columns)
-        .map(|(given, c)| opts.fill(given, opts.ifill.is_some() && matches!(c.dtype(), Some(DType::Integer(_))), true)).collect::<Result<Vec<_>, _>>()?;
+    let keys = table.keys(0);
+    let header = opts.common.boolean("header", keys.is_some())?;
+    let names: Vec<_> = (0..columns.len()).map(|j| keys.and_then(|k| k.names()[j].as_deref())).collect();
+    let fills = opts.columns("fills", &names)?.into_iter().zip(&columns).map(|(given, c)| opts.fill(given, matches!(c.dtype(), Some(DType::Integer(_))), true))
+        .collect::<Result<Vec<_>, _>>()?;
     let force = match opts.common.values.get("forcequotes") {
         None => false,
         Some(v) => match v.as_number().and_then(|n| n.integer().ok()) {
@@ -190,8 +199,9 @@ fn export(table: &Value, opts: &Options) -> Result<Value, Error> {
         csv::QuoteStyle::Never
     } else if force || opts.escape.is_some() { csv::QuoteStyle::Always }
     else { csv::QuoteStyle::Necessary }).double_quote(opts.double_quote).escape(opts.escape.unwrap_or(b'\\')).terminator(terminator).from_writer(Vec::new());
-    let write = |writer: &mut csv::Writer<Vec<u8>>, fields: Vec<String>| -> Result<(), Error> {
-        for field in &fields {
+    let escaped = opts.quote.and(opts.escape).map(|e| (e as char, (e as char).to_string().repeat(2)));
+    let write = |writer: &mut csv::Writer<Vec<u8>>, fields: &[String]| -> Result<(), Error> {
+        for field in fields {
             if opts.quote.is_none() && (field.contains([opts.separator as char, '\r', '\n']) || fields.len() == 1 && field.is_empty()) {
                 return Err(Error::domain("CSV field requires quoting"));
             }
@@ -199,24 +209,27 @@ fn export(table: &Value, opts: &Options) -> Result<Value, Error> {
                 return Err(Error::domain("CSV quote requires doublequote or escapechar"));
             }
         }
-        let fields = fields.into_iter().map(|s| match (opts.quote, opts.escape) {
-            (Some(_), Some(e)) => s.replace(e as char, &(e as char).to_string().repeat(2)), _ => s
+        let fields = fields.iter().map(|s| match &escaped {
+            Some((e, doubled)) if s.contains(*e) => Cow::Owned(s.replace(*e, doubled).into_bytes()), _ => Cow::Borrowed(s.as_bytes())
         });
         writer.write_record(fields).map_err(|e| Error::domain(format!("CSV {e}")))
     };
+    let mut fields = Vec::with_capacity(columns.len());
     if header {
-        let keys = table.keys(0).filter(|k| k.complete()).ok_or_else(|| Error::domain("CSV headers require a key for every column"))?;
-        write(&mut writer, keys.names().iter().flatten().map(|s| s.to_string()).collect())?;
+        let keys = keys.filter(|k| k.complete()).ok_or_else(|| Error::domain("CSV headers require a key for every column"))?;
+        fields.extend(keys.names().iter().flatten().map(|s| s.to_string()));
+        write(&mut writer, &fields)?;
     }
     for i in 0..rows {
         check()?;
-        let fields = columns.iter().enumerate().map(|(j, c)| {
-            field(&c.at(i), opts, fills[j].as_ref()).map_err(|mut e| {
+        fields.clear();
+        for (j, c) in columns.iter().enumerate() {
+            fields.push(field(&c.at(i), opts, fills[j].as_ref()).map_err(|mut e| {
                 e.message = format!("CSV row {}, column {}: {}", i + 1, j + 1, e.message);
                 e
-            })
-        }).collect::<Result<_, _>>()?;
-        write(&mut writer, fields)?;
+            })?);
+        }
+        write(&mut writer, &fields)?;
     }
     let bytes = writer.into_inner().map_err(|e| Error::domain(format!("CSV {e}")))?;
     Ok(keyed::text(&String::from_utf8(bytes).unwrap()))

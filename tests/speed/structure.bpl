@@ -177,7 +177,6 @@ ism,sm
 ⍝⍝: 4	5.5	5.2	instructions macos 4.102 linux 2.528	allocated macos 16.082 linux 16.081
 
 ⍝ CI measured 13.2 to 15.8 on Linux and 12.3 to 13.9 in wasm in most runs from 56 to 62.
-⍝⍝⍝ held macos 13.1: the cause isn't known yet; busy hosts reach the Linux and wasm costs
 {+/, 3↕sv × 3↕ω}∂ sv
 ⍝⍝: 12	33	32	instructions macos 26.782 linux 25.266	allocated macos 88.132 linux 88.131
 
@@ -252,7 +251,6 @@ ism,sm
 ⍝ A select by a comparison runs as one program with the comparison and the cases: `0.5<sv` stays a lane mask, and `-` runs on every item.
 ⍝ Expected: 1.25 copies: one fused pass with a comparison, a negation and a blend.
 ⍝ CI measured 2.97 to 3.87 on Linux and 3.51 to 3.83 in wasm in most runs from 56 to 62.
-⍝⍝⍝ held macos 3.04: open.md lists masked selects among the speed audit's outliers; busy hosts reach the Linux and wasm costs
 (0.5<)⍚[⊢ -] sv
 ⍝⍝: 2.5	4	5.2	instructions macos 14.133 linux 8.237	allocated macos 18.442 linux 18.439
 

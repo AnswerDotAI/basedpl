@@ -1,8 +1,8 @@
 //! A traced program's maps in the storage order that their operands and readers need (`ordered`).
 
 use super::{Node, Nodes, Origin, Program, Read, Step, along, copy_of_copy, forward_axes, laid_out, through_copies};
+use crate::array::Layout;
 use crate::plan::Desc;
-use crate::{array::Layout, number::Numeric};
 use rustymath::{agreement::{Agreement, Mapping}, gather::counts_up, layout::count, search::inverse_permutation};
 
 /// `program` with each group of maps that read one another through permutations of their axes storing in the order that most of the group's anchors want (`storage_orders`). Named agreement lays a map out with its left argument's axes first: in `b.[h]+z`, where `z` is a product that holds `[n h]`, the map runs as `[h n]` and reads `z` transposed, and each map that reads its result runs as `[h n]` too.
@@ -193,14 +193,14 @@ impl<'a> Reordering<'a> {
     }
     /// Fold step `node`, which folds a moved map in its old layout, folding the map's new node along the moved axis instead, with a copy that puts the kept axes back in the fold's order where they differ.
     fn fold(&mut self, node: &Node) -> Option<usize> {
-        let Origin::Step(Step::Fold { p, kind, axis, seed, of }) = &node.origin else { return None };
+        let Origin::Step(Step::Fold { p, kind, axis, seed, of, numeric }) = &node.origin else { return None };
         let o = self.moves(of.of)?;
         let read = Read::new(self.at[of.of], of.layout.axes(o.iter().copied()));
         let seed = seed.as_ref().map(|s| Read::new(self.at[s.of], s.layout.clone()));
         let (y, s) = (read.desc(&self.out), seed.as_ref().map(|s| s.desc(&self.out)));
         let at = o.iter().position(|a| a == axis)?;
-        let (desc, at) = crate::plan::fold_desc(*p, *kind, Some(at), s.as_ref(), &y, Numeric::current()).ok()?;
-        let folded = self.out.add(Node { desc, origin: Origin::Step(Step::Fold { p: *p, kind: *kind, axis: at, seed, of: read }) });
+        let (desc, at) = crate::plan::fold_desc(*p, *kind, Some(at), s.as_ref(), &y, *numeric).ok()?;
+        let folded = self.out.add(Node { desc, origin: Origin::Step(Step::Fold { p: *p, kind: *kind, axis: at, seed, of: read, numeric: *numeric }) });
         let kept: Vec<usize> = o.iter().copied().filter(|a| a != axis).collect();
         let axes = (0..o.len()).filter(|a| a != axis).map(|a| kept.iter().position(|&k| k == a)).collect::<Option<Vec<_>>>()?;
         Some(laid_out(&self.out, folded, along(self.out[folded].desc.shape(), &axes), &node.desc.layout)?.added(&mut self.out, folded))

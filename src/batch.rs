@@ -62,11 +62,9 @@ impl Batch {
     pub(crate) fn structural(
         &self, form: &crate::primitive::structural::Form, params: &[Value], inputs: &[&Value], fill: Option<&Value>) -> Result<Value, Error> {
         let stop = || Error::from(Stop::new(self.level, Cause::Rule));
-        if let (crate::primitive::structural::Form::Call { p, axis, inverse: false, fill: false }, [x, y]) = (form, inputs)
-            && params.is_empty()
-            && fill.is_none()
-        {
+        if let (crate::primitive::structural::Form::Catenate { first, axis }, [x, y]) = (form, inputs) && fill.is_none() {
             // A recorded multi-source copy uses the original call's whole-cell batching, not the unary copy rule below.
+            let p = if *first { Primitive::CatenateFirst } else { Primitive::Ravel };
             return p.call_axis(Some(*x), *y, *axis, &crate::fusion::FORCING);
         }
         if inputs.len() != 1 || params.iter().chain(fill).any(|v| v.carried()) { return Err(stop()); }

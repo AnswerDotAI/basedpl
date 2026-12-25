@@ -42,34 +42,42 @@ pub(super) fn windows(spec: &Value, right: &Value, span: &Span) -> Result<Value,
 /// The windows that `spec` gives over the leading axes of `right` (`Form::Windows`). Padding with fill reads `spec`'s fill as an item of `right`'s type (`Primitive::fill_for`), or the prototype where there's none.
 pub(crate) fn windowed(spec: &WindowSpec, right: &Value, span: &Span) -> Result<Value, Error> {
     let (right, fill) = match &spec.fill { Some(fill) => Primitive::fill_for(fill, right, false, span)?, None => (Cow::Borrowed(right), None) };
-    let integers = |n: &[i64]| Value::integers(vec![n.len()], n.to_vec()).described("invalid window specification");
-    let params = [integers(&spec.sizes)?, integers(&spec.moves)?];
-    crate::fusion::copy(&Form::Windows { edge: spec.edge, fill: fill.is_some() }, &params, &[&right], fill.as_ref())
+    crate::fusion::copy(
+        &Form::Windows { sizes: spec.sizes.as_slice().into(), moves: spec.moves.as_slice().into(), edge: spec.edge, fill: fill.is_some() }, &[], &[&right],
+        fill.as_ref())
 }
 
 /// A structural call whose result reads its inputs' items through a mapping that `plan` computes from their layouts. A recording holds it with reads of its parameters and plans it again at each run, on the lengths of that run (`fusion::copy`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Form {
-    /// The primitive `p` along `axis`, as `call_axis` resolves it, or its inverse where `inverse`. `fill` where the call reads an explicit fill.
-    Call { p: Primitive, axis: Option<usize>, inverse: bool, fill: bool },
+    /// `↑` (`take: true`) or `↓` (`take: false`), optionally along explicit `axes`, with `params = [counts]`. `fill` where the call reads an explicit fill.
+    Take { take: bool, axes: Option<std::sync::Arc<[usize]>>, fill: bool },
+    /// `#` (`inverse: false`) or `#⁻` (`inverse: true`) along `axis`, with `params = [counts]`. `fill` where the call reads an explicit fill.
+    Replicate { axis: Option<usize>, inverse: bool, fill: bool },
+    /// `⌽` along `axis`, with `params = [counts]` for rotate or empty for reverse.
+    Rotate { axis: usize },
+    /// `ρ`, with `params = [shape]`. `fill` where the call reads an explicit fill.
+    Reshape { fill: bool },
+    /// `,` (`first: false`) or `⍪` (`first: true`) along `axis` on two inputs.
+    Catenate { first: bool, axis: Option<usize> },
     /// `⍉`, or `⍉⁻` where `inverse`, by the axis groups that the call resolved when it was made (`transposed`). Without groups, the specification is the call's one parameter, as one that a carrier holds is, or there's none, and `⍉` reverses the axes.
     Transpose { inverse: bool, groups: Option<std::sync::Arc<[TransposeGroup]>> },
     /// Windows over the leading axes, padded by `edge` where it's given, and otherwise by fill on an axis whose size is below 0. `fill` where padding reads an explicit fill.
-    Windows { edge: Option<Edge>, fill: bool },
+    Windows { sizes: std::sync::Arc<[i64]>, moves: std::sync::Arc<[i64]>, edge: Option<Edge>, fill: bool },
     /// Uniform cells joined under `frame`. The frame and cells retain their axis labels, without a renderer.
     Stack { frame: CoreLayout },
 }
 
 impl Form {
     /// Whether atoms copied to a result with no axes stay atoms, as `⌽3` and `⍬↓0` give. A reshape gives an array of the shape it's given, so `⍬ρ5` is a scalar.
-    pub(crate) fn keeps_atoms(&self) -> bool { !matches!(self, Form::Call { p: Primitive::Shape, .. }) }
+    pub(crate) fn keeps_atoms(&self) -> bool { !matches!(self, Form::Reshape { .. }) }
 }
 
 /// The layout of `form`'s result on inputs laid out as `inputs`, with parameter values `params`, and the read that gives its items: a `ReadPlan` over sources `0..inputs.len()`, plus source `inputs.len()`, the explicit fill, where the form reads one. Otherwise a position that reaches no item reads the default fill.
-/// - Take and drop: `params` are the counts, then the axes where the call lists them.
+/// - Take and drop: `params` are the counts.
 /// - Replicate, its inverse expand, and rotate: the counts. Rotate without counts reverses.
 /// - Reshape: the shape. Transpose and its inverse: the axis specification, where the call holds it as a parameter (`Form::Transpose`).
-/// - Windows: the sizes, then the movements. The result's layout is `relaid` from the inputs'.
+/// - Windows, catenate and stack take no parameters. The result's layout is `relaid` from the inputs'.
 pub(crate) fn plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(Layout, ReadPlan), Error> {
     let (core, read) = core_plan(form, params, inputs)?;
     Ok((if matches!(form, Form::Stack { .. }) { core.into() } else { relaid(core, inputs) }, read))
@@ -82,7 +90,12 @@ pub(crate) fn relaid(core: CoreLayout, sources: &[&Layout]) -> Layout {
 
 /// `plan`'s layout before its renderer is chosen.
 fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreLayout, ReadPlan), Error> {
-    let missing = match *form { Form::Call { fill: true, .. } | Form::Windows { fill: true, .. } => Missing::Scalar(inputs.len()), _ => Missing::Default };
+    let missing = match *form {
+        Form::Take { fill: true, .. } | Form::Replicate { fill: true, .. } | Form::Reshape { fill: true } | Form::Windows { fill: true, .. } => {
+            Missing::Scalar(inputs.len())
+        }
+        _ => Missing::Default,
+    };
     let right: &CoreLayout = inputs[0];
     let read = |layout: CoreLayout, map: Mapping| -> Result<(CoreLayout, ReadPlan), Error> {
         let len = generated_len(layout.shape())?;
@@ -100,30 +113,28 @@ fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreL
             }
             Ok((frame.concat(right), ReadPlan::joined(1, inputs.iter().enumerate().map(|(i, layout)| ReadPlan::input(i, layout.count())))?))
         }
-        Form::Call { p: p @ (Primitive::Take | Primitive::Drop), .. } => {
+        Form::Take { take, ref axes, .. } => {
             let counts = &params[0];
             if counts.shape().len() > 1 { return Err(Error::new(Kind::Rank, "take/drop counts must be a unit or vector")); }
-            let axes = params.get(1).map(|a| a.as_items().nonnegative_integers().described("invalid axis")).transpose()?;
             if axes.as_ref().is_some_and(|a| a.len() != counts.len()) { return Err(Error::new(Kind::Length, "counts do not agree with axes")); }
             if counts.is_empty() { return whole(right.clone()); }
             let counts = counts.as_items().integers().described("invalid take/drop count")?;
-            let counts: Vec<_> = counts.iter().enumerate().map(|(i, &n)| (axes.as_ref().map_or(i, |a| a[i]), structure::Count::of(n))).collect();
-            planned(structure::take(&ranked(counts.len()), &counts, matches!(p, Primitive::Take))?)
+            let counts: Vec<_> = counts.iter().enumerate().map(|(i, &n)| (axes.as_deref().map_or(i, |a| a[i]), structure::Count::of(n))).collect();
+            planned(structure::take(&ranked(counts.len()), &counts, take)?)
         }
-        Form::Call { p: Primitive::Replicate, axis, inverse, .. } => {
+        Form::Replicate { axis, inverse, .. } => {
             let counts = replication_counts(&params[0])?;
             let (layout, axis) = (ranked(1), axis.unwrap_or(0));
             planned(if inverse { structure::expand(&layout, axis, &counts) } else { structure::repeat(&layout, axis, &counts) }?)
         }
-        Form::Call { p: Primitive::Reverse, axis, .. } => {
-            let axis = axis.expect("a rotation resolves its axis");
+        Form::Rotate { axis } => {
             let numbers = params.first().map(|a| a.as_items().integers().described("invalid rotation count")).transpose()?;
             let counts = params.first().zip(numbers.as_deref()).map(|(a, ns)| (a.shape(), ns));
             let rotated = structure::rotate(&ranked(1), axis, counts)?;
             // A unit rotates as a vector of one item, which leaves it as it is.
             if right.shape().is_empty() { whole(right.clone()) } else { planned(rotated) }
         }
-        Form::Call { p: Primitive::Shape, .. } => {
+        Form::Reshape { .. } => {
             let dimensions = &params[0];
             if dimensions.shape().len() > 1 { return Err(Error::new(Kind::Rank, "shape must be a unit or vector")); }
             let shape = dimensions.as_items().nonnegative_integers().described("invalid dimension")?;
@@ -147,18 +158,15 @@ fn core_plan(form: &Form, params: &[Value], inputs: &[&Layout]) -> Result<(CoreL
         Form::Transpose { inverse: true, ref groups } => {
             let groups = groups_of(groups, params, right, true)?.expect("⍉⁻ has a specification");
             let (order, shape, sources, names) = merged_axes(&groups, right)?;
+            if rustymath::gather::counts_up(&order) { return whole(structure::regrouped(right, shape, &sources, &names)?); }
             let moved = structure::transpose(right, &rustymath::search::inverse_permutation(order.into_iter()))?;
             // The merge moves no items, so the merged layout reads the transposed items.
             read(structure::regrouped(&moved.layout, shape, &sources, &names)?, Mapping::from(moved.steps))
         }
-        Form::Call { p: p @ (Primitive::Ravel | Primitive::CatenateFirst), axis, .. } => {
-            catenated(right, inputs[1], axis, matches!(p, Primitive::CatenateFirst))
-        }
-        Form::Call { p, .. } => Err(Error::new(crate::ErrorKind::Syntax, format!("{} has no structural plan", p.glyph()))),
-        Form::Windows { edge, .. } => {
-            let (sizes, moves) = (window_numbers(&params[0])?, window_numbers(&params[1])?);
+        Form::Catenate { first, axis } => catenated(right, inputs[1], axis, first),
+        Form::Windows { ref sizes, ref moves, edge, .. } => {
             if sizes.is_empty() { return whole(right.clone()); }
-            let windows = Windows::new(&sizes, &moves, |size: structure::Count| edge.or(size.negative.then_some(Edge::Fill)), right.shape())?;
+            let windows = Windows::new(sizes, moves, |size: structure::Count| edge.or(size.negative.then_some(Edge::Fill)), right.shape())?;
             let Some(pad) = windows.padding() else { return planned(windows.plan(right, right.shape())?) };
             // The windows read a padded copy of `right` by plain strides: a map over the padding's map, which a copy reads inner map first (`fusion::copied_through`).
             let (padded, inner) = planned(pad)?;
@@ -248,8 +256,7 @@ pub(super) fn placed_cells(mixed: &Value, frame: usize, spec: &Value) -> Result<
 pub(super) fn shape_names(dimensions: &Value) -> Vec<Option<std::sync::Arc<str>>> { dimensions.keys(0).map_or_else(Vec::new, |k| k.names().to_vec()) }
 
 pub(super) fn reshape(dimensions: &Value, right: &Value, fill: Option<Value>) -> Result<Value, Error> {
-    crate::fusion::copy(
-        &Form::Call { p: Primitive::Shape, axis: None, inverse: false, fill: fill.is_some() }, std::slice::from_ref(dimensions), &[right], fill.as_ref())
+    crate::fusion::copy(&Form::Reshape { fill: fill.is_some() }, std::slice::from_ref(dimensions), &[right], fill.as_ref())
 }
 
 /// `right` reshaped to `shape`, through the reshape primitive's call. That call applies `∂`'s rules to duals and records.
@@ -264,16 +271,13 @@ pub(crate) fn remap(right: &Value, plan: Plan, fill: Option<Value>) -> Result<Va
 }
 
 pub(super) fn take_drop(take: bool, counts: &Value, right: &Value, axes: Option<&[usize]>, fill: Option<Value>) -> Result<Value, Error> {
-    let p = if take { Primitive::Take } else { Primitive::Drop };
-    let mut params = vec![counts.clone()];
-    if let Some(axes) = axes { params.push(Value::integers(vec![axes.len()], axes.iter().map(|&a| a as i64).collect()).described("invalid axes")?); }
-    crate::fusion::copy(&Form::Call { p, axis: None, inverse: false, fill: fill.is_some() }, &params, &[right], fill.as_ref())
+    crate::fusion::copy(&Form::Take { take, axes: axes.map(std::sync::Arc::from), fill: fill.is_some() }, std::slice::from_ref(counts), &[right], fill.as_ref())
 }
 
 /// `counts` replicates the cells of `right` along `axis`, the leading axis by default, or undoes that where `inverse`: expand, whose inserted items read `fill`, or the prototype where there's none.
 pub(super) fn replicate(counts: &Value, right: &Value, axis: Option<usize>, inverse: bool, fill: Option<Value>) -> Result<Value, Error> {
     if !inverse && let Some(copy) = repeated(counts, right, axis.unwrap_or(0))? { return Ok(copy); }
-    crate::fusion::copy(&Form::Call { p: Primitive::Replicate, axis, inverse, fill: fill.is_some() }, std::slice::from_ref(counts), &[right], fill.as_ref())
+    crate::fusion::copy(&Form::Replicate { axis, inverse, fill: fill.is_some() }, std::slice::from_ref(counts), &[right], fill.as_ref())
 }
 
 /// `replicate` of the compact items of `right`, which no carrier holds, written at once (`structure::repeated`). `None` for a unit or atom, and where `structure::repeated` gives none.
@@ -293,7 +297,7 @@ fn replication_counts(counts: &Value) -> Result<std::borrow::Cow<'_, [i64]>, Err
 }
 
 pub(super) fn rotate(counts: Option<&Value>, right: &Value, axis: usize) -> Result<Value, Error> {
-    crate::fusion::copy(&Form::Call { p: Primitive::Reverse, axis: Some(axis), inverse: false, fill: false }, counts.cloned().as_slice(), &[right], None)
+    crate::fusion::copy(&Form::Rotate { axis }, counts.cloned().as_slice(), &[right], None)
 }
 
 /// `a` with `rank` axes for joining along `axis` with `other`. A unit becomes one cell with `other`'s other axes. An array with one axis fewer gains `axis`, with one position.
@@ -340,8 +344,7 @@ pub(crate) fn append_plan(left: &Value, right: &Value, first: bool) -> Result<Op
 }
 /// `left` and `right` joined along `axis` (`catenated`). The result kind, in which a weak number takes the other argument's width, is `fusion::copy`'s, from Numeric's result-kind function for the form.
 pub(super) fn catenate(left: &Value, right: &Value, axis: Option<usize>, first: bool) -> Result<Value, Error> {
-    let p = if first { Primitive::CatenateFirst } else { Primitive::Ravel };
-    crate::fusion::copy(&Form::Call { p, axis, inverse: false, fill: false }, &[], &[left, right], None)
+    crate::fusion::copy(&Form::Catenate { first, axis }, &[], &[left, right], None)
 }
 /// One bulk join where binary catenation has no rank extension, conversion or metadata alignment to preserve.
 pub(crate) fn catenate_many(p: Primitive, axis: Option<&Value>, right: &Value) -> Result<Option<Value>, Error> {

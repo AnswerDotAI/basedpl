@@ -12,8 +12,8 @@
 ⍝ bitwise-big — Complement preserves arbitrary integer precision
 ~ᵇ1208925819614629174706176ᵣ   ⍝ ¯1208925819614629174706177ᵣ
 
-⍝ bitwise-map — A bitwise call keeps native batching of mapped arguments
-6{α∧ᵇω}¨3 5   ⍝ [2 4]ₓ
+⍝ bitwise-map — A bitwise call keeps native batching of mapped arguments, including monadic `~ᵇ`
+[6{α∧ᵇω}¨3 5; ~ᵇ¨0 5 ¯1; ×ᵇ/[12 10 14]ₓ]   ⍝ [[2 4]ₓ; [¯1 ¯6 0]ₓ; 8ₓ]
 
 ⍝ bitwise-fold — A fold by a lifted primitive applies its table from the right, as other folds do
 [∧ᵇ/[12 10 14]ₓ; <ᵇ/[1 2 7]ₓ]   ⍝ [8 4]ₓ
@@ -1644,6 +1644,9 @@ m←¿[1024 1024]ρ0 ◇ g←{+/⌽ω}
 ⍝ — Binary decode reads the last digit axis
 ⊥[0 1 0◇1 0 1]ₓ   ⍝ [2 5]ₓ
 
+⍝ — Rank-0 and singleton-frame decode preserves float width, fixed integer wrapping and empty frames
+[2⊥1 0 1; 10ₛ⊥[1 2 3]ₛ; 2ₓ⊥[1 0 1]ₓ; 2ₓ₄⊥40ρ1ₓ₄; 1 3ρ2ₓ ⊥ [1 0 1]ₓ; 0 3ρ2 ⊥ 1 0 1; 2ₓ⊥0 3ρ1ₓ]   ⍝ [5; 123ₛ; 5ₓ; ¯1ₓ₄; [5]ₓ; ⍬; ⍬ₓ]
+
 ⍝ — Binary zero needs no digits
 ⊤0ₓ   ⍝ ⍬ₓ
 
@@ -1969,6 +1972,10 @@ u←t
 [[[[0 0] [1 0]] "b"]⌷t;[[[0 0] [1 0]] :]⌷t;[[[0 0] [1 0]] :]⌷u]
 ⍝ =>
 [[2 5]ₓ;[1 2◇5 6]ₓ;[1 20◇50 6]ₓ]
+
+⍝ path-nosuffix-keys-fill — Without a suffix, pick paths drop differing keys and mix hit and fill cells of one shape
+ka←["r":"x" "y";"c":"a" "b"] ◇ kb←["r":"x" "y";"c":"b" "a"] ◇ t←[(ka:[1 2◇3 4]ₓ) (kb:[5 6◇7 8]ₓ)]
+[[[0 0] [1 0]]ˢ⌷t;[[0] [9]]ˢ⌷2 3ρι6ₓ]   ⍝ [[1 2◇5 6]ₓ;[0 1 2◇0 0 0]ₓ]
 
 ⍝⍝ Calling function arrays
 
@@ -4632,8 +4639,8 @@ g←{2⊥ω}∂ ◇ replay←[g 1 2;g 1 2 3;g 1 2 3 4;g 3 4]
 ⍝ — Discrete results have derivative 0: the digits of ⊤ and the draws of ¿
 [{+/2 2⊤ω}∂ 3; {¿ω}∂ 5]   ⍝ 0 0
 
-⍝ — The bits that ᵇ gives have derivative 0
-{ω∧ᵇ3}∂ 2   ⍝ 0
+⍝ — The bits that ᵇ gives and floor division `÷ₓ` are step functions with derivative 0, without stopping reverse-mode folds
+[{ω∧ᵇ3}∂ 2; {+/ω÷ₓ 2}∂ 1.5 3.5; {÷ₓ/ω}∂ 20 3 2; ≢(•explain "{÷ₓ/ω}∂ 20 3 2").itemwise.items]   ⍝ [0; 0 0; 0 0 0; 0ₓ]
 
 ⍝ — The items of x↦y move with the start x, so each has derivative 1 with respect to it. The end gives only the count, as monadic ↦ does
 [{+/ω↦5}∂ 2; {+/2↦ω}∂ 5; {+/↦ω}∂ 5; {+/ω₀↦5}∂ 2 3]   ⍝ [4;0;0;4 0]
@@ -5085,6 +5092,14 @@ p←o f⇄ nρ0 ◇ q←(o,["precondition":{ω÷d}]) f⇄ nρ0
 ⍝ — A preconditioner needs a linear solve
 ["solve":$t "precondition":{ω}] {ω-1}⇄ 0
 ⍝ error: DOMAIN ERROR
+
+⍝ — An invalid preconditioner fails before calling the function
+["solve":$t "linear":$t "precondition":1] {+/ω+1 2 3}⇄ 0 0
+⍝ error: DOMAIN ERROR
+
+⍝ — A bracketed solve never differentiates the function [atol=1e-12]
+r←{ω×ω} ◇ r∂←{α×2×ω}
+["solve":$t "bracket":[1 2]] {(1 r ω)-2}⇄ 1.5   ⍝ 1.4142135623730951
 
 ⍝⍝ Prime and factor families
 

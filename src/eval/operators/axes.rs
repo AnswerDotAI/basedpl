@@ -10,7 +10,7 @@ pub(super) fn native_primitive(f: &Function, dyadic: bool) -> Option<(Primitive,
         }
         _ => (f, None),
     };
-    let p = primitive(f, dyadic)?;
+    let p = f.primitive_for(dyadic)?;
     (axis.is_none() || p.facts(dyadic).axes).then_some((p, axis))
 }
 

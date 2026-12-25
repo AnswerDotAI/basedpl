@@ -252,11 +252,10 @@ impl Primitive {
     pub(crate) fn marked(self, mark: Mark, dyadic: bool) -> Option<Marked> {
         match mark {
             Mark::Rational if self == Self::Arithmetic(Arithmetic::Divide) => Some(Marked::Arguments(mark)),
-            Mark::Exact => Exact::of(self, dyadic).map(|e| Marked::Primitive(Self::Exact(e))),
-            Mark::Real => {
-                Real::of(self, dyadic).map(|r| Marked::Primitive(Self::Real(r))).or_else(|| self.facts(dyadic).pervasive().then_some(Marked::Arguments(mark)))
-            }
-            _ => None,
+            Mark::Exact => Exact::of(self, dyadic).map(|e| Marked::Primitive(Self::Exact(e))), Mark::Real => Real::of(self, dyadic)
+                .map(|r| Marked::Primitive(Self::Real(r)))
+                .or_else(|| (!matches!(self, Self::Bitwise(_) | Self::Exact(_)) && self.facts(dyadic).pervasive()).then_some(Marked::Arguments(mark))),
+            _ => None
         }
     }
     /// The primitive that `x p⁻ y` calls on `x` and `y` in that order, where it is one: the arc functions for `○`, `⊛` and `*` for each other, `⊥` for `⊤`, and `-` and `π` for themselves. `÷` isn't one: `0÷⁻y` has no inverse, where `0÷y` gives a value. The binder's `p⁻` (`FunctionNode::Inverse`) reaches it as its two-argument primitive (`Function::dyadic_primitive`), and `inverse` calls it for `(x↣p)⁻ y`.
@@ -570,8 +569,6 @@ impl Primitive {
             (Self::Math(Math::Nor), None) => Self::Arithmetic(Arithmetic::Plus).call(Some(right), right, span),
             (Self::Math(Math::Gcd | Math::Lcm), None) => complex_parts(right, matches!(self, Self::Math(Math::Lcm))),
             (Self::Math(Math::Not), Some(x)) => without(x, right, span),
-            // `Bitwise`'s kernel takes whole floats itself.
-            (Self::Bitwise(_), _) => self.pervasive_apply(None, left, right, span, false),
             (Self::Compare(Equal), None) => self_classify(right, span),
             (Self::Compare(NotEqual), None) => unique_mask(right, span),
             (Self::Compare(op @ (LessEqual | GreaterEqual)), None) => {
@@ -595,7 +592,7 @@ impl Primitive {
             (Self::Encode | Self::Decode, Some(x)) => radix(x, right, matches!(self, Self::Encode)),
             (Self::Encode, None) => binary_encode(right),
             (Self::Decode, None) => radix(&binary_base(), right, false),
-            (Self::Index, Some(x)) => squad(x, right, axis.map(|a| vec![a]).as_deref(), None, span),
+            (Self::Index, Some(x)) => squad(x, right, axis.as_ref().map(std::slice::from_ref), None, span),
             (Self::Bracket, Some(x)) => brackets(x, right, span),
             (Self::Index | Self::Bracket, None) => Ok(right.clone()),
             (Self::Depth, Some(x)) => Ok(Value::Number(Number::from_bool(x.matches(right, span)?))),
@@ -645,14 +642,14 @@ impl Primitive {
                     if matches!(self, Self::Nest) { return Err(Error::new(ErrorKind::Syntax, "nest does not take an axis")); }
                     return self.call_axes(None, right, &axis_value(axis), span);
                 }
-                if matches!(self, Self::Nest) && right.elements().chain(std::iter::once(right.prototype().clone())).any(|e| matches!(e, Value::Array(_))) {
+                if matches!(self, Self::Nest) && right.elements().chain(std::iter::once(right.prototype())).any(|e| matches!(e, Value::Array(_))) {
                     return Ok(right.clone());
                 }
                 right.enclose().described("invalid enclosure")
             }
             (Self::Take, None) => pick(&Value::integer(0), right, None, span),
             (Self::Drop, None) => split(right, axis),
-            (Self::Take | Self::Drop, Some(x)) => take_drop(matches!(self, Self::Take), x, right, axis.map(|a| vec![a]).as_deref(), None),
+            (Self::Take | Self::Drop, Some(x)) => take_drop(matches!(self, Self::Take), x, right, axis.as_ref().map(std::slice::from_ref), None),
             _ => unreachable!("every form that `scalar` excludes has code of its own, and `apply` runs `⍎`"),
         }
     }
