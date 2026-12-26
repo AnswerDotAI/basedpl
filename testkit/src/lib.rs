@@ -4,6 +4,13 @@ pub mod timing;
 
 pub(crate) const DEFAULT_PREFS: &str = r#"•prefs ["mathish":$f]"#;
 
+/// A turn at the process's session, with every setting at its default. The settings are the whole process's, so a thread changes and uses them only while it holds a turn: other threads, which wait for theirs, could otherwise change them in between.
+pub(crate) fn defaults() -> basedpl::Turn {
+    let turn = basedpl::Session::current();
+    basedpl::settings::reset();
+    turn
+}
+
 /// basedpl's root directory, which holds `tests/`: the one above this crate's.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn root() -> &'static std::path::Path { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("testkit sits in basedpl's root") }

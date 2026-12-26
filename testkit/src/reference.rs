@@ -133,12 +133,12 @@ fn runs(case: &JsonValue) -> Vec<Run> {
     selected
 }
 
-/// Defaults, with each program checked before it runs, and file/section preferences, optionally overridden by a run's batch, fusion and compile settings.
-fn enter(prefs: Option<&str>, run: Option<Run>) -> Result<(), JsonValue> {
-    basedpl::settings::reset();
+/// Defaults, with each program checked before it runs, and file/section preferences, optionally overridden by a run's batch, fusion and compile settings. The caller holds the turn for as long as it needs the settings.
+fn enter(prefs: Option<&str>, run: Option<Run>) -> Result<basedpl::Turn, JsonValue> {
+    let turn = crate::defaults();
     basedpl::settings::set_verifies(true);
     let prefs = format!("{DEFAULT_PREFS}\n{}", prefs.unwrap_or_default());
-    if let Some(error) = Session::current().eval_apart(&prefs, EvalOptions { timeout: Some(TIMEOUT), echo: false, ..EvalOptions::default() }).error {
+    if let Some(error) = turn.eval_apart(&prefs, EvalOptions { timeout: Some(TIMEOUT), echo: false, ..EvalOptions::default() }).error {
         return Err(json!({"status":"invalid", "message":format!("file header: {error}")}));
     }
     if let Some(Run { batch, fused, compiles, .. }) = run {
@@ -146,7 +146,7 @@ fn enter(prefs: Option<&str>, run: Option<Run>) -> Result<(), JsonValue> {
         basedpl::settings::set_small_sizes(fused);
         basedpl::settings::set_compiles(compiles);
     }
-    Ok(())
+    Ok(turn)
 }
 
 /// One run of a case: the value its code gave, the numeric settings in force after it, and the value its BPL expectation gave.
@@ -277,13 +277,13 @@ pub fn check(case: &JsonValue, interrupt: &InterruptHandle) -> JsonValue { resul
 
 /// A timed record's expectation, checked once outside timing, with fresh setup for both expressions.
 pub fn check_once(case: &JsonValue, setup: &str, interrupt: &InterruptHandle) -> Result<(), JsonValue> {
-    enter(case["prefs"].as_str(), None)?;
+    let _turn = enter(case["prefs"].as_str(), None)?;
     outcome(case, setup, Some(TIMEOUT), interrupt).map(drop)
 }
 
 /// Warm and capture a case under its ordinary preferences and setup, on one thread, as the route test runs it.
 pub fn route(case: &JsonValue, setup: &str, interrupt: &InterruptHandle) -> Result<crate::timing::Capture, JsonValue> {
-    enter(case["prefs"].as_str(), None)?;
+    let _turn = enter(case["prefs"].as_str(), None)?;
     let session = Session::new();
     initialized(&session, setup)?;
     let threads = rustymath::parallel::set_threads(1);
@@ -667,7 +667,7 @@ pub fn results<'a>(cases: impl IntoIterator<Item = &'a JsonValue>, setup: &str, 
         results.push(result);
         if interrupted { break; }
     }
-    basedpl::settings::reset();
+    crate::defaults();
     results
 }
 
@@ -729,7 +729,7 @@ fn case_result(case: &JsonValue, setup: &str, routes: bool, interrupt: &Interrup
         } else if run.compiles == Compiles::Never && !compiled { entry("not applicable", json!("the run that compiles every stage compiled nothing")) } else {
             let (before, mut reads) = (basedpl::hooks::compiled_runs(), 0);
             let ran = unwound(|| {
-                enter(case["prefs"].as_str(), Some(run))?;
+                let _turn = enter(case["prefs"].as_str(), Some(run))?;
                 reads = basedpl::settings::batch_reads();
                 let outcome = if run.twice { twice(case, setup, run, Some(TIMEOUT), interrupt) } else { outcome(case, setup, Some(TIMEOUT), interrupt) }?;
                 kinds(case, outcomes.first(), run, &outcome)?;
@@ -793,7 +793,7 @@ pub fn page(text: &str, batch: Option<bool>, interrupt: &InterruptHandle, deadli
     basedpl::jit::forget_kernels();
     for (i, line) in text.lines().enumerate() {
         if line == "```bpl" {
-            basedpl::settings::reset();
+            let _turn = crate::defaults();
             if let Some(batch) = batch { basedpl::settings::set_batch(batch); }
             session = Some(Session::new());
             continue;

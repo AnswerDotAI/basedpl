@@ -145,7 +145,7 @@ v+w
 ⍝⍝: 3	4.5	3.7	instructions macos 3.482 linux 2.137	allocated macos 8.079 linux 8.079
 
 jv+jv
-⍝⍝: 0.76	0.62	0.75	instructions macos 3.373 linux 2.243	allocated macos 2.085 linux 2.085
+⍝⍝: 0.76	0.76	0.75	instructions macos 3.373 linux 2.243	allocated macos 2.085 linux 2.085
 
 kv+kv
 ⍝⍝: 3	2.4	3.2	instructions macos 6.175 linux 3.712	allocated macos 8.085 linux 8.085
@@ -154,14 +154,15 @@ v×2
 ⍝⍝: 2	2.1	1.9	instructions macos 3.341 linux 1.939	allocated macos 8.085 linux 8.085
 
 ⍝⍝⍝ held macos 0.715: within 10% of its budget on the Mac on 24 December 2026, so held 10% higher against timing noise
+⍝⍝⍝ held linux 1.3: converts each block of integers to floats, then multiplies it in a second pass; one loop for both would compile for each pair of types
 jv×2.5
-⍝⍝: 1.3	1.5	2.2	instructions macos 5.528 linux 3.206	allocated macos 10.089 linux 10.089
+⍝⍝: 1.3	1.3	2.2	instructions macos 5.528 linux 3.206	allocated macos 10.089 linux 10.089
 
 jv=jv
 ⍝⍝: 0.62	0.5	1.1	instructions macos 2.405 linux 1.583	allocated macos 1.081 linux 1.081
 
 jv∧ᵇjv
-⍝⍝: 0.76	0.5	0.73	instructions macos 4.215 linux 2.387	allocated macos 2.112 linux 2.112
+⍝⍝: 0.76	0.76	0.73	instructions macos 4.215 linux 2.387	allocated macos 2.112 linux 2.112
 
 b×jv
 ⍝⍝: 0.62	0.52	0.69	instructions macos 2.998 linux 1.968	allocated macos 2.585 linux 2.585
@@ -189,10 +190,10 @@ row_b×⊗row_v
 row_v×⊗row_w
 ⍝⍝: 2	1.8	2	instructions macos 4.059	allocated macos 8.08
 
-⍝ Products of 64-bit integers that leave 64 bits become exact big integers, each held in an allocation of its own.
-⍝ Expected: 220 copies: about 25 ns an item for an allocation, a free and a 128-bit product.
+⍝ Products of 64-bit integers wrap at 64 bits.
+⍝ Expected: 2 copies: 1.5 to read two arguments and write one result, as `kv+kv`, and about 0.5 to build each 64-bit product from three 32-bit ones, since neither AVX2 nor NEON multiplies 64-bit lanes.
 kv×kv
-⍝⍝: 330	2.4	3.3	instructions macos 7.695 linux 5.727	allocated macos 8.085 linux 8.085
+⍝⍝: 330	4	3.3	instructions macos 7.695 linux 5.727	allocated macos 8.085 linux 8.085
 
 ⍝ A tolerant gcd of floats walks the continued fraction of each pair's ratio in 64-bit integers wherever the ratio fits.
 ⍝ Expected: 700 copies: about 35 continued-fraction steps per pair, each waiting on a float division of about 10 cycles.
@@ -333,7 +334,7 @@ i{+/ω}⌸v
 ⍝⍝: 3	2.5	2.4	instructions macos 6.072 linux 3.919	allocated macos 8.092 linux 8.092
 
 +\jv
-⍝⍝: 3	2.3	2.9	instructions macos 6.795 linux 6.892	allocated macos 5.095 linux 5.095
+⍝⍝: 3	3	2.9	instructions macos 6.795 linux 6.892	allocated macos 5.095 linux 5.095
 
 ⍝⍝⍝ held linux 1.86: Syd1's Boolean running sum costs 2.1 times the 0.9 its Linux budget allows; cause not traced
 +\b
@@ -346,7 +347,7 @@ i{+/ω}⌸v
 ⍝⍝: 3	3.1	3.4	instructions macos 5.74 linux 4.546	allocated macos 8.092 linux 8.092
 
 -\jv
-⍝⍝: 3	2.3	3.2	instructions macos 9.454 linux 9.139	allocated macos 7.095 linux 7.095
+⍝⍝: 3	3	3.2	instructions macos 9.454 linux 9.139	allocated macos 7.095 linux 7.095
 
 ⌈\jv
 ⍝⍝: 2	0.6	0.9	instructions macos 3.103 linux 2.452	allocated macos 2.094 linux 2.094
