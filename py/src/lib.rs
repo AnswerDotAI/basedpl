@@ -378,17 +378,14 @@ impl PyArray {
     }
     fn select(&self, py: Python<'_>, index: &Bound<'_, PyAny>, convert: &Bound<'_, PyAny>) -> PyResult<Py<PyDict>> {
         let (value, parts) = (self.stored(py)?.clone(), selectors(index, convert)?);
-        let value = py.detach(move || { let _turn = Session::current(); value.select(&parts) }).map_err(index_error)?;
+        let value = py.detach(move || Session::current().guarded(|| value.select(&parts))).map_err(index_error)?;
         let mut result = Evaluation::default();
         result.value = Some(value);
         response(py, result)
     }
     fn assign(&self, py: Python<'_>, index: &Bound<'_, PyAny>, values: PyRef<'_, PyArray>, convert: &Bound<'_, PyAny>) -> PyResult<Self> {
         let (value, values, parts) = (self.stored(py)?.clone(), values.stored(py)?.clone(), selectors(index, convert)?);
-        py.detach(move || {
-            let _turn = Session::current();
-            value.with_missing_keys(&parts)?.assigned_parts(&parts, &values)
-        }).map(Self::from).map_err(index_error)
+        py.detach(move || Session::current().guarded(|| value.with_missing_keys(&parts)?.assigned_parts(&parts, &values))).map(Self::from).map_err(index_error)
     }
     /// Whether this array holds `query`, a native array or a `str`. A one-character string is an atom. A longer one is one item where the major cells are items, as a list of strings holds them, and otherwise a character vector, which matches a row of characters.
     fn contains(&self, py: Python<'_>, query: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -402,10 +399,7 @@ impl PyArray {
             },
             Err(_) => query.extract::<PyRef<'_, PyArray>>()?.stored(py)?.clone(),
         };
-        py.detach(move || {
-            let _turn = Session::current();
-            value.contains(&query)
-        }).map_err(|e| match &e.kind {
+        py.detach(move || Session::current().guarded(|| value.contains(&query))).map_err(|e| match &e.kind {
             basedpl::ErrorKind::Array(e) if e.kind == rustymath::error::Kind::Rank => PyTypeError::new_err(e.message.to_string()),
             _ => PyValueError::new_err(e.to_string()),
         })

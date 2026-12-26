@@ -24,6 +24,8 @@ pub enum ErrorKind {
     Unsupported,
     Interrupt,
     Timeout,
+    /// A Rust panic: a bug in BPL or rustymath. It ends the evaluation (`Session::guarded`), so no guard sees one.
+    Internal,
     /// A batched run's stop, which holds the id of the level that owns the run and whether a later run of the same operand would stop again (`Stop`). Only that level catches it.
     Stop(Stop),
     /// An error of a kind that rustymath's functions on arrays share: Length, Rank, Index, Limit, Domain or Overflow.
@@ -49,6 +51,7 @@ impl ErrorKind {
             Self::Unsupported => "UNSUPPORTED",
             Self::Interrupt => "INTERRUPT",
             Self::Timeout => "TIMEOUT",
+            Self::Internal => "INTERNAL",
             Self::Stop { .. } => "STOP",
             Self::Array(e) => match e.kind {
                 Kind::Domain => "DOMAIN", Kind::Length => "LENGTH", Kind::Limit | Kind::Overflow => "LIMIT", Kind::Rank => "RANK", Kind::Index => "INDEX",
@@ -111,6 +114,11 @@ impl Error {
         Self(Box::new(ErrorData { kind, message, span: None, calls: Vec::new() }))
     }
     pub(crate) fn domain(message: impl Into<String>) -> Self { Self::new(Kind::Domain, message) }
+    /// The INTERNAL error for a panic with payload `panic`.
+    pub(crate) fn internal(panic: &(dyn std::any::Any + Send)) -> Self {
+        let text = panic.downcast_ref::<&str>().copied().or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("unknown panic");
+        Self::new(ErrorKind::Internal, format!("{text} (a bug in BPL, not in your code)"))
+    }
     /// An IO error about `what`, such as a file's path, a URL or standard input.
     pub(crate) fn io(what: &str, e: impl fmt::Display) -> Self { Self::new(ErrorKind::Io, format!("{what}: {e}")) }
     /// This error, placed at `span` if it has no span yet.

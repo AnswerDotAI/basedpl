@@ -1114,6 +1114,11 @@ M←"xx" "yy":₁ (0 2ρ0)
 ⍝ =>
 [["xx" "yy"] ("xx" "yy":2 0ρ0) (0ρ0) ("xx" "yy":₁ (0 2ρ0)) (0 2ρ0)]
 
+⍝ transpose-empty — Structural reads of an array with no items keep their shapes, long axes included
+[ρ⍉0 17ρ0;ρ3↕₀17 0ρ0]
+⍝ =>
+[17 0;15 3 0]ₓ
+
 ⍝ axis-numeric-frames — Number-theory and radix results retain their argument frames
 V←"aa" "bb":1 2
 [⍭V ⊤V 2⊥⊤V ("days" "hours":0 24)⊤("aa" "bb":25 50)]

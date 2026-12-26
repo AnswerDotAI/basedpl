@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from collections import Counter, defaultdict, namedtuple
 from functools import partial
-from itertools import accumulate, pairwise
+from itertools import accumulate, pairwise, product
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated
@@ -20,7 +20,7 @@ from fastcore.tools import replace_spans
 from ._core import _captured_literal, _reference_file, _reference_accounting, _retry_pauses, _budget, _budget_lines, _budget_columns as _BUDGETS
 from .reference import Corpus, source_title
 from . import BplError, _value
-from .worker import LIMIT, Limit, Worker, environment, resolved, _commented, _installed
+from .worker import LIMIT, Limit, Worker, env_vars, environment, resolved, _commented, _installed
 from .syntax import linear, parse as parse_bpl
 
 SEPARATOR = '⍝ =>'
@@ -278,13 +278,18 @@ class Costs(list):
     def __repr__(self): return '\n'.join(f'{ps:>10,.0f} ps {_or_dash(copies, ".2f"):>9} copies  {_commented(code)}' for code, ps, copies in self)
 
 class ByBuild(list):
-    "Each build's rows, as `time_cases` or `instructions` gives them for one build, in the order of `builds`, where `None` is the installed `bpl`. The display shows each case's value on each build, in `unit`, and its change from the first build to the last, then the case and its linear form (`syntax.linear`). `compare_costs(*rows)` compares two builds' `Costs`."
-    def __init__(self, rows=(), builds=(), unit=''):
+    "Each build's rows, as `time_cases` or `instructions` gives them for one build, in the order of `builds`, where `None` is the installed `bpl`. The display shows each case's value on each build, in `unit`, and its change from the first build to the last, then the case and its linear form (`syntax.linear`). `compare_costs(*rows)` compares two builds' `Costs`. With several `envs`, each build has one list of rows for each of those settings, in order."
+    def __init__(self, rows=(), builds=(), unit='', envs=(None,)):
         super().__init__(rows)
-        self.builds, self.unit = builds, unit
+        self.builds, self.unit, self.envs = builds, unit, envs
     def __repr__(self):
-        head = ''.join(f'{Path(b).name if b else "installed":>13}' for b in self.builds) + f' {"change":>7}'
-        w = 13 - len(self.unit)
+        names = [Path(b).name if b else 'installed' for b in self.builds]
+        if len(self.envs) > 1:
+            settings = [','.join(f'{k}={v}' for k,v in (e or {}).items()) or 'default' for e in self.envs]
+            names = [' '.join(p) for p in product(names, settings)] if len(names) > 1 else settings
+        w = max(13, 1 + max(map(len, names), default=0))
+        head = ''.join(f'{name:>{w}}' for name in names) + f' {"change":>7}'
+        w -= len(self.unit)
         return '\n'.join([head, *(''.join(f'{r[1]:>{w},.0f}{self.unit}' for r in rs) + f' {rs[-1][1]/rs[0][1]-1:>+7.1%}  {_commented(rs[0][0])}' for rs in zip(*self))])
 
 def speed_setup(section):
@@ -324,31 +329,34 @@ def time_cases(
     section:str=None, # A speed file's section, as `file:section` such as `models.bpl:static`: the file's setup in place of `setup`, and the section's preferences after `prefs`, as the speed test runs them
     threads=1, # Threads that each case's rustymath calls split across, for a scaling check; 0: rustymath's default
     build:Annotated[str, {'nargs':'+'}]=None, # The build to time, resolved once (`worker.resolved`): a path to a `bpl`, or None or `installed` for the installed build; or a list of builds to compare
-    rounds=2, # The fresh workers that each build gets, taking turns with any other builds' in alternating order
-    timeout:float=LIMIT, # Seconds of work that the call gets across its builds and rounds, or a `Limit` to share (`worker.Limit`), counted from when each worker holds the timing lock; None: no limit
+    rounds=2, # The fresh workers that each build and setting gets, taking turns with any others' in alternating order
+    timeout:float=LIMIT, # Seconds of work that the call gets across its builds, settings and rounds, or a `Limit` to share (`worker.Limit`), counted from when each worker holds the timing lock; None: no limit
     cold:bool=False, # First forced read in a fresh worker per case; end setup with the input to force it before timing; copies are not reported
+    env:Annotated[dict, {'type': env_vars, 'metavar': 'NAME=VALUE,...', 'nargs': '+'}]=None, # Other variables to set, such as `{'BASEDPL_MIN_ITEMS': '1'}`, or a list of such settings to compare, where None sets none
     **kwargs
 ):
-    "Time fully read calculations, taking the fastest of five warm runs per worker or the first run with `cold=True`, then the fastest over `rounds`. Several builds alternate order each round and return `ByBuild`."
+    "Time fully read calculations, taking the fastest of five warm runs per worker or the first run with `cold=True`, then the fastest over `rounds`. Several builds or settings of `env` alternate order each round and return `ByBuild`, with each build timed under each setting."
     setup, prefs = _section_setup(section, setup, prefs)
     setup = _reference_file((_SPEED/'arrays.bpl').read_text())['setup'] if setup is None else setup
     cases = listify(cases)
     limit = Limit.of(timeout)
     groups = [[code] for code in cases] if cold else [cases]
     field = 'cold_seconds' if cold else 'seconds'
-    def timed(build):
+    def timed(build, env):
         rows = Costs()
         for codes in groups:
-            r = _timing_request(build, limit, kwargs, timing=dict(setup=setup, prefs=prefs, cases=codes, threads=threads))
+            r = _timing_request(build, limit, kwargs | dict(env=env), timing=dict(setup=setup, prefs=prefs, cases=codes, threads=threads))
             if cold and any(field not in c for c in r['costs']): raise ValueError(f'Build {build} does not support cold timing (missing cold_seconds)')
             rows.extend((c['code'], c[field]*1e12/r['n'], None if cold else c['copies']) for c in r['costs'])
         return rows
     builds, paths = _builds(build)
-    runs = [[] for _ in builds]
+    envs = ([env] if isinstance(env, dict) else env) or [None]
+    columns = list(product(paths, envs))
+    runs = [[] for _ in columns]
     for r in range(rounds):
-        for i in (range(len(builds)) if r % 2 == 0 else reversed(range(len(builds)))): runs[i].append(timed(paths[i]))
+        for i in (range(len(columns)) if r % 2 == 0 else reversed(range(len(columns)))): runs[i].append(timed(*columns[i]))
     fastest = [Costs(min(rows, key=lambda row: row[1]) for rows in zip(*each)) for each in runs]
-    return fastest[0] if len(builds) == 1 else ByBuild(fastest, builds, ' ps')
+    return fastest[0] if len(columns) == 1 else ByBuild(fastest, builds, ' ps', envs)
 
 class Scaling(list):
     "Each case's time per item in picoseconds on one thread and on `threads` threads, its speedup, and the least speedup it must reach, as `(code, one, many, speedup, least)` rows. A case whose speedup is below its least is marked `slow`."

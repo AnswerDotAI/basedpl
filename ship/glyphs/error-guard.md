@@ -7,7 +7,7 @@
 {"DOMAIN"::0 ◇ ÷ω}'a'     ⍝ 0
 ```
 
-BPL raises the kinds SYNTAX, DOMAIN, LENGTH, LIMIT, RANK, INDEX, VALUE, IO, INTERRUPT, TIMEOUT and UNSUPPORTED. A program can raise a new kind with [`•signal`][1], and a guard catches it by name.
+BPL raises the kinds SYNTAX, DOMAIN, LENGTH, LIMIT, RANK, INDEX, VALUE, IO, INTERRUPT, TIMEOUT and UNSUPPORTED. A program can raise a new kind with [`•signal`][1], and a guard catches it by name. INTERNAL reports a bug in BPL itself. It ends the evaluation, and no guard catches it.
 
 In the handler, `$e` is the caught error: a record with `kind`, `message`, and the `source`, `line` and `column` where the error happened.
 
