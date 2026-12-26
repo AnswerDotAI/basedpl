@@ -13,7 +13,7 @@ Complex ceiling is `-⌊-Y`, using [complex floor's](downstile.md) Gaussian-inte
 ⌈3r2              ⍝ 2ᵣ
 ```
 
-`X⌈Y` takes the real maximum, and for characters the one with the higher code point. A character is greater than any number, as [`⍋`](delta-stile.md) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by `⌈`, or a write by `⌈←` to one position more than once, gives NaN or the greatest of the items that aren't NaN, `¯∞` where there are none, and never another number. Empty reduction identity: `¯∞`.
+`X⌈Y` takes the real maximum, and for characters the one with the higher code point. A character is greater than any number, as [`⍋`](delta-stile.md) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by `⌈`, or a write by `⌈←` to one position more than once, gives NaN or the greatest of the items that aren't NaN, `¯∞` where there are none, and never another number. Characters reduce and scan to characters. Empty reduction identity: `¯∞`, the type's least number for integers under static kinds, or U+0000 for characters.
 
 ```bpl
 3⌈1 5             ⍝ 3 5

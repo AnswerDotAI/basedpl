@@ -34,7 +34,7 @@ join_cells←64ρ⊂¿(n÷64)ρ0
 ⍝⍝: 2	2.2	3.5	instructions macos 5.293 linux 2.207	allocated macos 24.056 linux 24.056
 
 +/ ⌽sv × sv
-⍝⍝: 2	2.5	4.1	instructions macos 9.201 linux 4.299	allocated macos 1.205 linux 1.204
+⍝⍝: 2	2.4	4.1	instructions macos 9.201 linux 4.299	allocated macos 1.205 linux 1.204
 
 ⍝ A reversed read moves only under a call that reads one array. `sv×sv+0.5` reads two, so it runs forward first, and `2×` then reads its result backwards.
 ⍝ Expected: 2 copies: two passes, forward then reversed.
@@ -69,7 +69,7 @@ sm,sm
 ⍝ Expected: 1 copy: n float reads and writes.
 ⍝⍝⍝ route bulk catenate
 ,/join_cells
-⍝⍝: 2	2	2	instructions linux 4.236	allocated linux 8.549
+⍝⍝: 2	1.2	2	instructions linux 4.236	allocated linux 8.549
 
 ⍝ A join of 8-bit integers to floats converts the integers in one pass first, then joins as `sm,sm` does. `ism` holds exact positions, which take a byte each.
 ⍝ Expected: 2.6 copies: a pass that converts `ism`'s bytes into floats, about 0.6 copies with 1-byte reads and 8-byte writes, then the join's 2 copies, as for `sm,sm`.
@@ -92,18 +92,18 @@ ism,sm
 ⍝ A write of two columns goes through the same loop. It overwrites `w_4` in place.
 ⍝ Expected: 1 copy: each 64-byte line of `w_4` holds two rows, and the write replaces half of each row, so it reads and writes every line of `w_4` once.
 [:;0 1]⌷w_4 ←p_2
-⍝⍝: 2	2	2.7	instructions macos 4.224 linux 3.898	allocated macos 0.099 linux 0.099
+⍝⍝: 2	1.5	2.7	instructions macos 4.224 linux 3.898	allocated macos 0.099 linux 0.099
 
 ⍝ Booleans written into floats would leave the array mixed, as a literal of the same items would, so the case converts them first, as the style page says. `1×bp_2` computes the floats, and the write copies them into two columns.
 ⍝ Expected: 1.5 copies. Computing `1×bp_2` reads 1 byte and writes 8 bytes for each of half the items, about 0.5. Each 64-byte cache line of `w_4` holds two rows whose first two items the write replaces, so the write reads and writes every line of `w_4` once, about 1 copy.
 ⍝ In wasm it measured 1.64 to 2.12 in seven CI runs from 22 October 2026.
 [:;0 1]⌷w_4 ←1×bp_2
-⍝⍝: 3	2.8	4.6	instructions macos 6.878 linux 5.102	allocated macos 4.615 linux 4.615
+⍝⍝: 3	2.5	4.6	instructions macos 6.878 linux 5.102	allocated macos 4.615 linux 4.615
 
 ⍝ A write of two columns of 32-bit floats into 64-bit floats converts each item as the same loop writes it, and the array stays 64-bit floats.
 ⍝ Expected: 1 copy. Each 64-byte cache line of `w_4` holds two rows whose first two items the write replaces, so the write reads and writes every line of `w_4` once. Reading 4 bytes of `f_2` for each of half the items adds little beside that.
 [:;0 1]⌷w_4 ←f_2
-⍝⍝: 2	2.1	2.8	instructions macos 4.905 linux 4.554	allocated macos 0.599 linux 0.599
+⍝⍝: 2	1.5	2.8	instructions macos 4.905 linux 4.554	allocated macos 0.599 linux 0.599
 
 ⍝ A fold by a reduction reads a pending copy through its map. A copy that reads a contiguous block of its source with its axes in another order, such as a transpose, a reversal, or 2 by 2 windows that don't overlap, folds that block in its own order, at the cost of folding the source. Totals that come out in another order stay a pending copy, which the next fold reads the same way.
 ⍝ Expected: 0.5 copies each: reads 8 bytes an item and writes nothing.
@@ -146,7 +146,7 @@ ism,sm
 ⍝ CI measured 5.15 to 5.36 on Linux and 4.23 to 4.41 in wasm in most runs from 56 to 62.
 ⍝⍝⍝ held macos 3.85: open.md lists wide and 2-D window folds among the speed audit's outliers; busy hosts reach the Linux and wasm costs
 +/50↕sv
-⍝⍝: 2	8.9	13	instructions macos 16.08 linux 10.785	allocated macos 16.174 linux 16.173
+⍝⍝: 2	8.5	13	instructions macos 16.08 linux 10.785	allocated macos 16.174 linux 16.173
 
 ⍝ CI measured 4.93 to 5.4 on Linux and 7.41 to 7.7 in wasm in most runs from 56 to 62.
 ⍝⍝⍝ held macos 5.29: open.md lists wide and 2-D window folds among the speed audit's outliers; busy hosts reach the Linux and wasm costs
@@ -174,11 +174,11 @@ ism,sm
 ⍝ CI measured 1.84 to 1.96 on Linux and 2.05 to 2.3 in wasm in most runs from 56 to 62.
 ⍝⍝⍝ route trace
 {+/sv×⌽ω}∂ sv
-⍝⍝: 4	5.5	5.2	instructions macos 4.102 linux 2.528	allocated macos 16.082 linux 16.081
+⍝⍝: 4	2.1	5.2	instructions macos 4.102 linux 2.528	allocated macos 16.082 linux 16.081
 
 ⍝ CI measured 13.2 to 15.8 on Linux and 12.3 to 13.9 in wasm in most runs from 56 to 62.
 {+/, 3↕sv × 3↕ω}∂ sv
-⍝⍝: 12	33	32	instructions macos 26.782 linux 25.266	allocated macos 88.132 linux 88.131
+⍝⍝: 12	2.9	32	instructions macos 26.782 linux 25.266	allocated macos 88.132 linux 88.131
 
 ⍝ `{+/,+/50↕ω}∂ sv` checks that a linear function's gradient becomes a constant. Its gradient depends on neither `ω` nor any other array, so its trace holds it as one constant, `v0 ← held [1 2 … 50 50 …]`, and each call returns it, at about 0.004 copies on every platform. Its budgets are the 0.5 floor. A trace that computed the gradient on every call would cost several copies and fail them.
 {+/,+/50↕ω}∂ sv
@@ -189,7 +189,7 @@ ism,sm
 ⍝⍝⍝ gap forced "{+/(+/50↕ω)²}∂": the transpose's sliding sum should read the padded cotangent in place, as a fold of padded windows does. The sum waits and runs when `∂`'s code reads it, so this call computes the padded cotangent
 ⍝⍝⍝ route trace
 {+/(+/50↕ω)²}∂ sv
-⍝⍝: 11	55	84	instructions macos 40.249 linux 25.159	allocated macos 64.931 linux 64.929
+⍝⍝: 11	25	84	instructions macos 40.249 linux 25.159	allocated macos 64.931 linux 64.929
 
 ⍝ Summing inner-axis windows transposes as another sliding sum, not one scatter per window item. Its work stays linear as the width grows.
 ⍝⍝⍝ route trace
@@ -206,7 +206,7 @@ ism,sm
 ⍝ CI measured 70 to 74 on Linux in runs 56 and 59-61.
 ⍝⍝⍝ route mapped product
 [conv_rows 144]ρ3 3↕cimg +.× ck
-⍝⍝: 38	86	130	instructions macos 56.079 linux 200.807	allocated macos 47.586 linux 56.234
+⍝⍝: 38	84	130	instructions macos 56.079 linux 200.807	allocated macos 47.586 linux 56.234
 
 ⍝ 3.25 copies, for 9 multiply-adds per window (2.25), one read and one write. On macOS, 5.5 copies, because NEON's two lanes of f64 take twice the multiply-adds' time (4.5). `([1044484 9]ρ3 3↕sq)+.×kq` measured 7.49 on macOS on 22 October 2026, until rustymath's `by_columns` kept a strip of 8 results in registers while all nine columns add into it. On 27 October 2026 rustymath widened the strip to 32 results (`COLUMN_STRIP`), which took it from 6.11 to 5.23 in alternating runs. Strips of 8 for the 30 results that strips of 32 leave in each 1,022-wide row, with each result written rather than added to the zeroed output, brought it to 4.35 to 4.49 on 28 October 2026. On 22 October 2026 CI measured 5.36 on Linux and 5.85 in wasm. In runs 56 to 62 it measured 3.38 to 3.63 on Linux, and 4.98 in run 62, whose host was busy, because its data passes the runner's 1 MB L2.
 ⍝ In runs 56 to 62 CI measured 8.61 to 9.69 in wasm, where it measured 5.85 on 22 October 2026. Its expected cost there is 5.5, as on macOS, since wasm's SIMD also has two lanes of f64.
@@ -221,7 +221,7 @@ ism,sm
 
 ⍝ On 30 October 2026 it cost 48.9 on macOS and 125 with rustymath's own kernels, against 27 and 106 for its product from a stored matrix, while its program built the 144 MiB windows matrix of the padded cotangent whole. CI measured 190 on Linux in run 61. Before run 61, whose speed test first asked for huge pages through the memory guard, it measured 443 to 470 there. In wasm it measured 204 to 276 in runs 56 to 62. Later on 30 October 2026, with the program's copy of those windows left pending and read through their map, it cost about 41.3 on macOS (6,173 to 5,218 ps an item). On 1 November 2026 the backward product's cotangent, a broadcast of 1, sums `ck`'s rows once and repeats the result instead of making a [64516 144] product (plan, gs13_'s entry): 7,246 → 5,914 ps an item.
 {+/, [conv_rows 144]ρ3 3↕ω +.× ck}∂ cimg
-⍝⍝: 54	190	210	instructions macos 112.876 linux 460.047	allocated macos 58.248 linux 154.379
+⍝⍝: 54	120	210	instructions macos 112.876 linux 460.047	allocated macos 58.248 linux 154.379
 
 ⍝ A transpose of a million floats is a pending copy. A product reads it where it lies, as a transposed matrix. A fused call reads it in blocks of whole rows, as many as a cache line holds items.
 ⍝ Expected: `⍉sq +.× vq` 0.5 copies: reads the matrix once; `2×⍉sq` 1.25 copies: one read and one write per item, through a blocked transpose.
@@ -237,7 +237,7 @@ ism,sm
 ⍝ `[1 2 0]⍉cimg` moves `cimg`'s contiguous axis first, and its last two axes merge into one axis of 65,536 items a stride of 16 apart. A block stage would read each block as one strided run, so it gathers the whole copy once through the tiled transpose first (`Mapping::tiles_whole`).
 ⍝ Expected: 2.25 copies: the transpose into the gathered copy, 1.25 as for `2×⍉sq`, then one fused pass over it. On 27 October 2026 it measured 3.4 to 3.6 on macOS, against 7.5 without the gathered copy, and later that day 3.6 to 4.2, with readings up to 5.2 while a video call ran. Nearly all its cost is the same transpose as `2×⍉sq`'s, which CI measured at 4.18 on Linux and 2.76 in wasm, against 2.2 on macOS. Scaling 3.6 by those ratios gives estimates of about 6.9 on Linux and 4.5 in wasm.
 2×[1 2 0]⍉cimg
-⍝⍝: 4.5	7.9	6.8	instructions macos 5.702 linux 5.087	allocated macos 16.254 linux 16.253
+⍝⍝: 4.5	7.5	6.8	instructions macos 5.702 linux 5.087	allocated macos 16.254 linux 16.253
 
 ⍝ `⍉⁻` splits and merges axes as einops does, and the result stays a view. `split` cuts 8 images of 224×224×3, 1,204,224 items, into 196 patches of 16×16×3, which reorders them. `rows` cuts each image's rows into 14 runs of 16 without reordering.
 ⍝ Expected: `+/,2×split⁝images` 0.9 copies: one fused pass over 1.15 times `n`, which reads each item once and writes nothing, about 0.6, and a block buffer that gathers the patches' runs of 48 items, about 0.3, at the 0.25 copies for each `n` items of `2×⌽sv+1`'s buffer; `+/,2×rows⁝images` 0.6 copies: the same pass, reading `images` in place. Wasm, twice the native cost, as `+/v`'s fold.
@@ -252,7 +252,7 @@ ism,sm
 ⍝ Expected: 1.25 copies: one fused pass with a comparison, a negation and a blend.
 ⍝ CI measured 2.97 to 3.87 on Linux and 3.51 to 3.83 in wasm in most runs from 56 to 62.
 (0.5<)⍚[⊢ -] sv
-⍝⍝: 2.5	4	5.2	instructions macos 14.133 linux 8.237	allocated macos 18.442 linux 18.439
+⍝⍝: 2.5	2.5	5.2	instructions macos 14.133 linux 8.237	allocated macos 18.442 linux 18.439
 
 ⍝⍝ static •prefs ["kinds":"static"]
 ⍝ Matching window reads square each source item once, then produce the complete moving sum. Expected: 3 copies for a source pass and a sliding sum into the result.

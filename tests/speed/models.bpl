@@ -177,23 +177,23 @@ dx-0.5 × dx+0.5
 ⍝⍝: 48	53	94	instructions macos 26.586 linux 17.285	allocated macos 96.462 linux 96.462
 
 {dx-ω × dx+ω}∂0.5
-⍝⍝: 48	53	120	instructions macos 40.359 linux 29.646	allocated macos 38.296 linux 38.296
+⍝⍝: 48	52	120	instructions macos 40.359 linux 29.646	allocated macos 38.296 linux 38.296
 
 ⍝ Gradients of sums of an elementwise function of 65,536 items.
 ⍝ Expected: `{+/√ω}∂ dv` 3 copies: a square root and a division of each item, in one pass; `{+/|ω}∂ dw` 1.2 copies: the sign of each item times the cotangent, in one pass. Their forward folds `+/√dv` and `+/|dw` cost 2.39 and 1.61 copies on 30 October 2026.
 ⍝⍝⍝ gap stopped "a result whose type depends on values": the gradient of a sum of square roots should keep a guarded real trace
 ⍝⍝⍝ held macos 6.7: it runs without a program, as the `gap` line says
 {+/√ω}∂ dv
-⍝⍝: 6	19	17	instructions macos 38.021 linux 27.43	allocated macos 41.768 linux 41.761
+⍝⍝: 6	17	17	instructions macos 38.021 linux 27.43	allocated macos 41.768 linux 41.761
 
 {+/|ω}∂ dw
-⍝⍝: 2.4	14	27	instructions macos 10.821 linux 7.053	allocated macos 20.277 linux 20.277
+⍝⍝: 2.4	2.2	27	instructions macos 10.821 linux 7.053	allocated macos 20.277 linux 20.277
 
 ⍝ `√ₐ` gives a real result whatever the values, so its gradient keeps its trace under dynamic kinds and replays as one compiled stage with its two recorded selects. Expected: `{+/√ₐω}∂ dv` 3 copies, as `{+/√ω}∂ dv` expects: a square root and a division of each item, in one pass. `+/√ₐdv` costs what `+/√dv` costs: 3.14 and 3.04 copies on 1 November 2026.
 {+/√ₐω}∂ dv
-⍝⍝: 6	20	16	instructions macos 28.452 linux 19.041	allocated macos 31.326 linux 31.326
+⍝⍝: 6	8.1	16	instructions macos 28.452 linux 19.041	allocated macos 31.326 linux 31.326
 +/√ₐdv
-⍝⍝: 6	5.7	4.7	instructions macos 11.904 linux 7.263	allocated macos 8.461 linux 8.461
+⍝⍝: 6	5.3	4.7	instructions macos 11.904 linux 7.263	allocated macos 8.461 linux 8.461
 
 ⍝ A JVP of the MLP's loss in `[objectives]` along a fixed direction `dp`, which takes one pass through `+.×`, Rank, `7○` and `+/`.
 ⍝ Expected: 122 copies on macOS, 216 on Linux and 428 in wasm: the primal and one tangent pass of the same size.
@@ -247,7 +247,7 @@ kx kmeansi∂ kc
 ⍝ On 27 October 2026 it measured 112 to 122 on macOS. CI measured 180 to 188 on Linux in most runs from 56 to 62, and 227 to 234 in wasm.
 ⍝⍝⍝ allows forced "+.×⍤2": a matrix product reads its arguments whole
 cx closs∂ ck
-⍝⍝: 140	300	380	instructions macos 303.36 linux 351.103	allocated macos 224.399 linux 264.819
+⍝⍝: 140	220	380	instructions macos 303.36 linux 351.103	allocated macos 224.399 linux 264.819
 
 ⍝⍝ static •prefs ["kinds":"static" "int":32 "float":32]
 ⍝ Expected at 32 bits: the decoder block 78 copies on macOS, 177 on Linux and 342 in wasm, and its gradient 233, 530 and 1025, half their 64-bit costs. On 27 October 2026 the index form measured 104 and 367 on macOS, against 68 and 190 for the tacit form it replaced. Since a cotangent's sum along adjacent axes runs as one fold, which a product takes (`eval::folded_along`), the gradient measures 187 to 188, and the decoder block measures 102 to 105. The decoder block now measures 101 on macOS. CI measured it at 247 to 284 on Linux, and 341 to 361 in wasm in most runs from 56 to 62.

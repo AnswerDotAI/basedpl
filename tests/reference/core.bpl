@@ -12,6 +12,12 @@
 ⍝ bitwise-big — Complement preserves arbitrary integer precision
 ~ᵇ1208925819614629174706176ᵣ   ⍝ ¯1208925819614629174706177ᵣ
 
+⍝ character-folds — Folds and scans of characters by `⌈` or `⌊` give characters at every length. Empty lanes give U+0000 and U+10FFFF, which leave every character unchanged
+m←2 3ρ"cabfde" ◇ k←1000ρ"hello world"
+[(⌈/¨"" "a" "bab")≡(↑⌈/""),"ab" ; (•ucs ⌈/"")≡0 ; (•ucs ⌊/2 0ρ"a")≡2ρ1114111 ; (⌈/m)≡"cf" ; (⌊⌿m)≡"cab" ; (⌈\"abca")≡"abcc" ; (2⌈/"ab")≡↑"b" ; (⌈/2↕"abca")≡"bcc" ; (⌈/k⌈"m")≡↑"w" ; (1 1 2 ⌈/ᵘ⌸ "abc")≡"bc" ; ("abc"⌈.⌊"bca")≡↑"b"]
+⍝ =>
+11ρ$t
+
 ⍝ bitwise-map — A bitwise call keeps native batching of mapped arguments, including monadic `~ᵇ`
 [6{α∧ᵇω}¨3 5; ~ᵇ¨0 5 ¯1; ×ᵇ/[12 10 14]ₓ]   ⍝ [[2 4]ₓ; [¯1 ¯6 0]ₓ; 8ₓ]
 
@@ -11197,6 +11203,13 @@ h←16•float 30 30ρ0.01×ι900
 
 ⍝ sized-inner-ordinary — Ordinary array items keep inner products ordinary
 v←[3 3]ₓ₈ ◇ r←[200 200]ₓ₁+.∧vₓ ◇ [(•storage r).kind;r]   ⍝ ["integer";1200ₓ]
+
+⍝ boolean-product-counts — A sum over any function of Booleans counts, as `+/` of the function's results does. `p` and `q` hold the rows and columns that each item of the product pairs
+b←[1 0 1◇1 1 0◇0 0 0]=1 ◇ c←[1 1◇0 1◇1 0]=1
+p←b.[3 2ρ0 0 1 1 2 2;∞] ◇ q←(⍉c).[3 2ρ0 1;∞]
+(b+.∧c)≡[2 1◇1 2◇0 0]ₓ   ⍝ $t
+[(b+.∧c)≡+/p∧q ; (b+.∨c)≡+/p∨q ; (b+.⊼c)≡+/p⊼q ; (b+.⊽c)≡+/p⊽q ; (b+.=c)≡+/p=q ; (b+.≠c)≡+/p≠q ; (b+.<c)≡+/p<q ; (b+.≤c)≡+/p≤q ; (b+.>c)≡+/p>q ; (b+.≥c)≡+/p≥q ; (b+.⌊c)≡+/p⌊q ; (b+.⌈c)≡+/p⌈q ; (b+.×c)≡+/p×q]   ⍝ 13ρ$t
+x←b.[0;∞] ◇ y←c.[∞;0] ◇ [(x+.∧y)≡+/x∧y ; (x+.⌊y)≡+/x⌊y ; (x+.∨y)≡+/x∨y]   ⍝ 3ρ$t
 
 ⍝ sized-each — Direct, Each and Rank-zero calls use the same strong array items
 a←255ₓ₁ ◇ b←[1 256]ₓ ◇ [(a+b)≡a+¨b;(a+b)≡a(+⍤0)b;(•storage a+↑b).kind;a+b]   ⍝ [$t;$t;"integer";[256 511]ₓ]

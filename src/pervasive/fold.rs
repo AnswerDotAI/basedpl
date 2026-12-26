@@ -41,20 +41,19 @@ pub(crate) fn fold(p: Primitive, right: &Value, axis: usize, seed: Option<&Value
     map(&plan::pervasive_on(p, Some(&result), seed, numeric, Some(&agreement)), Some(&result), seed, &agreement)
 }
 
-/// The fold by `p` of each group of the vector `right` that `groups` gives, by `p`'s reduction (`Reduce::run_groups`) at the kind the fold computes in. Each group's fold combines its items in their order, or in four interleaved parts among few groups (`Grouping::fold`), where the reduction may combine them in another order. `None` for a function with no reduction, for storage it doesn't fold, and where a checked total doesn't fit.
+/// The fold by `p` of each group of the vector `right` that `groups` gives, by `p`'s reduction (`Kernel::fold_groups`) at the kind the fold computes in. `None` for a function with no reduction, for storage it doesn't fold, and where a checked total doesn't fit.
 pub(crate) fn fold_groups(p: Primitive, right: &Value, groups: &Numbered) -> Option<Value> {
     let plan = plan::fold(p, FoldKind::REDUCE, None, Kind::value(right), Numeric::current());
     let numeric = plan.numeric;
     copied_halves(&[Some(right)], plan.halve, |v| {
         let right = v[0]?;
-        let view = right.view()?;
-        let dtype = view.dtype();
-        let reduce = kernel_at(p, None, dtype, 2, numeric)?.fold()?;
+        let (dtype, count) = (right.view()?.dtype(), groups.firsts.len());
+        let kernel = kernel_at(p, None, dtype, 2, numeric)?;
         let mut out = Buffer::with_capacity(dtype, 0);
-        with_ints!(groups.numbers.view(), |numbers| {
-            reduce.run_groups(variant(dtype, numeric), &rustymath::search::ClassNumbers { count: groups.firsts.len(), numbers }, view, &mut out)
-        }).ok()?;
-        Some(wrapped(Value::from_buffer_at(vec![groups.firsts.len()], out, numeric.fixed).ok()?, || right.dtype(), numeric))
+        with_reads([(right, &Mapping::Linear(1), right.len())], Missing::Default, |reads, _| {
+            kernel.fold_groups(reads[0], groups.numbers.view(), count, numeric.settings_for(kernel.variant().dtype), &mut out)
+        })??.ok()?;
+        Some(wrapped(Value::from_buffer_at(vec![count], out, numeric.fixed).ok()?, || right.dtype(), numeric))
     })
 }
 

@@ -2,7 +2,7 @@
 
 Monadic operator. Hanzi: `总` (`總`)
 
-`f/Y` inserts `f` between the items along the last axis, then evaluates that expression as usual, from the right. `-/1 2 3` is `1-2-3`, which is 2. An empty axis reduces to `f`'s identity.
+`f/Y` inserts `f` between the items along the last axis, then evaluates that expression as usual, from the right. `-/1 2 3` is `1-2-3`, which is 2. An empty axis reduces to `f`'s identity. Under [static kinds](../numbers.md#static-kinds), an empty axis gives the type that a longer one does, so `⌈/` of no 16-bit integers is `¯32768ₓ₂`.
 
 ```bpl
 +/1 2 3            ⍝ 6
@@ -21,7 +21,7 @@ A dfn that reduces several cells, such as the rows of a matrix, runs on every ce
 +/,$t              ⍝ 1ₓ
 ```
 
-`S f/ Y` starts from seed `S` on the right. With `Y` holding `[a b c]`, it is `a f b f c f S`. Empty reductions return the seed. Each cell uses the whole seed. The seed can share a run with the reduction, as in `10-/1 2 3`. With a space, `10 -/1 2 3` is the strand `10 2`.
+`S f/ Y` starts from seed `S` on the right. With `Y` holding `[a b c]`, it is `a f b f c f S`. Empty reductions return the seed, under static kinds at the type of a longer reduction unless that is Boolean. Each cell uses the whole seed. The seed can share a run with the reduction, as in `10-/1 2 3`. With a space, `10 -/1 2 3` is the strand `10 2`.
 
 ```bpl
 10-/1 2 3          ⍝ ¯8

@@ -17,7 +17,7 @@ Complex floor uses APL's Gaussian-integer rule.
 ⌊1.5j0.5          ⍝ 1j1
 ```
 
-`X⌊Y` takes the real minimum, and for characters the one with the lower code point. A number is less than any character, as [`⍋`](delta-stile.md) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by `⌊`, or an assignment by `⌊←` to one position more than once, gives NaN or the least of the items that aren't NaN, `∞` where there are none, and never another number. Empty reduction identity: `∞`.
+`X⌊Y` takes the real minimum, and for characters the one with the lower code point. A number is less than any character, as [`⍋`](delta-stile.md) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by `⌊`, or an assignment by `⌊←` to one position more than once, gives NaN or the least of the items that aren't NaN, `∞` where there are none, and never another number. Characters reduce and scan to characters. Empty reduction identity: `∞`, the type's greatest number for integers under static kinds, or U+10FFFF for characters.
 
 ```bpl
 3⌊1 5             ⍝ 1 3

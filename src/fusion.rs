@@ -175,11 +175,11 @@ fn resolved(program: Program) -> Program {
     if composed { resolved(program) } else { program }
 }
 
-/// A read through `map`, for a result of `frame`, of `pending`, moved under its program where only that read holds it: the program over the positions that `map` reaches, as a new pending array read in order. The program must be a pervasive call's, and the map must repeat no item, read none twice and reach no fill position. A map that copies most blocks moves only under a call that reads one array, because each array that the call reads would then gather through it, where the call's result gathers once. `None` otherwise, leaving `pending` as it was.
+/// A read through `map`, for a result of `frame`, of `pending`, moved under its program where only that read holds it: the program over the positions that `map` reaches, as a new pending array read in order. The program must be a pervasive call's. The map must reach no fill position, and no more positions than `pending` holds items, so that the call computes no more items than `pending` would. A map that copies most blocks moves only under a call that reads one array, because each array that the call reads would then gather through it, where the call's result gathers once. `None` otherwise, leaving `pending` as it was.
 fn moved(pending: &Arc<Pending>, map: &Mapping, frame: &[usize]) -> Option<(Value, Mapping)> {
     let shape = pending.layout.shape();
-    let Mapping::Steps { base: 0, steps: outer } = map else { return None };
-    if map.fills() || Arc::strong_count(pending) != 1 || !pending.runs() || outer.iter().any(Steps::spreads) || Steps::rereads(outer, shape) { return None; }
+    let Mapping::Steps { base: 0, .. } = map else { return None };
+    if map.fills() || Arc::strong_count(pending) != 1 || !pending.runs() || count(frame) > pending.len() { return None; }
     let mut work = pending.work();
     let program = work.as_ref()?;
     let arrays = program.nodes.iter().filter(|n| matches!(n.origin, Origin::Held(_)) && !n.desc.atom).count();
@@ -464,7 +464,7 @@ fn copy_through(source: &Value, plan: &rustymath::agreement::ReadPlan, layout: &
     Some(match input.route() {
         ReadRoute::Input(0) => copy_value(source, layout.clone(), map, fill, defer),
         ReadRoute::Map(inner) => {
-            let Mapping::Steps { steps, .. } = &inner.map else { return None };
+            let Mapping::Steps { steps, .. } = &*inner.map else { return None };
             if let Some((0, identity)) = plan.positional(layout.shape()) && identity.in_order(source.len(), layout.shape()) {
                 return Some(copy_value(source, layout.clone(), &identity, fill, defer));
             }

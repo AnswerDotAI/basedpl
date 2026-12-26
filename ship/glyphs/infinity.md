@@ -11,7 +11,7 @@ Literal. Keys: `Alt-8`. Hanzi: `永`
 ⌈/⍬                ⍝ ¯∞
 ```
 
-`¯∞` < every finite real < `∞`. Each infinity equals itself. `⌊/` and `⌈/` of an empty array are infinite, even for exact arrays. Under dynamic kinds, the functions that [Infinities and NaN](../numbers.md#infinities-and-nan) lists raise `DOMAIN` where they have no result, as `∞∨2` does. The following undefined results give NaN. Results at infinities and NaNs can differ by execution route, as [Accuracy](../numbers.md#accuracy) describes:
+`¯∞` < every finite real < `∞`. Each infinity equals itself. `⌊/` and `⌈/` of an empty array of numbers are infinite, even for exact arrays. Under [static kinds](../numbers.md#static-kinds), an empty array of integers gives the greatest or least number of its type instead. Under dynamic kinds, the functions that [Infinities and NaN](../numbers.md#infinities-and-nan) lists raise `DOMAIN` where they have no result, as `∞∨2` does. The following undefined results give NaN. Results at infinities and NaNs can differ by execution route, as [Accuracy](../numbers.md#accuracy) describes:
 
 ```bpl
 ∞-∞                ⍝ $n
