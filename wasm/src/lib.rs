@@ -1,4 +1,4 @@
-//! The browser's interface to BPL. A `Session` runs code and passes each output to a JavaScript function as the program produces it, gives the value of code as a JavaScript value, and binds JavaScript values and functions as BPL names. `nbs/playground/worker.js` loads the module and runs it in a Web Worker.
+//! The browser's interface to BPL. A `Session` runs code and passes each output to a JavaScript function as the program produces it, gives the value of code as a JavaScript value, and binds JavaScript values and functions as BPL names. `ship/playground/worker.js` loads the module and runs it in a Web Worker.
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use basedpl::{EvalOptions, MimeData, Output, OutputSink, js, protocol};
 use js_sys::{Function, Object, Reflect, Uint8Array};

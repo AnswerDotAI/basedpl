@@ -1,6 +1,6 @@
 # Windows keyboard
 
-BasedPL-us is a native US keyboard layout for 64-bit apps on x64 and ARM64 Windows. Normal US typing stays unchanged. Right Alt (AltGr) replaces Option in the [BPL keyboard map](../../nbs/keyboard.qmd). Use Shift+AltGr for the shifted layer. No helper runs in the background.
+BasedPL-us is a native US keyboard layout for 64-bit apps on x64 and ARM64 Windows. Normal US typing stays unchanged. Right Alt (AltGr) replaces Option in the [BPL keyboard map](../../ship/keyboard.md). Use Shift+AltGr for the shifted layer. No helper runs in the background.
 
 ## Install
 

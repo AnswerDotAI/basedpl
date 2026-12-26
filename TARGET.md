@@ -1,6 +1,6 @@
 # Target: the finished core
 
-> Historical design from the one-graph experiment, retained for rationale and comparison rather than current requirements. [Computational foundations](nbs/foundations.qmd) describes the implemented eager/Program engine.
+> Historical design from the one-graph experiment, retained for rationale and comparison rather than current requirements. [Computational foundations](ship/foundations.md) describes the implemented eager/Program engine.
 
 Measure for every step, diff and review in the one-graph release. Existing code supplies behavior and reusable algorithms, not a requirement to retain its architecture. Reuse sound algorithms in their single intended homes. This file owns the current design; `archive/one-graph-2026-10-31.md` keeps reasons, evidence and history.
 

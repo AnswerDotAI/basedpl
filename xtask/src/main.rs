@@ -1,4 +1,4 @@
-//! `cargo wasm` builds the interpreter and writes the npm package `basedpl` into `wasm/pkg/`. It includes the canonical `python/basedpl/browser/` modules and font under `browser/`, TextMate grammars and canvas support. It copies the same assets into `nbs/playground/` for local docs. It builds with the incremental `release` profile by default; `--profile dist` uses the O3/ThinLTO distribution and x86-budget profile.
+//! `cargo wasm` builds the interpreter and writes the npm package `basedpl` into `wasm/pkg/`. It includes the canonical `python/basedpl/browser/` modules and font under `browser/`, TextMate grammars and canvas support. It copies the same assets into `ship/playground/` for local docs. It builds with the incremental `release` profile by default; `--profile dist` uses the O3/ThinLTO distribution and x86-budget profile.
 //!
 //! `cargo wasm --strip` also drops the module's name section, which holds every function's name. CI publishes that module to npm.
 //!
