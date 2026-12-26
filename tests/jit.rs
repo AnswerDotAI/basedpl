@@ -349,9 +349,11 @@ fn compiled_stages_match_interpreted(more: usize) {
     let options = || basedpl::EvalOptions { echo: false, ..Default::default() };
     let n = 16 * settings::Sizes::DEFAULT.block + more;
     for (prefs, cases) in [("", &dynamic), (r#"•prefs ["kinds":"static"]"#, &fixed)] {
+        // Held for the whole loop, because the settings are the process's and other tests change them.
+        let turn = basedpl::Session::new();
         settings::reset();
         // Static kinds make ordinary integers at the `int` width, so the arrays are made under the kinds that read them.
-        basedpl::Session::new().eval_with(prefs, options());
+        turn.eval_with(prefs, options());
         let data = arrays(n);
         for code in cases {
             // Compare the actual compiled route with the same graph executed natively.

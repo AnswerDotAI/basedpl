@@ -10,9 +10,10 @@ use serde_json::{Value as JsonValue, json};
 #[derive(Default)]
 pub struct Named { pub routes: Vec<String>, pub allowed: Vec<(String, String)>, pub gaps: Vec<(String, String)> }
 
-fn single_threaded_defaults() {
-    basedpl::settings::reset();
+fn single_threaded_defaults() -> Turn {
+    let turn = crate::defaults();
     rustymath::parallel::set_threads(1);
+    turn
 }
 /// The fixture size that a setup's `full size small` pairs take: full for timings, small for route checks under `Sizes::SMALL`, and for counts the power of two nearest the pairs' geometric mean. Counts give each item's instructions and bytes, which don't need full-size data.
 #[derive(Clone, Copy, PartialEq)]
@@ -27,7 +28,7 @@ fn sized_setup(setup: &str, size: Size) -> String {
 pub fn session(prefs: &str, setup: &str) -> Result<Turn, Evaluation> { configured(prefs, &sized_setup(setup, Size::Full)) }
 
 fn configured(prefs: &str, setup: &str) -> Result<Turn, Evaluation> {
-    single_threaded_defaults();
+    let _turn = single_threaded_defaults();
     let session = Session::new();
     let result = session.eval(&format!("{DEFAULT_PREFS}\n•prefs [\"seed\":0]\n{prefs}\n{setup}"));
     if result.error.is_some() { Err(result) } else { Ok(session) }
@@ -361,10 +362,10 @@ pub fn small_route<'a>(file: &'a File, case: &'a JsonValue, interrupt: &Interrup
     Ok(Capture { file: file.name.clone(), label: label(file, case), ..capture })
 }
 
-/// Times the cases in `files` and gives the lines of those still over their native budgets. An ordinary run times under a shared hold on one thread (`rustymath_timing::Hold::on_one_thread`), then retimes each case over its budget once under the exclusive hold where no build holds the lock (`try_exclusive`), and gives those still over it. Where builds hold the lock, it prints each case over its budget, marked `unconfirmed`, and gives none. A run that `calibrate`s holds the lock exclusively, prints the copy lines and every cost with its footprint, and retimes each case over its budget after each pause in `RETRY_PAUSES`. Every run prints each case's pending route obligations, then each case still over its budget, marked `over`, and last each case whose gap's hold has outlived the gap, as `rustymath_timing::Budget::stale` decides from its first cost, marked `stale`.
+/// Times the cases in `files` and gives the lines of those still over their native budgets. An ordinary run times under a shared hold on one thread (`rustymath_timing::Hold::on_one_thread`), then releases it. A run that `calibrate`s holds the lock exclusively throughout, and prints the copy lines and every cost with its footprint. Either retimes its cases over budget together after each pause in `RETRY_PAUSES` (`retried`) and gives those over every time. An ordinary run takes the exclusive hold for each retiming alone, never while it pauses. Where a build or test holds the lock then (`try_exclusive`), it prints each case left, marked `unconfirmed`, and gives none. Every run prints each case's pending route obligations, then each case still over its budget, marked `over`, and last each case whose gap's hold has outlived the gap, as `rustymath_timing::Budget::stale` decides from its first cost, marked `stale`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn measured(files: &[File], only: Option<Selection<'_>>, calibrate: bool, mut print: impl FnMut(&str)) -> Result<Vec<String>, String> {
-    use rustymath_timing::{Hold, exclusive, retried, shared, try_exclusive, warm};
+    use rustymath_timing::{Hold, exclusive, retried, shared, try_exclusive};
     let line = |c: &Case| c.line(NATIVE_COLUMN);
     let over = |c: &Case| c.budget(NATIVE_COLUMN).is_some_and(|b| b.over(c.cost));
     let interrupt = InterruptHandle::default();
@@ -388,27 +389,20 @@ pub fn measured(files: &[File], only: Option<Selection<'_>>, calibrate: bool, mu
     }
     let stale: Vec<String> = first.iter().filter(|c| c.budget(NATIVE_COLUMN).is_some_and(|b| b.stale(c.cost))).map(line).collect();
     first.retain(over);
-    let over_budget = if calibrate {
-        let mut failed = Ok(());
-        let over_budget = retried(first, |cases, pause| {
+    let _hold = calibrate.then_some(hold);
+    let mut failed = Ok(());
+    let over_budget = retried(first, |cases, pause| {
+        let mut again = || -> Result<Vec<Case>, String> {
+            let quiet = if calibrate { None } else { try_exclusive().map_err(|e| e.to_string())? };
+            if !calibrate && quiet.is_none() { for c in &cases { print(&format!("{}: unconfirmed", line(c))); } return Ok(Vec::new()); }
             for c in &cases { print(&format!("{}: over, timed again after {pause} s", line(c))); }
-            match retime(&cases) {
-                Ok(retimed) => { for c in &retimed { print(&line(c)); } retimed.into_iter().filter(over).collect() } Err(e) => { failed = Err(e); Vec::new() }
-            }
-        });
-        failed?;
-        over_budget
-    } else {
-        drop(hold);
-        if first.is_empty() { first }
-        else if let Some(_hold) = try_exclusive().map_err(|e| e.to_string())? {
-            warm();
-            for c in &first { print(&format!("{}: over, timed again", line(c))); }
-            let retimed = retime(&first)?;
+            let retimed = retime(&cases)?;
             for c in &retimed { print(&line(c)); }
-            retimed.into_iter().filter(over).collect()
-        } else { for c in &first { print(&format!("{}: unconfirmed", line(c))); } Vec::new() }
-    };
+            Ok(retimed.into_iter().filter(over).collect())
+        };
+        again().unwrap_or_else(|e| { failed = Err(e); Vec::new() })
+    });
+    failed?;
     let over: Vec<String> = over_budget.iter().map(line).collect();
     for l in &over { print(&format!("{l}: over")); }
     for l in &stale { print(&format!("{l}: stale")); }
