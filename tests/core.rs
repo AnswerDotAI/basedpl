@@ -37,6 +37,21 @@ fn explicit_output_without_echo() {
     equiv_in(&s, "x", "7");
 }
 
+/// A panic inside nested calls gives an INTERNAL error that no guard catches, and leaves the session's names, frames and settings as an error would.
+#[test]
+fn panics_become_errors() {
+    let s = Session::new();
+    s.eval("x←1 ◇ y←2 ◇ f←{y←3 ◇ {∞::0 ◇ ⎕←ω}ω}");
+    let output = Arc::new(|_: &basedpl::Output| panic!("broken sink"));
+    for code in ["f 5", "f¨5 6", "{f ω}⍤0 0#5", "f¨0#5"] {
+        let r = s.eval_with(code, EvalOptions { output: Some(output.clone()), ..EvalOptions::default() });
+        let error = r.error.expect("the sink panics");
+        assert!(error.kind.name() == "INTERNAL" && error.message.starts_with("broken sink"), "{code}: {error}");
+        equiv_in(&s, "z←7 ◇ x y z", "1 2 7");
+        assert!(s.eval("ω").error.is_some_and(|e| e.kind.name() == "VALUE"), "{code}: the call's frame is still current");
+    }
+}
+
 #[test]
 fn calls_with_array_arguments() {
     let s = Session::new();

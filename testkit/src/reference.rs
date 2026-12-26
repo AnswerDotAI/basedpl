@@ -176,9 +176,7 @@ fn outcome(case: &JsonValue, setup: &str, timeout: Option<std::time::Duration>, 
     }
     if let Some(error) = &result.error {
         let (kind, message) = (error.kind.to_string(), error.message.clone());
-        if matches!(error.kind, basedpl::ErrorKind::Timeout | basedpl::ErrorKind::Interrupt) {
-            return Err(json!({"status": kind.to_lowercase(), "message":message}));
-        }
+        if stops(&error.kind) { return Err(json!({"status": error.kind.name().to_lowercase(), "message":message})); }
         if error_kind != Some(kind.as_str()) {
             return Err(json!({"status":"error", "kind":kind, "message":message, "actual":basedpl::protocol::response(result)}));
         }
@@ -235,9 +233,7 @@ fn twice(case: &JsonValue, setup: &str, run: Run, timeout: Option<std::time::Dur
     let numeric = Numeric::current();
     let Ok([first, second]) = <[basedpl::Evaluation; 2]>::try_from(calls) else { return Ok(Outcome { value: None, numeric, expected: None }) };
     for error in [&first.error, &second.error].into_iter().flatten() {
-        if matches!(error.kind, basedpl::ErrorKind::Timeout | basedpl::ErrorKind::Interrupt) {
-            return Err(json!({"status":error.kind.to_string().to_lowercase(), "message":error.message}));
-        }
+        if stops(&error.kind) { return Err(json!({"status":error.kind.name().to_lowercase(), "message":error.message})); }
     }
     let error = |e: &basedpl::Evaluation| e.error.as_ref().map(|e| (e.kind.to_string(), e.message.clone()));
     let written = |e: &basedpl::Evaluation| e.output.iter().map(basedpl::Output::written).collect::<String>();
@@ -725,7 +721,7 @@ fn case_result(case: &JsonValue, setup: &str, routes: bool, interrupt: &Interrup
     let (mut outcomes, mut modes, mut failure, mut compiled, mut read) = (Vec::<(Run, Outcome)>::new(), Vec::new(), None::<JsonValue>, false, None::<bool>);
     for run in runs(case) {
         let entry = |status: &str, message: JsonValue| json!({"mode":run.words, "status":status, "message":message});
-        let stopped = failure.as_ref().is_some_and(|f| matches!(f["status"].as_str(), Some("panic" | "timeout" | "interrupt")));
+        let stopped = failure.as_ref().is_some_and(|f| matches!(f["status"].as_str(), Some("panic" | "internal" | "timeout" | "interrupt")));
         modes.push(if let Some(reason) = skip { entry("skipped", reason.clone()) }
         else if stopped { entry("unchecked", JsonValue::Null) }
         else if !run.batch && read == Some(false) {
@@ -759,6 +755,9 @@ fn case_result(case: &JsonValue, setup: &str, routes: bool, interrupt: &Interrup
     result["modes"] = json!(modes);
     result
 }
+
+/// Whether an error of `kind` ends a case, whatever error it expects: a stop, or a panic inside the evaluation.
+fn stops(kind: &basedpl::ErrorKind) -> bool { matches!(kind, basedpl::ErrorKind::Timeout | basedpl::ErrorKind::Interrupt | basedpl::ErrorKind::Internal) }
 
 /// A panic in `check` as the failure of a `"panic"` status.
 fn unwound<T>(check: impl FnOnce() -> Result<T, JsonValue>) -> Result<T, JsonValue> {

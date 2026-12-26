@@ -733,6 +733,9 @@ fn staged(pending: &Pending, p: Primitive, kind: FoldKind, axis: usize, items: &
     over_copy && last > rustymath::reduce::DIRECT && crate::program::blocks::short_window(p, kind, shape[axis], items.dtype(), result, pending.numeric)
 }
 
+/// Why a pending array has neither its items nor the work that computes them: an error puts the work back, but a panic (`Session::guarded`) loses it.
+const LOST: &str = "an earlier internal error lost this array's items";
+
 impl Pending {
     /// A pending array whose `work` computes items of `dtype`, laid out as `layout`.
     fn new(work: Program, layout: Layout, dtype: DType, prototype: Value, size: usize, kept: Vec<(usize, usize)>) -> Self {
@@ -771,8 +774,7 @@ impl Pending {
     fn compute(&self) -> Result<(), Error> {
         let mut work = self.work();
         if self.result.get().is_some() { return Ok(()); }
-        let Some(taken) = work.take() else { return Ok(()) };
-        let program = resolved(taken);
+        let program = resolved(work.take().expect(LOST));
         let value = match copy_source(&program) {
             Some((source, map)) => {
                 let (base, tables) = map.to_walk(self.layout.shape());
@@ -790,7 +792,7 @@ impl Pending {
     pub(crate) fn into_storage(mut self) -> Storage { self.storage(); std::mem::take(&mut self.result).into_inner().expect("the items are computed above") }
     /// What computes the items, under its lock, or `None` once something has taken it.
     fn work(&self) -> MutexGuard<'_, Option<Program>> { self.work.lock().unwrap_or_else(PoisonError::into_inner) }
-    fn take(&self) -> Program { self.work().take().expect("a pending array computes its items once") }
+    fn take(&self) -> Program { self.work().take().expect(LOST) }
     fn put(&self, work: Program) { *self.work() = Some(work); }
     fn len(&self) -> usize { self.layout.count() }
     /// Whether a program can compute this array's items as a step: items of a type that a block stage holds (`blocks::readable`).

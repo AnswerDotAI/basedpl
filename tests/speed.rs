@@ -86,7 +86,7 @@ mod units {
     use std::path::PathBuf;
 
     /// The bitcode, in MB, that optimization reads for this binary's build of a crate on x86-64 Linux: its largest codegen unit, and the whole crate where one edit regenerates many units. An edit that touches the largest unit optimizes all of it again, so its size sets how long most rebuilds take (DEV.md, "What limits a rebuild").
-    const UNITS: [(&str, f64, Option<f64>); 3] = [("basedpl", 11.6, None), ("rustymath_core", 13.1, None), ("rustymath_kernels", 9.9, Some(78.2))];
+    const UNITS: [(&str, f64, Option<f64>); 3] = [("basedpl", 11.3, None), ("rustymath_core", 9.4, None), ("rustymath_kernels", 9.9, Some(78.2))];
 
     /// The incremental session of `krate` that this binary links, or `None` where no build kept one. Panics where builds did and none is this binary's. `target` caches a build of each crate for each set of features and flags, in a directory named by the crate's id in base 36. Symbols name the same id, less 2, in base 62.
     fn session(krate: &str, symbols: &str) -> Option<PathBuf> {
@@ -104,6 +104,22 @@ mod units {
         let (_, build) = build.unwrap_or_else(|| panic!("no incremental build of {krate} matches this binary: it was built without incremental compilation, or rustc now names crates differently and `session` needs updating"));
         entries(build).into_iter().filter(|path| path.is_dir() && !path.to_str().unwrap().ends_with("-working"))
             .max_by_key(|path| path.metadata().unwrap().modified().unwrap())
+    }
+
+    /// The source function that `name`, a function's demangled symbol, compiles code for, without type arguments: the function that holds the last closure in it, or `name`'s own. A `collect` in a generic function compiles several `Vec` functions for each type that the function runs on, and their names share only its closure.
+    fn source(name: &str) -> String {
+        let path = name.rfind("::{closure").map_or(name, |end| &name[..end]);
+        let mut depth = 0;
+        let start = path.char_indices().rev().find(|&(_, c)| {
+            match c { '>' => depth += 1, '<' => depth -= 1, _ => {} }
+            depth < 0 || depth == 0 && " ,&(".contains(c)
+        });
+        depth = 0;
+        let plain: String = path[start.map_or(0, |(i, _)| i + 1)..].trim_start_matches('<').chars().filter(|&c| {
+            match c { '<' => depth += 1, '>' => depth = 0.max(depth - 1), _ => {} }
+            depth == 0 && c != '>'
+        }).collect();
+        plain.trim_end_matches("::").to_string()
     }
 
     #[test]
@@ -126,11 +142,17 @@ mod units {
             };
             let over: Vec<_> = over("largest codegen unit", *size, largest).into_iter().chain(total.and_then(|t| over("total", whole, t))).collect();
             if over.is_empty() { continue; }
-            let names = std::process::Command::new("nm").args(["-CS", "--size-sort", "-r"]).arg(unit.with_extension("").with_extension("o")).output().unwrap();
-            grown.push(format!(
-                "{}. The largest functions in that unit:\n{}", over.join("; "),
-                String::from_utf8_lossy(&names.stdout).lines().filter(|l| l.contains(" T ") || l.contains(" t ")).take(10).collect::<Vec<_>>().join("\n")
-            ));
+            let names = std::process::Command::new("nm").args(["-CS"]).arg(unit.with_extension("").with_extension("o")).output().unwrap();
+            let mut sources = std::collections::HashMap::<_, (u64, usize)>::new();
+            for line in String::from_utf8_lossy(&names.stdout).lines() {
+                let [_, size, "t" | "T", name] = line.splitn(4, ' ').collect::<Vec<_>>()[..] else { continue };
+                let (bytes, copies) = sources.entry(source(name)).or_default();
+                (*bytes, *copies) = (*bytes + u64::from_str_radix(size, 16).unwrap(), *copies + 1);
+            }
+            let mut sources: Vec<_> = sources.into_iter().collect();
+            sources.sort_by_key(|&(_, (bytes, _))| std::cmp::Reverse(bytes));
+            let lines: Vec<_> = sources.iter().take(20).map(|(name, (bytes, copies))| format!("{bytes:>8} bytes in {copies:>4} functions: {name}")).collect();
+            grown.push(format!("{}. The source functions with the most code in that unit:\n{}", over.join("; "), lines.join("\n")));
         }
         assert!(grown.is_empty(), "rebuilds have grown slower: {}", grown.join("\n\n"));
     }

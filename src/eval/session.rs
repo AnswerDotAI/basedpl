@@ -80,8 +80,7 @@ impl Session {
     /// The implicit MIME display of `value`, without publishing it. Rendering is interruptible; a renderer's side output is discarded.
     pub fn render(&self, value: &Value, interrupt: crate::InterruptHandle) -> Result<crate::MimeBundle, Error> {
         let _running = self.execution.begin(crate::EvalOptions { interrupt, echo: false, output: Some(Arc::new(|_| {})), ..crate::EvalOptions::default() });
-        value.forced()?;
-        self.render_value(value, &Span::whole(Source::new("<display>", "")))
+        self.guarded(|| { value.forced()?; self.render_value(value, &Span::whole(Source::new("<display>", ""))) })
     }
     /// The display settings, with floats of the default width shown without a marker.
     pub fn display_settings(&self) -> crate::display::Settings {
@@ -276,10 +275,41 @@ impl Session {
     pub fn eval_apart(&self, code: &str, options: crate::EvalOptions) -> Evaluation {
         self.evaluation(options, |s| s.bindings.at_top_level(Some(s.bindings.new_module()), || s.evaluate_source(Source::new("<input>", code))))
     }
+    /// The result of `run`, which uses this session, or an INTERNAL error where it panics. Running code puts most of the session's state back only when it returns, so after a panic this puts it back where `run` started. A variable that the panicking code was changing in place can be lost, and so can a pending array that it was computing. The destructuring names each field, so a field added later is a compile error here until its recovery is settled too.
+    pub fn guarded<T>(&self, run: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        // `execution` and the levels, with `transforming`, have guards that restore them as a panic unwinds. The others left out are caches, counts and settings, which stay valid.
+        let Session {
+            prefacing,
+            bindings,
+            loading,
+            depth,
+            prototype,
+            capture,
+            drawn,
+            execution: _,
+            levels: _,
+            transforming: _,
+            stacks: _,
+            fusion_reports: _,
+            generator: _,
+            args: _,
+            tacit: _,
+        } = self;
+        let (position, files, level) = (bindings.position(), loading.borrow().len(), depth.get());
+        let flags = [prefacing, prototype, capture].map(|flag| (flag, flag.get()));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|panic| {
+            bindings.resume(position);
+            loading.borrow_mut().truncate(files);
+            depth.set(level);
+            for (flag, value) in flags { flag.set(value) }
+            crate::distribution::settle(drawn, false);
+            Err(Error::internal(&*panic))
+        })
+    }
     /// One evaluation under `options`: `evaluate`'s result, with the output it produced.
     fn evaluation(&self, options: crate::EvalOptions, evaluate: impl FnOnce(&Self) -> Evaluation) -> Evaluation {
         let _running = self.execution.begin(options);
-        let result = evaluate(self);
+        let result = self.guarded(|| Ok(evaluate(self))).unwrap_or_else(Evaluation::failed);
         self.execution.flush();
         self.stacks.take();
         Evaluation { output: self.execution.take_output(), ..result }
@@ -287,7 +317,7 @@ impl Session {
     /// `value`'s pending items computed, as a host computes them before it reads them: under the running evaluation's deadline and interrupt where one runs, and otherwise under `options`, as an evaluation would run. The force's interrupt, timeout or error comes back as an evaluation's would.
     pub fn forced(&self, value: &Value, options: crate::EvalOptions) -> Result<(), Error> {
         let _running = (!crate::cancel::running()).then(|| self.execution.begin(options));
-        value.forced()
+        self.guarded(|| value.forced())
     }
     pub fn eval_timeout(&self, code: &str, timeout: std::time::Duration) -> Evaluation {
         self.eval_with(code, crate::EvalOptions { timeout: Some(timeout), ..crate::EvalOptions::default() })
@@ -300,9 +330,11 @@ impl Session {
     /// The function that `expression` writes, late-bound, with its numbers read at the session's default width.
     pub fn late_bound(&self, expression: &str) -> Result<Function, Error> {
         let span = Span::whole(Source::new("<call>", expression));
-        let parsed = self.parse(span.source.clone()).complete()?;
-        if parsed.statements.len() != 1 { return Err(Error::new(ErrorKind::Syntax, "call requires one function expression").at(&span)); }
-        Function::new(FunctionNode::LateBound(Arc::new(parsed), span.clone()), &span)
+        self.guarded(|| {
+            let parsed = self.parse(span.source.clone()).complete()?;
+            if parsed.statements.len() != 1 { return Err(Error::new(ErrorKind::Syntax, "call requires one function expression").at(&span)); }
+            Function::new(FunctionNode::LateBound(Arc::new(parsed), span.clone()), &span)
+        })
     }
     pub fn call_function_with(&self, function: &Function, args: &[Value], options: crate::EvalOptions) -> Evaluation {
         self.evaluation(options, |s| s.call_function(function, args))

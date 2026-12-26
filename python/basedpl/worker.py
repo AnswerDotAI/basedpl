@@ -13,12 +13,15 @@ except ModuleNotFoundError: timing = lambda **kw: nullcontext() # rustymath is a
 
 INSTALLED_BPL = Path(sysconfig.get_path('scripts'))/'bpl' # The `bpl` that `cargo develop` installs
 Compiles = Annotated[str, {'choices': ['always', 'never']}] # The values that `environment`'s `compile` takes, as choices for a shell argument
+def env_vars(s): return dict(x.split('=', 1) for x in s.split(',') if x) # The variables that a shell argument sets, as `NAME=VALUE,NAME=VALUE`
+Env = Annotated[dict, {'type': env_vars, 'metavar': 'NAME=VALUE,...'}]
 def environment(
     native=False, # Run rustymath's own linear algebra in place of Accelerate, through `RUSTYMATH_NATIVE=1`, in a macOS build with rustymath's `native` feature
     compile:Compiles=None, # How block stages compile, through `BASEDPL_COMPILE` (`settings::Compiles`): `always`, every stage on its first run; `never`, none; None, by the compile policy
+    env:Env=None, # Other variables to set, such as `{'BASEDPL_MIN_ITEMS': '1'}`
 ):
     "This process's environment, with these settings, for a `bpl` process or speed test that it starts. Every tool that starts one takes them through `@delegates(environment)`."
-    return os.environ | ({'RUSTYMATH_NATIVE': '1'} if native else {}) | ({'BASEDPL_COMPILE': compile} if compile else {})
+    return os.environ | ({'RUSTYMATH_NATIVE': '1'} if native else {}) | ({'BASEDPL_COMPILE': compile} if compile else {}) | (env or {})
 
 LIMIT = 30 # Seconds of work that a check or timing call gets unless its `timeout` says otherwise; builds and waits for the timing lock don't count
 

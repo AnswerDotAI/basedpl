@@ -280,6 +280,15 @@ impl Bindings {
         result
     }
 
+    /// Where code is running: the number of frames, the current frame, and the module whose top level is running.
+    pub(super) fn position(&self) -> (usize, Option<usize>, usize) { (self.depth(), self.current.get(), self.module.get()) }
+
+    /// Puts running code back at `position`, and drops the frames pushed since.
+    pub(super) fn resume(&self, (depth, current, module): (usize, Option<usize>, usize)) {
+        self.leave(depth, current);
+        self.module.set(module);
+    }
+
     /// The number of frames, which is the index of the next frame that a call or scope pushes.
     #[inline]
     pub(super) fn depth(&self) -> usize { self.stack.borrow().frames.len() }
