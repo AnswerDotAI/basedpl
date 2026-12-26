@@ -9,4 +9,4 @@ step←{[[0]]⌷ω ←0 ◇ ω}
 ⍝ Expected: 4.6 copies, what `{1+(step ω-0.5)} v` costs on macOS: two passes for `-` and `+`, and `step`'s call, which writes its item in place.
 ⍝⍝⍝ allows forced "←": an indexed write computes its pending target whole before it writes
 {1+step ω-0.5} v
-⍝⍝: 9.2	35	9.4	instructions macos 15.067 linux 10.071	allocated macos 16.983 linux 16.983
+⍝⍝: 9.2	7.8	9.4	instructions macos 15.067 linux 10.071	allocated macos 16.983 linux 16.983

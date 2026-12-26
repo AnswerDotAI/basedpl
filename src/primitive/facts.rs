@@ -9,7 +9,7 @@ pub(crate) const WHOLE: Rank = Rank::MAX;
 /// A reduction's identity, the result for an empty axis.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Identity {
-    /// The identity of the primitive's formula (`pervasive::fold_identity`): a Boolean where the formula gives Booleans, a float at the weak width where it's infinite, and otherwise in the numeric domain of the prototype.
+    /// The identity of the primitive's formula (`pervasive::fold_identity`): a Boolean where the formula gives Booleans, and otherwise in the numeric domain of the prototype. An infinite identity is a float at the weak width, except that under static kinds a prototype of integers or Booleans gives the least or greatest number of its type.
     Formula,
     /// As `Formula`, except that a Boolean prototype gives `$t` or `$f`, as `∧` and `∨` give.
     Logical,

@@ -5516,7 +5516,7 @@ Complex floor uses APL's Gaussian-integer rule.
 ⌊1.5j0.5          ⍝ 1j1
 ```
 
-`X⌊Y` takes the real minimum, and for characters the one with the lower code point. A number is less than any character, as [`⍋`](/glyphs/delta-stile) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by [`⌊`](/glyphs/downstile), or an assignment by `⌊←` to one position more than once, gives NaN or the least of the items that aren't NaN, [`∞`](/glyphs/infinity) where there are none, and never another number. Empty reduction identity: [`∞`](/glyphs/infinity).
+`X⌊Y` takes the real minimum, and for characters the one with the lower code point. A number is less than any character, as [`⍋`](/glyphs/delta-stile) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by [`⌊`](/glyphs/downstile), or an assignment by `⌊←` to one position more than once, gives NaN or the least of the items that aren't NaN, [`∞`](/glyphs/infinity) where there are none, and never another number. Characters reduce and scan to characters. Empty reduction identity: [`∞`](/glyphs/infinity), the type's greatest number for integers under static kinds, or U\+10FFFF for characters.
 
 ```bpl
 3⌊1 5             ⍝ 1 3
@@ -5926,7 +5926,7 @@ Literal. Keys: `Alt-8`. Hanzi: `永`
 ⌈/⍬                ⍝ ¯∞
 ```
 
-`¯∞` \< every finite real \< [`∞`](/glyphs/infinity). Each infinity equals itself. `⌊/` and `⌈/` of an empty array are infinite, even for exact arrays. Under dynamic kinds, the functions that [Infinities and NaN](/numbers#infinities-and-nan) lists raise `DOMAIN` where they have no result, as `∞∨2` does. The following undefined results give NaN. Results at infinities and NaNs can differ by execution route, as [Accuracy](/numbers#accuracy) describes:
+`¯∞` \< every finite real \< [`∞`](/glyphs/infinity). Each infinity equals itself. `⌊/` and `⌈/` of an empty array of numbers are infinite, even for exact arrays. Under [static kinds](/numbers#static-kinds), an empty array of integers gives the greatest or least number of its type instead. Under dynamic kinds, the functions that [Infinities and NaN](/numbers#infinities-and-nan) lists raise `DOMAIN` where they have no result, as `∞∨2` does. The following undefined results give NaN. Results at infinities and NaNs can differ by execution route, as [Accuracy](/numbers#accuracy) describes:
 
 ```bpl
 ∞-∞                ⍝ $n
@@ -7593,7 +7593,7 @@ Page { name: r#"glyphs/slash"#, title: r#"/ — Reduce"#, aliases: &[], text: r#
 
 Monadic operator. Hanzi: `总` (`總`)
 
-`f/Y` inserts `f` between the items along the last axis, then evaluates that expression as usual, from the right. `-/1 2 3` is `1-2-3`, which is 2. An empty axis reduces to `f`'s identity.
+`f/Y` inserts `f` between the items along the last axis, then evaluates that expression as usual, from the right. `-/1 2 3` is `1-2-3`, which is 2. An empty axis reduces to `f`'s identity. Under [static kinds](/numbers#static-kinds), an empty axis gives the type that a longer one does, so `⌈/` of no 16-bit integers is `¯32768ₓ₂`.
 
 ```bpl
 +/1 2 3            ⍝ 6
@@ -7612,7 +7612,7 @@ A dfn that reduces several cells, such as the rows of a matrix, runs on every ce
 +/,$t              ⍝ 1ₓ
 ```
 
-`S f/ Y` starts from seed `S` on the right. With `Y` holding `[a b c]`, it is `a f b f c f S`. Empty reductions return the seed. Each cell uses the whole seed. The seed can share a run with the reduction, as in `10-/1 2 3`. With a space, `10 -/1 2 3` is the strand `10 2`.
+`S f/ Y` starts from seed `S` on the right. With `Y` holding `[a b c]`, it is `a f b f c f S`. Empty reductions return the seed, under static kinds at the type of a longer reduction unless that is Boolean. Each cell uses the whole seed. The seed can share a run with the reduction, as in `10-/1 2 3`. With a space, `10 -/1 2 3` is the strand `10 2`.
 
 ```bpl
 10-/1 2 3          ⍝ ¯8
@@ -8502,7 +8502,7 @@ Complex ceiling is `-⌊-Y`, using [complex floor's](/glyphs/downstile) Gaussian
 ⌈3r2              ⍝ 2ᵣ
 ```
 
-`X⌈Y` takes the real maximum, and for characters the one with the higher code point. A character is greater than any number, as [`⍋`](/glyphs/delta-stile) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by [`⌈`](/glyphs/upstile), or a write by `⌈←` to one position more than once, gives NaN or the greatest of the items that aren't NaN, `¯∞` where there are none, and never another number. Empty reduction identity: `¯∞`.
+`X⌈Y` takes the real maximum, and for characters the one with the higher code point. A character is greater than any number, as [`⍋`](/glyphs/delta-stile) orders them. Pervasive. Beside NaN it gives NaN or the other argument. Which one can vary by platform. A reduction, scan, window or inner product by [`⌈`](/glyphs/upstile), or a write by `⌈←` to one position more than once, gives NaN or the greatest of the items that aren't NaN, `¯∞` where there are none, and never another number. Characters reduce and scan to characters. Empty reduction identity: `¯∞`, the type's least number for integers under static kinds, or U\+0000 for characters.
 
 ```bpl
 3⌈1 5             ⍝ 3 5
@@ -14584,7 +14584,7 @@ The second reply is:
 
 `id` is optional. A reply includes its request's `id`, or `null` if the request has no `id`. Give an `id` to any request you might interrupt: `{"interrupt":2}` cancels request 2 and gets no reply. Wait for an evaluation to finish before starting another.
 
-Build each request with a JSON encoder, such as Python's `json.dumps` or JavaScript's `JSON.stringify`, so that newlines in the source are escaped, and end it with a newline. Stdout contains only replies. Close stdin to end the session.
+Build each request with a JSON encoder, such as Python's [`json.dumps`](https://docs.python.org/3/library/json.html#json.dumps) or JavaScript's `JSON.stringify`, so that newlines in the source are escaped, and end it with a newline. Stdout contains only replies. Close stdin to end the session.
 
 Malformed JSON, an invalid field or an invalid encoded array gives an error of kind `REQUEST` in that request's `result`, without ending the session.
 
@@ -14996,7 +14996,7 @@ t
 ["qty":["item":2]ρ["tea":2 "cake":5]ₓ₈ "price":["item":2]ρ["tea":3.5 "cake":4.25]]
 ```
 
-`.py` and `.np` copy the data. Foreign buffer exporters, including a `memoryview` or an `array.array`, supply shape and numeric items but no labels. Conversions between Rustymath and BasedPL arrays also preserve `.keys` and `.names` in either direction, without going through NumPy. Rustymath cannot represent BPL's nested, mixed or arbitrary exact values; convert those explicitly before passing them.
+`.py` and `.np` copy the data. Foreign buffer exporters, including a `memoryview` or an [`array.array`](https://docs.python.org/3/library/array.html#array.array), supply shape and numeric items but no labels. Conversions between Rustymath and BasedPL arrays also preserve `.keys` and `.names` in either direction, without going through NumPy. Rustymath cannot represent BPL's nested, mixed or arbitrary exact values; convert those explicitly before passing them.
 
 `np.asarray(a, copy=False)` gives a read-only view when the storage already has the requested export dtype. If converting the dtype requires a copy, `np.asarray(a, copy=False)` raises an error. Under dynamic kinds, ordinary integer storage narrower than 64 bits needs widening to `int64` for export. A [pending](/terms#term-pending) window, reversal or drop is exported as strides over its source's items, and its own items are never built. A pending reversal is exported with a negative stride.
 

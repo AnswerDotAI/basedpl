@@ -703,3 +703,28 @@ e←•explain "f∂x"
 [e.value ; e.programs.event ; ≢e.stopped.reason]
 ⍝ =>
 [1 1 1 1 0 ; ["replayed"] ; 0ₓ]
+
+⍝ character-folds — A fold of characters by `⌈` or `⌊` gives a character under static kinds too, along an axis and under Key
+[(⌈/"abcd")≡↑"d" ; (1 2 1 2 ⌈/ᵘ⌸ "abcd")≡"cd" ; (1 2 1 2 ⌊/ᵘ⌸ "abcd")≡"ab"]   ⍝ 3ρ$t
+
+⍝ boolean-product-counts — A sum over any function of Booleans counts under static kinds too, as `+/` of the function's results does. `p` and `q` hold the rows and columns that each item of the product pairs
+b←[1 0 1◇1 1 0◇0 0 0]=1 ◇ c←[1 1◇0 1◇1 0]=1
+p←b.[3 2ρ0 0 1 1 2 2;∞] ◇ q←(⍉c).[3 2ρ0 1;∞]
+(b+.∧c)≡[2 1◇1 2◇0 0]ₓ   ⍝ $t
+[(b+.∧c)≡+/p∧q ; (b+.∨c)≡+/p∨q ; (b+.⊼c)≡+/p⊼q ; (b+.⊽c)≡+/p⊽q ; (b+.=c)≡+/p=q ; (b+.≠c)≡+/p≠q ; (b+.<c)≡+/p<q ; (b+.≤c)≡+/p≤q ; (b+.>c)≡+/p>q ; (b+.≥c)≡+/p≥q ; (b+.⌊c)≡+/p⌊q ; (b+.⌈c)≡+/p⌈q ; (b+.×c)≡+/p×q]   ⍝ 13ρ$t
+x←b.[0;∞] ◇ y←c.[∞;0] ◇ [(x+.∧y)≡+/x∧y ; (x+.⌊y)≡+/x⌊y ; (x+.∨y)≡+/x∨y]   ⍝ 3ρ$t
+
+⍝ empty-folds-keep-kinds — Under static kinds, a fold of no items gives the kind that a longer fold does. The greatest and least of no integers are the least and greatest numbers of their type
+[(⌈/0ρ5ₓ₁)≡0ₓ₁ ; (⌊/0ρ5ₓ₂)≡32767ₓ₂ ; (⌈/0ρ5ₓ)≡¯2147483648ₓ ; (⌊/0ρ5ₓ₈)≡9223372036854775807ₓ₈ ; (⌈/0ρ$t)≡$f ; (⌊/0ρ$t)≡$t ; (⌈/0ρ5.5)≡¯∞ ; (⌈/2 0ρ5ₓ₂)≡2ρ¯32768ₓ₂]   ⍝ 8ρ$t
+
+⍝ empty-fold-beside-integers — An empty group leaves the integers beside it as they are, where a float would round 16777217
+[kind ⌈/0ρ5ₓ₂ ; kind ⌊/0ρ5ₓ ; kind ⌊/0ρ$t ; kind ⌈/0ρ5.5 ; kind ⌈/¨[(0ρ5ₓ) (,16777217ₓ)] ; kind (2 0ρ5ₓ₂)⌈.+0 2ρ5ₓ₂]
+"int16" "int32" "bool" "float32" "int32" "int16"
+
+⍝ empty-fold-results-and-seeds — A fold with no results, and a seed that no item joins, also have the kind that a longer fold gives. A seed beside a comparison keeps its own kind
+[kind +/0 2ρ$t ; kind =/0 2ρ5ₓ ; kind 5ₓ₂+/0ρ1.5 ; kind 7ₓ₂⌈/0ρ5ₓ ; kind 5ₓ₂=/0ρ5ₓ]
+"int32" "bool" "float32" "int32" "int16"
+
+⍝ empty-products-record — A product over an empty axis is a constant, which doesn't stop a derivative's recording
+e←•explain "{(+/ω)++/,(⍉0 3ρω)+.×0 3ρω}∂ 1 2 3.0"
+[e.value≡3ρ1.0 ; (≢e.stopped.reason)≡0ₓ]   ⍝ 2ρ$t

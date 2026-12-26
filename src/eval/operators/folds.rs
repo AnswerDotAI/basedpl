@@ -1,5 +1,7 @@
 //! Reduce and scan (`/` `⌿` `\` `⍀`).
 use super::*;
+use crate::plan;
+use rustymath::{buffer::DType, domain::Range};
 
 /// The identity of a fold by `p` of items like `prototype`, which fills a fold's empty lanes.
 fn identity(p: Primitive, prototype: &Value, span: &Span) -> Result<Value, Error> {
@@ -24,10 +26,23 @@ fn identity(p: Primitive, prototype: &Value, span: &Span) -> Result<Value, Error
         (Number(n), _) => number(f64::from(n)),
         (Formula | Logical, _) => {
             let n = crate::pervasive::fold_identity(p).ok_or_else(none)?;
+            let kind = plan::Kind::value(prototype);
+            if n.is_infinite() && Numeric::current().is_static() && let Some(dtype) = kind.dtype.filter(|d| d.is_integral()) {
+                // Under static kinds, the greatest or least of no integers keeps their type, as its least or greatest number: a float `¯∞` would turn every number beside it into a float.
+                let range = Range::of_dtype(dtype);
+                let n = n.clamp(range.lo, range.hi);
+                return Ok(Value::Number(match kind.fixed {
+                    _ if dtype == DType::Boolean => crate::Number::from_bool(n != 0.0), Some(width) => crate::Number::fixed(n as i64, width),
+                    None => crate::Number::from_integer(n as i64)
+                }));
+            }
             match prototype {
                 _ if crate::pervasive::booleans(p, true) => truth(n != 0.0),
                 Value::Number(value) if matches!(id, Logical) && value.as_bool().is_some() => truth(n != 0.0),
-                Value::Number(value) if n.is_finite() => Ok(Value::Number(value.like(n as i32))), _ => number(n)
+                // The greatest or least of no characters is the character that leaves every other one unchanged, so a fold's kind doesn't depend on its length.
+                Value::Character(_) if n.is_infinite() => Ok(Value::Character(rustymath::characters::of_total(n as i64))),
+                Value::Number(value) if n.is_finite() => Ok(Value::Number(value.like(n as i32))),
+                _ => number(n),
             }
         }
     }
@@ -215,7 +230,7 @@ pub(crate) fn primitive_fold(p: Primitive, kind: FoldKind, axis: Option<usize>, 
             Some(seed) if kind.scan => scan_step(p, call)(seed.clone(), item)?, Some(seed) => call(item, seed.clone())?, None => lone(item)?
         },
         FoldPlan::Whole(items) => lone(items)?,
-        FoldPlan::Done(result) => result,
+        FoldPlan::Done(result) => uncalled(p, along, seed, right, result, span)?,
         FoldPlan::Lanes { lanes, shape } if kind.scan => {
             if let Some(result) = (!active).then(|| crate::pervasive::scan(p, right, seed, &lanes)).flatten() {
                 result
@@ -249,6 +264,26 @@ pub(crate) fn primitive_fold(p: Primitive, kind: FoldKind, axis: Option<usize>, 
     };
     let result = folded(result, kind, along, right)?;
     match last { Some(s) => call(result, s.clone()), None => Ok(result) }
+}
+
+/// `result`, a fold by `p` that called `p` on nothing, at the kind that a fold of a longer axis gives, under static kinds: an array with no items, or the atom seed of empty lanes. The identity that fills other empty lanes has that kind already. A seed keeps its number, so one beside a comparison stays as it is, where the kind is Boolean.
+fn uncalled(p: Primitive, along: usize, seed: Option<&Value>, right: &Value, result: Value, span: &Span) -> Result<Value, Error> {
+    let numeric = Numeric::current();
+    if !numeric.is_static() || !p.facts(true).pervasive() || !result.is_empty() && !seed.is_some_and(Value::is_atom) { return Ok(result); }
+    let (items, seed) = (plan::Kind::value(right), seed.map(plan::Kind::value));
+    let Ok(kind) = plan::fold(p, FoldKind::REDUCE, seed, items, numeric).results(right.shape()[along], items, seed) else { return Ok(result) };
+    if kind.dtype.is_none() || kind.dtype == plan::Kind::value(&result).dtype { return Ok(result); }
+    if result.is_empty() {
+        let zero = plan::Desc { kind, atom: true, layout: Default::default(), range: Range::ANY }.zero();
+        return Value::empty(result.shape().to_vec(), zero).described("invalid empty fold");
+    }
+    match kind.dtype {
+        Some(to @ (DType::Integer(_) | DType::Float(_) | DType::Complex(_))) => {
+            let result = crate::derivative::converted(&result, to, span)?;
+            Ok(if kind.fixed.is_some() { result } else { result.ordinary() })
+        }
+        _ => Ok(result),
+    }
 }
 
 /// The value of a fold or scan of `right` along axis `along`, from `result`, its lanes' results, where every fold route ends, fused folds included. A fold of a vector gives its one item, and a fold of a unit gives `result`. Any other result takes the layout that `Layout::folded` gives.

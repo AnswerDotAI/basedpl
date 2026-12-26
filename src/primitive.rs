@@ -50,7 +50,10 @@ impl Operation {
         if let (Self::Fold(p, kind), crate::transform::Pairing::Axis(axis)) = (self, pairing) {
             return crate::eval::primitive_fold(p, kind, axis, left, right, span);
         }
-        if let Some(result) = crate::transform::call(crate::transform::Op::Operation(self, pairing), left, right, span) { return result; }
+        // A contraction of no pairs gives constants, which depend on the arguments' kinds and shapes alone. So no level takes one, as none takes a fold of empty lanes.
+        let empty = matches!((self, pairing), (Self::Product(..), crate::transform::Pairing::Axis(None)))
+            && left.is_some_and(|x| x.shape().last() == Some(&0) || right.shape().first() == Some(&0));
+        if !empty && let Some(result) = crate::transform::call(crate::transform::Op::Operation(self, pairing), left, right, span) { return result; }
         self.run(pairing, left, right, span)
     }
     /// The operation's own code: rustymath's kernels where they apply, and otherwise calls of the primitives that define it. Folds resolve their shape in `primitive_fold` before routing. Products take `eval::primitive_product` or `eval::primitive_expansion`, `Pairing::Matrices` takes each matrix or pair of matrices, and `Pairing::At` combines at its offsets.

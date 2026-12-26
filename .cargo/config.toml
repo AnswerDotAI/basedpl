@@ -8,8 +8,9 @@ MACOSX_DEPLOYMENT_TARGET = "15.0"
 RUSTC_BOOTSTRAP = "1"
 
 # x86-64 builds need a CPU with AVX2 (x86-64-v3). The kernels rely on its rounding and wider vector instructions.
+# With the microcode fix for the JCC erratum, Intel CPUs from Skylake to Cascade Lake run a loop up to 40% slower where a jump touches a 32-byte boundary, so LLVM pads such jumps. Every x86-64 build carries the padding, release wheels included.
 [target.'cfg(target_arch = "x86_64")']
-rustflags = ["-C", "target-cpu=x86-64-v3"]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "llvm-args=-x86-branches-within-32B-boundaries"]
 
 # The browser build uses wasm's 128-bit SIMD, which current browsers all support.
 # Its main stack is 4 MiB, against rustc's default of 1 MiB. An evaluation then keeps `eval::room`'s 1 MiB red zone on it and grows no 16 MiB segment.

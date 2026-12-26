@@ -482,28 +482,30 @@ impl Fold {
             (None, Some(DType::Boolean), Some(dtype @ DType::Integer(_))) => computed(dtype, self.numeric, false), _ => input
         }
     }
-    /// The description of the fold along `axis`, or along the fold's default axis, of a value that `right` describes, with an atom seed that `seed` describes, and the axis. Its kind is that of `p`'s running results (`folded`), joined with the first item's kind for a scan with no seed, and then `p`'s result beside a fold's seed. Its range bounds the running results (`range`).
+    /// The description of the fold along `axis`, or along the fold's default axis, of a value that `right` describes, with an atom seed that `seed` describes, and the axis. Its kind is that of the fold's results (`results`). Its range bounds the running results (`range`).
     pub(crate) fn desc(&self, axis: Option<usize>, seed: Option<&Desc>, right: &Desc) -> Result<(Desc, usize), &'static str> {
         let rank = right.shape().len();
         if rank == 0 { return Err("a fold of an atom or a scalar"); }
         if seed.is_some_and(|s| !s.atom) { return Err("a seed that isn't an atom"); }
         let axis = axis.unwrap_or(self.kind.default_axis(rank));
-        if right.shape()[axis] == 0 { return Err("an empty lane"); }
-        if seed.is_none() && right.shape()[axis] == 1 {
-            let layout = right.layout.folded(self.kind.scan, axis);
-            return Ok((Desc { kind: self.lone_kind(right.kind), atom: layout.shape().is_empty(), layout, ..right.clone() }, axis));
-        }
+        let lane = right.shape()[axis];
+        if lane == 0 { return Err("an empty lane"); }
+        let kind = self.results(lane, right.kind, seed.map(|s| s.kind))?;
+        let range = if seed.is_none() && lane == 1 { right.range } else { self.range(right.range, seed.map(|s| s.range), lane) };
+        let layout = right.layout.folded(self.kind.scan, axis);
+        Ok((Desc { kind, atom: layout.shape().is_empty(), layout, range }, axis))
+    }
+    /// The kind of the results of lanes of `len` items of kind `input`, beside a seed of kind `seed`: that of the item itself for one item with no seed (`lone_kind`), and otherwise that of `p`'s running results (`folded`), joined with the first item's kind for a scan with no seed, and then `p`'s result beside a fold's seed.
+    pub(crate) fn results(&self, len: usize, input: Kind, seed: Option<Kind>) -> Result<Kind, &'static str> {
+        if seed.is_none() && len == 1 { return Ok(self.lone_kind(input)); }
         let (numeric, [Some(left), Some(items)]) = (self.numeric, self.kinds) else { return Err("items that aren't numbers") };
         let running = folded(self.p, left, items, numeric)?;
         let dtype = match (self.kind.scan, seed) {
             (true, None) => numeric.kind(items.join(running, Widening::Arrays).ok_or("a scan whose kinds don't join")?),
-            (false, Some(seed)) => pervasive(self.p, Some(computed(running, numeric, false)), seed.kind, [None; 2], [Range::ANY; 2], numeric).settled()?,
+            (false, Some(seed)) => pervasive(self.p, Some(computed(running, numeric, false)), seed, [None; 2], [Range::ANY; 2], numeric).settled()?,
             _ => running,
         };
-        let dtype = self.halve.result(dtype);
-        let layout = right.layout.folded(self.kind.scan, axis);
-        Ok((Desc { kind: computed(dtype, numeric, false), atom: layout.shape().is_empty(), layout,
-                range: self.range(right.range, seed.map(|s| s.range), right.shape()[axis]) }, axis))
+        Ok(computed(self.halve.result(dtype), numeric, false))
     }
     /// The bound on running results over lanes of up to `lane` items within `items`, from `seed` (`Range::folded`). The lane count bounds the result where `p` has an associative native reduction.
     pub(crate) fn range(&self, items: Range, seed: Option<Range>, lane: usize) -> Range {

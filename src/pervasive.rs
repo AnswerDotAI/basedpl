@@ -9,7 +9,7 @@ use crate::{
 };
 use rustymath::{
     agreement::{Mapping, Missing, Read}, buffer::{Buffer, DType, FloatWidth, Floats, View, Width}, facts::{Op, Visit}, gather::Writes, operation::Kernel,
-    reduce, search::Numbered, with_floats, with_ints
+    reduce, search::Numbered, with_floats
 };
 use std::borrow::Cow;
 
@@ -365,9 +365,11 @@ impl Route {
 /// The own code of `p` paired by `Pairing::At`: `values` combined into `base` at `writes`, in place. A singleton goes to every write, as a unit. `scatter` combines compact numbers where it can, as `Widening::Items` joins items. Otherwise one call of `p` covers writes at distinct positions. Repeated positions take rounds. Each round is one call on distinct positions, reading what earlier rounds wrote. A write at a fill is dropped. `•explain` records the path as an accumulation. It records none for offsets in one ascending run, a block. An error leaves `base` unchanged.
 pub(crate) fn combine_at(p: Primitive, base: &mut Value, writes: Writes<'_>, values: &Value, span: &crate::Span) -> Result<(), crate::Error> {
     use crate::{error::Described, primitive::{Selection, Targets}};
-    let block = matches!(writes, Writes::Offsets(o) if o.windows(2).all(|w| w[1] == w[0] + 1));
     let (count, size) = (writes.len(), base.len());
-    let report = |path: &'static str| { if !block { crate::explain::accumulated(count, size, path) } };
+    let report = |path: &'static str| {
+        let block = || matches!(writes, Writes::Offsets(o) if o.windows(2).all(|w| w[1] == w[0] + 1));
+        if rustymath::events::running() && !block() { crate::explain::accumulated(count, size, path) }
+    };
     let unit = if values.is_singleton() {
         let item = values.at(0);
         Some(if item.is_atom() { item } else { item.enclose().described("invalid modified selection")? })

@@ -48,7 +48,7 @@ rosen⇄ ¯1.2 1
 ⍝⍝ steps
 ⍝ A fixed mark on a 4-item float vector, which floors each item to `i32` through `derivative::converted`, the entry point that marks on values and on functions share. Stage 3's step 6 sent value marks there, which cost about 215 instructions. The inline size test in `fusion::convert` and the inline tests of `Value::carried` and `Value::holds_values` recover about 100 of them. On 26 October 2026, single-stepping `binder::derived` under lldb counted every instruction that it and its calls retire. Outside `malloc`, the other 115 lay in four functions: 130 in `derivative::converted`, 17 in an out-of-line `product` for its size test's length, 15 in `Value::converted`'s dispatch, and 47 fewer in `binder::derived`, which no longer reads the settings itself. Of the 130, about 45 read the settings, 25 test for carriers and 12 make the size test. The inline `rustymath::layout::count` and an always-inlined `derivative::plain` then saved 19.
 v_4ₓ₄
-⍝⍝: -	-	-	instructions macos 9355.5 linux 6222.758	allocated macos 536 linux 536
+⍝⍝: -	-	-	instructions macos 9355.5 linux 7308.75	allocated macos 536 linux 536
 
 
 ⍝ A 2×2 float matrix product.

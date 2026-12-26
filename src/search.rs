@@ -101,7 +101,7 @@ pub(crate) fn classify(cells: &Cells, span: &Span) -> Result<Vec<u32>, Error> {
 /// The number of cells in each class, in order of first appearance, as the groups of `grouped` hold them, with no group built.
 pub(crate) fn class_counts(cells: &Cells, span: &Span) -> Result<Vec<usize>, Error> {
     if let Some(counts) = compact_at(cells).and_then(|(x, t)| search::view_class_counts(x, t)) { return counts.map_err(Error::from); }
-    Ok(search::numbered(&classify(cells, span)?).counts)
+    Ok(search::numbered(&classify(cells, span)?).counts())
 }
 
 /// The classes of `cells`, numbered in order of first appearance, with the positions of each. Booleans, characters and integers whose values span a table group straight from those values. Other cells group by the representatives that `classify` gives them.
