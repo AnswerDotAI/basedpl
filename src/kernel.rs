@@ -93,11 +93,11 @@ impl Input for NotebookInput {
 
 #[async_trait::async_trait]
 impl LanguageSession for BplSession {
-    fn kernel_info(&self) -> kernmini::Result<KernelInfo> {
+    async fn kernel_info(&self) -> kernmini::Result<KernelInfo> {
         Ok(KernelInfo { supported_features: vec!["eval".into()], implementation: "basedpl".into(), implementation_version: env!("CARGO_PKG_VERSION").into(),
             banner: "BasedPL — an APL-derived array language".into(),
-            language_info: json!({"name": "bpl", "version": env!("CARGO_PKG_VERSION"), "mimetype": "text/apl", "file_extension": ".bpl", "codemirror_mode": "apl"})
-        })
+            language_info: json!({"name": "bpl", "version": env!("CARGO_PKG_VERSION"), "mimetype": "text/apl", "file_extension": ".bpl", "codemirror_mode": "apl"}),
+            debugger: false })
     }
 
     async fn execute(&self, request: ExecuteRequest, context: ExecutionContext) -> kernmini::Result<ExecuteOutcome> {
