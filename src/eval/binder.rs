@@ -11,9 +11,7 @@ impl Session {
     fn sections<'a>(&self, nodes: &'a [Node]) -> Cow<'a, [Node]> {
         let dot = |n: &Node| matches!(n.kind, NodeKind::Operator(OperatorKind::Product));
         let bracket = |n: &Node| n.span.source.text.as_bytes().get(n.span.range.start) == Some(&b'[');
-        let contains = |test: &dyn Fn(&Node) -> bool| {
-            nodes.iter().any(|n| match &n.kind { NodeKind::Run(inner) => inner.iter().any(test), _ => test(n) })
-        };
+        let contains = |test: &dyn Fn(&Node) -> bool| { nodes.iter().any(|n| match &n.kind { NodeKind::Run(inner) => inner.iter().any(test), _ => test(n) }) };
         if !contains(&dot) || !contains(&bracket) { return Cow::Borrowed(nodes); }
         let flat: Vec<_> = nodes.iter().flat_map(|n| match &n.kind { NodeKind::Run(inner) => &inner[..], _ => std::slice::from_ref(n) }).cloned().collect();
         // Where the bracket is that ends the section or tail which the `.` at the start of `nodes` opens, the nodes before that `.`, and the operand that it takes from them.

@@ -1197,7 +1197,7 @@ def run_nbtest(
 ):
     "What `ship-test` prints for `nb`, tracebacks included, run in the package at `path` on `build`'s Python package."
     limit = Limit.of(timeout)
-    with limit.running(): p = bounded([sys.executable, '-c', 'from fastship.test import ship_test; ship_test()', nb], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(build))
+    with limit.running(): p = bounded([sys.executable, '-c', 'import sys; from fastship.test import ship_test; ship_test(sys.argv[1])', nb], limit.left(), cwd=Path(path).expanduser(), env=os.environ | _python_path(build))
     return Report(p.stdout + p.stderr)
 
 def regenerate(

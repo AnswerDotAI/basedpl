@@ -736,10 +736,7 @@ fn char_offsets(text: &str) -> Vec<usize> {
 
 /// `protocol::error` with character spans. The JSON worker protocol keeps byte spans.
 fn error(py: Python<'_>, e: &basedpl::Error) -> PyResult<Py<PyAny>> {
-    let span = |s: &basedpl::Span| {
-        let chars = char_offsets(&s.source.text);
-        serde_json::json!([chars[s.range.start], chars[s.range.end]])
-    };
+    let span = |s: &basedpl::Span| { let chars = char_offsets(&s.source.text); serde_json::json!([chars[s.range.start], chars[s.range.end]]) };
     let mut encoded = basedpl::protocol::error(e);
     if let Some(s) = &e.span { encoded["span"] = span(s); }
     if let Some(calls) = encoded["calls"].as_array_mut() { for (call, s) in calls.iter_mut().zip(&e.calls) { call["span"] = span(s); } }
