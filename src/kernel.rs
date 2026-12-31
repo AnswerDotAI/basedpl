@@ -105,7 +105,7 @@ impl LanguageSession for BplSession {
         let eval = context.parent()["metadata"]["eval"].as_array().cloned();
         let interrupt = InterruptHandle::default();
         let cancel = interrupt.clone();
-        context.set_interrupt_handler(Arc::new(move || { cancel.interrupt(); Ok(()) }))?;
+        context.set_interrupt_handler(move || { cancel.interrupt(); Ok(()) })?;
         self.worker.call(move |session| {
             if let Some(items) = eval {
                 let (values, error) = expressions(session, items.iter().filter_map(|v| v.as_str().map(|s| (s, s))), &interrupt);

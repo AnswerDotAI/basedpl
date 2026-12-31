@@ -6,9 +6,7 @@ use super::*;
 pub(crate) fn plan(program: &Program) -> Plan {
     // Only the steps that the result and the outputs read run (`Program::needed`). Counting a fold as a step, those bound what any group of them counts.
     let live = program.needed();
-    let steps = || {
-        program.nodes.iter().zip(&live).filter_map(|(n, &l)| match &n.origin { Origin::Step(s) if l => Some(s), _ => None })
-    };
+    let steps = || { program.nodes.iter().zip(&live).filter_map(|(n, &l)| match &n.origin { Origin::Step(s) if l => Some(s), _ => None }) };
     let copies = steps().any(|s| matches!(s, Step::Copy { .. }));
     if !stages(steps().filter(|s| !matches!(s, Step::Copy { .. })).count(), false, copies) { return each(program, &live); }
     let mut readers = vec![Vec::new(); program.nodes.len()];

@@ -691,10 +691,7 @@ pub(crate) fn tried(
     let frame = layout.shape();
     if frame.is_empty() || frame.contains(&0) { return None; }
     let cells = layout.count();
-    let declined = |reason: &'static str| -> Option<Result<Value, Error>> {
-        crate::events::declined(crate::events::routes::Batching, reason, cells);
-        None
-    };
+    let declined = |reason: &'static str| -> Option<Result<Value, Error>> { crate::events::declined(crate::events::routes::Batching, reason, cells); None };
     if !tries(cells) { return None; }
     let memory = operand.remembers().map_or(NOTHING, |d| d.remembered());
     if memory & !CAUSE == ALWAYS { return fell_back(Earlier::of(memory), cells); }
