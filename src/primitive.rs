@@ -261,34 +261,6 @@ impl Primitive {
             _ => None
         }
     }
-    /// The primitive that `x p⁻ y` calls on `x` and `y` in that order, where it is one: the arc functions for `○`, `⊛` and `*` for each other, `⊥` for `⊤`, and `-` and `π` for themselves. `÷` isn't one: `0÷⁻y` has no inverse, where `0÷y` gives a value. The binder's `p⁻` (`FunctionNode::Inverse`) reaches it as its two-argument primitive (`Function::dyadic_primitive`), and `inverse` calls it for `(x↣p)⁻ y`.
-    pub(crate) fn left_inverse(self) -> Option<Primitive> {
-        use Math::*;
-        match self {
-            Self::Math(Circle) => Some(Self::Math(Arc)), Self::Math(Power) => Some(Self::Math(Log)), Self::Math(Log) => Some(Self::Math(Power)),
-            Self::Encode => Some(Self::Decode), Self::Arithmetic(Arithmetic::Minus) | Self::Math(Pi) => Some(self), _ => None
-        }
-    }
-    /// The primitive whose monad undoes this one's monad. The pairs in `PAIRS` undo each other, and the primitives in the first arm undo themselves.
-    pub(crate) fn monadic_inverse(self) -> Option<Primitive> {
-        use {Arithmetic::*, Math::*};
-        const PAIRS: [(Primitive, Primitive); 4] = [
-            (Primitive::Math(Power), Primitive::Math(Log)), (Primitive::Math(Root), Primitive::Math(Nand)), (Primitive::Encode, Primitive::Decode),
-            (Primitive::Enclose, Primitive::Take),
-        ];
-        match self {
-            Self::Arithmetic(Plus | Minus | Divide)
-            | Self::Reverse
-            | Self::Transpose
-            | Self::Identity(_)
-            | Self::Math(Not)
-            | Self::Index
-            | Self::MatrixDivide => Some(self),
-            _ => PAIRS.iter().find_map(|&(p, q)| {
-                if p == self { Some(q) } else if q == self { Some(p) } else { None }
-            }),
-        }
-    }
 }
 
 /// A function without a glyph. `•special` makes the ones in `ALL`, named as SciPy names them. `∂` records `Sign`, `|`'s slope in floats, and `BinomDn` and `BinomDk`, the slopes of `!`'s binomial in n and in k. `LambertW` is the inverse of the hook `×↢*`. The form rewriter puts the rest in place of the combinations they compute by an algorithm of their own (`eval/rewrite.rs`): `Log1p` and `Expm1` for `⊛1+ω` and `¯1+*ω`, `Selected` for a selection from an order, `Ranks` for a grade of a grade, `GroupCounts` and `GroupFolds` for Key's count and fold of each group, and `Determinant` and `Permanent` for monadic `-.×` and `+.×`. `Polygamma`, `Beta`, `Gammainc`, `Betainc`, the binomial's slopes and `GroupFolds` take two arguments, `Selected` and `GroupCounts` one or two, and the others one.

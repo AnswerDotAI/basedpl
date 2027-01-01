@@ -49,7 +49,7 @@ impl Tracer {
     fn stopping(&self, reason: &'static str) { self.builder().stopped.get_or_insert(reason); }
     /// Keeps a name that `•index` drew during the trace, which each replay renames in its result (`Recording::renamed`).
     pub(crate) fn named(&self, name: Arc<str>) { self.builder().named.push(name); }
-    /// The value of node `node`, computed from the free names that it reads, each of which this marks as held: a replay needs the same value there (`Expect::Held`). A free name's node gives the name's value. A step gives what the steps that it reads compute from the names' values, run through the program's block stages (`run::values`). `None` at once in a trace with no free names and in one that has stopped, and otherwise where node `node` reads any other input, such as an argument, or where that run fails.
+    /// The value of node `node`, computed from the free names that it reads, each of which this marks as held: a replay needs the same value there (`Expect::Held`). A free name's node gives the name's value. A step gives what the steps that it reads compute from the names' values, run through the program's block stages (`run::eval`). `None` at once in a trace with no free names and in one that has stopped, and otherwise where node `node` reads any other input, such as an argument, or where that run fails.
     fn hold(&self, node: usize) -> Option<Value> {
         let mut guard = self.builder();
         let b = &mut *guard;
@@ -67,8 +67,7 @@ impl Tracer {
             let unread = Value::integer(0);
             let mut inputs = vec![&unread; b.inputs.len()];
             for (i, _, value) in &names { inputs[*i] = value; }
-            run::values(&program, &crate::program::planned(&program), &inputs, &crate::fusion::FORCING).ok()
-                .map(|values| run::read(&program, &values, &program.result))
+            run::eval(&program, &inputs, &crate::fusion::FORCING).ok()
         });
         b.nodes = program.nodes;
         value
@@ -847,9 +846,11 @@ pub(crate) fn programmed(
     let result = deferred.map(Ok).unwrap_or_else(|| match &recording.result {
             Descs::Leaf(_) => run::replay(program, &recording.plan, &inputs, span),
             // A nested result's leaves are the program's result and its outputs, each laid out as the result's description says.
-            nested => run::values(program, &recording.plan, &inputs, span).map(|values| {
-                let nodes = std::iter::once(program.result.of).chain(program.outputs.iter().copied());
-                nested.built(&mut nodes.zip(nested.leaves()).map(|(j, desc)| run::read(program, &values, &Read::new(j, desc.layout.clone()))))
+            nested => run::execute(program, &recording.plan, &inputs, span).map(|(first, outputs)| {
+                let rest = outputs.into_iter().zip(&program.outputs).zip(nested.leaves().into_iter().skip(1)).map(|((v, &j), desc)| {
+                    if desc.layout != program.nodes[j].desc.layout { v.relaid(desc.layout.clone()).expect("a view has as many items as its node") } else { v }
+                });
+                nested.built(&mut std::iter::once(first).chain(rest))
             }),
         })
         .and_then(|value| recording.renamed(value));

@@ -95,7 +95,7 @@ impl Op {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Step { pub op: Op, pub ty: Ty, pub x: Value, pub y: Option<Value> }
 
-/// A fold of each block of the loop's items by `Sum`, by `Product` for floats, or by `Max` or `Min`. A float fold keeps as many running results as rustymath's folds keep for its type (`rustymath::reduce::running`), each from the reduction's identity, and item `k` of each group of that many steps result `k`. A float maximum or minimum gives the greatest or least of the items that aren't NaN, which rustymath's rule for folds allows. An integer sum wraps at the integer's width. A sum of Booleans, as a kernel's only fold, counts the true items, in blocks of at most `COUNTED` items (`Compiled::takes`). Other folds of Booleans go through a block stage's held block, which rustymath folds. Integer products fold outside block stages.
+/// A fold of each block of the loop's items by `Sum`, by `Product` for floats, or by `Max` or `Min`. A float fold keeps as many running results as rustymath's folds keep for its type (`rustymath::reduce::running`), each from the reduction's identity, and item `k` of each group of that many steps result `k`. A float maximum or minimum gives the greatest or least of the items that aren't NaN, which rustymath's rule for folds allows. An integer sum wraps at the integer's width. A sum of Booleans, as a kernel's only fold, counts the true items, flushing narrow lanes into 64-bit totals whenever needed so any block size runs without overflow. Other folds of Booleans go through a block stage's held block, which rustymath folds. Integer products fold outside block stages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fold { Sum, Product, Max, Min }
 
@@ -106,13 +106,11 @@ pub struct Kernel { pub inputs: Vec<Input>, pub steps: Vec<Step>, pub stores: Ve
 /// The generated function: the number of items, the items in each block, the arrays' pointers, the scalar slots, the stored results' pointers and the totals. The array slots hold each array's pointer, with a run-by-run array's table after it (`Read`). The scalar slots hold each scalar input and each strided array's stride in items, in the order of the kernel's inputs, then, where the kernel reads runs, their length and the items left in the call's first run. Scalar slots and totals take 8 bytes: a float as an f64, an integer extended to 64 bits, and a Boolean as 0 or 1.
 type Entry = unsafe extern "C" fn(usize, usize, *const *const u8, *const u64, *const *mut u8, *mut u64);
 
-/// A compiled kernel, which owns its machine code. `most` is the most items in a block that it takes (`takes`). The module only keeps the code's memory. `JITModule` isn't `Sync`, and the mutex makes `Compiled` `Sync` without code that locks it.
-pub struct Compiled { _module: Mutex<JITModule>, entry: Entry, counts: [usize; 4], most: usize }
+/// A compiled kernel, which owns its machine code. The module only keeps the code's memory. `JITModule` isn't `Sync`, and the mutex makes `Compiled` `Sync` without code that locks it.
+pub struct Compiled { _module: Mutex<JITModule>, entry: Entry, counts: [usize; 4] }
 
 /// The groups that each iteration of the main loop handles in a kernel with no float fold.
 const UNROLL: i64 = 4;
-/// The most items in a block of a kernel that counts Booleans. A byte lane of a count's accumulators counts at most 255 items in a block: one in each iteration of the main loop, and up to `UNROLL - 1` more in the first set after the last iteration. A count keeps byte lanes only for a mask that lies in byte lanes. Counts in wider lanes take the same limit.
-const COUNTED: usize = 16 * UNROLL as usize * (255 - UNROLL as usize);
 
 /// The host's code generator, made once for the process.
 fn isa() -> Result<OwnedTargetIsa, String> {
@@ -181,15 +179,19 @@ impl Kernel {
         scalars + if self.inputs.iter().any(|i| matches!(i, Input::Array(_, Read::Runs(_)))) { 2 } else { 0 }
     }
 
-    /// This kernel compiled afresh.
-    pub fn compile(&self) -> Result<Compiled, String> {
-        let (module, entry) = self.defined()?;
+    /// The ABI slot counts this kernel needs: `[arrays, scalars, stores, folds]`.
+    pub fn slots(&self) -> [usize; 4] {
         let arrays = self.inputs.iter().map(|i| match i {
             Input::Array(_, Read::Runs(_)) => 2, Input::Array(..) => 1, Input::Scalar(_) | Input::Constant(..) => 0
         }).sum();
         let scalars = self.scalar_slots() + self.constants().count();
-        let most = if self.folds.iter().any(|&(_, k)| self.steps[k].ty == Ty::Bool) { COUNTED } else { usize::MAX };
-        Ok(Compiled { _module: Mutex::new(module), entry, counts: [arrays, scalars, self.stores.len(), self.folds.len()], most })
+        [arrays, scalars, self.stores.len(), self.folds.len()]
+    }
+
+    /// This kernel compiled afresh.
+    pub fn compile(&self) -> Result<Compiled, String> {
+        let (module, entry) = self.defined()?;
+        Ok(Compiled { _module: Mutex::new(module), entry, counts: self.slots() })
     }
 
     /// A module holding this kernel's finalized code, and its entry point. With `BASEDPL_JIT_DISASM` set, it prints the kernel and its machine code to stderr.
@@ -225,7 +227,7 @@ impl Kernel {
         let tys = &tys[..n];
         let (x, y, same) = (tys[0], tys.get(1).copied(), tys.get(1).is_none_or(|&y| y == tys[0]));
         let fits = match s.op {
-            Op::Convert => true, Op::Compare(c) => s.ty == Ty::Bool && same && (x != Ty::Bool || matches!(c, Cmp::Eq | Cmp::Ne)),
+            Op::Convert => s.ty != Ty::Bool || x == Ty::Bool, Op::Compare(c) => s.ty == Ty::Bool && same && (x != Ty::Bool || matches!(c, Cmp::Eq | Cmp::Ne)),
             Op::And | Op::Or | Op::Xor => !s.ty.float() && x == s.ty && same, Op::Not => s.ty == Ty::Bool && x == Ty::Bool,
             Op::Select(_) => x == s.ty && y == Some(s.ty) && tys[2] == Ty::Bool,
             Op::MultiplyAdd(_) => s.ty.float() && x == s.ty && y == Some(s.ty) && tys[2] == s.ty,
@@ -239,22 +241,15 @@ impl Kernel {
         if let Some(k) = self.stores.iter().chain(self.folds.iter().map(|f| &f.1)).find(|&&k| k >= self.steps.len()) {
             return Err(format!("a store or fold reads step {k}, which isn't in the kernel"));
         }
-        let lanes = 16 / self.narrowest() as usize;
         for &(fold, k) in &self.folds {
             let ty = self.steps[k].ty;
             let has = if ty == Ty::Bool { fold == Fold::Sum && self.folds.len() == 1 } else { fold != Fold::Product || ty.float() };
             if !has { return Err(format!("a fold by {fold:?} of {ty:?} items")); }
-            if ty.float() && running(ty.bytes() as usize) % lanes != 0 {
-                return Err(format!("a fold of {ty:?} items whose running results don't split into groups of {lanes}"));
-            }
         }
-        let mut floats = self.folds.iter().map(|&(_, k)| self.steps[k].ty).filter(|t| t.float()).map(|t| running(t.bytes() as usize));
-        if let Some(r) = floats.next() && floats.any(|s| s != r) { return Err("float folds that keep different numbers of running results".into()); }
         Ok(())
     }
 
     /// The bytes of the kernel's narrowest lane, whose 128-bit vector holds a group's items: its narrowest input or step (`widths`).
-    fn narrowest(&self) -> i64 { self.narrowest_with(&self.widths()) }
     fn narrowest_with(&self, widths: &[i64]) -> i64 { self.inputs.iter().map(|i| i.ty().bytes()).chain(widths.iter().copied()).min().unwrap_or(8) }
 
     /// The bytes of each step's lanes in registers. A mask lies at the narrower of two widths: the width it's made at, its compared items' or its operands', and the widest width that its readers take it at. A select reads a mask at its operands' width and a conversion at its result's. A store and a count read a mask at whatever width it lies at.
@@ -269,11 +264,9 @@ impl Kernel {
         let mut widths: Vec<i64> = Vec::with_capacity(self.steps.len());
         for (k, s) in self.steps.iter().enumerate() {
             let width = if s.ty != Ty::Bool { s.ty.bytes() } else {
-                let made = if matches!(s.op, Op::Convert) && self.ty(s.x) != Ty::Bool { 1 } else {
-                    [Some(s.x), s.y].into_iter().flatten().map(|v| match v {
-                        Value::Input(j) => self.inputs[j].ty().bytes(), Value::Step(j) => widths[j]
-                    }).max().unwrap_or(1)
-                };
+                let made = [Some(s.x), s.y].into_iter().flatten().map(|v| match v {
+                    Value::Input(j) => self.inputs[j].ty().bytes(), Value::Step(j) => widths[j]
+                }).max().unwrap_or(1);
                 if wanted[k] == 0 { made } else { made.min(wanted[k]) }
             };
             widths.push(width);
@@ -302,46 +295,40 @@ impl Kernel {
         let widths = self.widths();
         let width = self.narrowest_with(&widths);
         let lanes = 16 / width;
-        // The constants take the scalar slots after every other scalar (`Kernel::constants`).
         let (mut a, mut s, mut c, constants_at) = (0, 0, 0, self.scalar_slots() as i32);
-        // Each run-by-run array, by its input's number, with its item 0, its table of runs' first items and its step within a run in bytes.
         let mut tabled: Vec<(usize, Ir, Ir, Ir)> = Vec::new();
         let inputs: Vec<(Ir, Option<Ir>)> = self.inputs.iter().enumerate().map(|(k, &input)| match input {
-                Input::Array(t, read) => {
-                    a += 1;
-                    let at = b.ins().load(ptr, FLAGS, arrays, (a - 1) * 8);
-                    // A strided array's stride, in items, takes the next scalar slot.
-                    let stride = (read.within() == Within::Strided).then(|| {
-                        s += 1;
-                        let x = b.ins().load(ptr, FLAGS, scalars, (s - 1) * 8);
-                        b.ins().imul_imm_s(x, t.bytes())
-                    });
-                    if let Read::Runs(within) = read {
-                        a += 1;
-                        let table = b.ins().load(ptr, FLAGS, arrays, (a - 1) * 8);
-                        let step = match (within, stride) {
-                            (_, Some(stride)) => stride, (Within::Backward, _) => b.ins().iconst(ptr, -t.bytes()),
-                            (Within::Repeated, _) => b.ins().iconst(ptr, 0), _ => b.ins().iconst(ptr, t.bytes())
-                        };
-                        tabled.push((k, at, table, step));
-                    }
-                    (at, stride)
-                }
-                Input::Scalar(t) => {
+            Input::Array(t, read) => {
+                a += 1;
+                let at = b.ins().load(ptr, FLAGS, arrays, (a - 1) * 8);
+                let stride = (read.within() == Within::Strided).then(|| {
                     s += 1;
-                    let x = slot(&mut b, t, scalars, (s - 1) * 8);
-                    (b.ins().splat(t.vector(), x), None)
+                    let x = b.ins().load(ptr, FLAGS, scalars, (s - 1) * 8);
+                    b.ins().imul_imm_s(x, t.bytes())
+                });
+                if let Read::Runs(within) = read {
+                    a += 1;
+                    let table = b.ins().load(ptr, FLAGS, arrays, (a - 1) * 8);
+                    let step = match (within, stride) {
+                        (_, Some(stride)) => stride, (Within::Backward, _) => b.ins().iconst(ptr, -t.bytes()), (Within::Repeated, _) => b.ins().iconst(ptr, 0),
+                        _ => b.ins().iconst(ptr, t.bytes())
+                    };
+                    tabled.push((k, at, table, step));
                 }
-                Input::Constant(t, _) => {
-                    c += 1;
-                    let x = slot(&mut b, t, scalars, (constants_at + c - 1) * 8);
-                    (b.ins().splat(t.vector(), x), None)
-                }
-            })
-            .collect();
-        // A kernel that reads runs takes their length and the items left in the call's first run in its last two scalar slots.
+                (at, stride)
+            }
+            Input::Scalar(t) => {
+                s += 1;
+                let x = slot(&mut b, t, scalars, (s - 1) * 8);
+                (b.ins().splat(t.vector(), x), None)
+            }
+            Input::Constant(t, _) => {
+                c += 1;
+                let x = slot(&mut b, t, scalars, (constants_at + c - 1) * 8);
+                (b.ins().splat(t.vector(), x), None)
+            }
+        }).collect();
         let bases: Vec<Variable> = tabled.iter().map(|_| b.declare_var(ptr)).collect();
-        // Each run-by-run array's base for run `r`, whose first position is `from`: its item 0, plus the run's first item's offset, less `from` steps, so that `load` reads position `p` at the base plus `p` steps.
         let rebased = |b: &mut FunctionBuilder, r: Ir, from: Ir| {
             for (&(k, at, table, step), &v) in tabled.iter().zip(&bases) {
                 let entry = b.ins().imul_imm_s(r, 8);
@@ -364,7 +351,6 @@ impl Kernel {
             rebased(&mut b, zero, from);
             (len, run, run_end)
         });
-        // The inputs as each iteration reads them: a run-by-run array from its current run's base.
         let current = |b: &mut FunctionBuilder| {
             if tabled.is_empty() { return std::borrow::Cow::Borrowed(inputs.as_slice()); }
             let mut now = inputs.clone();
@@ -373,11 +359,29 @@ impl Kernel {
         };
         let outs: Vec<Ir> = (0..self.stores.len()).map(|k| b.ins().load(ptr, FLAGS, outs, k as i32 * 8)).collect();
         let accs: Vec<Acc> = self.folds.iter().map(|&(fold, k)| Acc::new(fold, self.steps[k].ty, widths[k], width)).collect();
-        // A kernel whose folds are all float maxima or minima, exact in any association, steps twice as many groups a pass, so that the loop's own instructions weigh less. A count keeps `UNROLL`, the groups a pass that `COUNTED` allows its byte lanes.
         let extremes = !self.folds.is_empty() && self.folds.iter().all(|&(f, k)| matches!(f, Fold::Max | Fold::Min) && self.steps[k].ty.float());
         let group = self.totals().map_or(if extremes { 2 * UNROLL } else { UNROLL }, |r| r as i64 / lanes);
+        // Narrow Boolean-count accumulators (`I8X16`/`I16X8`) cap each segment so no lane wraps, flushing into `scalar_totals[0]` after each segment.
+        let bool_chunk = accs.first().filter(|a| a.ty == Ty::Bool && a.lane <= 2).map(|&acc| {
+            let max_steps = (1i64 << (acc.lane * 8)) - 1;
+            ((max_steps - (group - 1)) / (group as usize).div_ceil(acc.sets) as i64) * group * lanes
+        });
         let vector_totals: Vec<Vec<Variable>> = accs.iter().map(|acc| (0..acc.vectors()).map(|_| b.declare_var(acc.vector())).collect()).collect();
         let scalar_totals: Vec<Variable> = accs.iter().map(|acc| b.declare_var(acc.total())).collect();
+        let reduce_acc = |b: &mut FunctionBuilder, idx: usize| {
+            let acc = accs[idx];
+            let mut v: Vec<Ir> = vector_totals[idx].iter().map(|&v| b.use_var(v)).collect();
+            if acc.ty == Ty::Bool && acc.lane <= 2 { v = widen(b, &v, true); }
+            while v.len() > 1 { v = v.chunks(2).map(|p| if let &[x, y] = p { acc.merged(b, x, y) } else { p[0] }).collect(); }
+            let mut x = acc.lane(b, v[0], 0);
+            for l in 1..b.func.dfg.value_type(v[0]).lane_count() as u8 {
+                let lane = acc.lane(b, v[0], l);
+                x = acc.merged(b, x, lane);
+            }
+            let left = b.use_var(scalar_totals[idx]);
+            let x = acc.merged(b, x, left);
+            b.def_var(scalar_totals[idx], x);
+        };
         let (i, t) = (b.declare_var(ptr), b.declare_var(ptr));
         let zero = b.ins().iconst(ptr, 0);
         b.def_var(i, zero);
@@ -389,7 +393,6 @@ impl Kernel {
         let more = b.ins().icmp(IntCC::UnsignedLessThan, start, n);
         b.ins().brif(more, block_body, &[], exit, &[]);
 
-        // The block's end, and each fold's accumulators and total from its identity.
         b.switch_to_block(block_body);
         let start = b.use_var(i);
         let limit = b.ins().iadd(start, block);
@@ -401,36 +404,43 @@ impl Kernel {
             b.def_var(total, x);
         }
 
-        // A segment: the block's items in one run, or all of them where the kernel reads no runs. A run that ends starts the next.
-        let (seg_start, stop, after_loops) = if let Some((len, run, run_end)) = runs {
-            let [seg_head, seg_body, advance, seg_go] = [(); 4].map(|_| b.create_block());
+        let (seg_start, stop, after_loops) = if runs.is_some() || bool_chunk.is_some() {
+            let [seg_head, seg_body] = [(); 2].map(|_| b.create_block());
             b.ins().jump(seg_head, &[]);
             b.switch_to_block(seg_head);
             let at = b.use_var(i);
             let more = b.ins().icmp(IntCC::UnsignedLessThan, at, end);
             b.ins().brif(more, seg_body, &[], reduce, &[]);
             b.switch_to_block(seg_body);
-            let (at, ends) = (b.use_var(i), b.use_var(run_end));
-            let ended = b.ins().icmp(IntCC::Equal, at, ends);
-            b.ins().brif(ended, advance, &[], seg_go, &[]);
-            b.switch_to_block(advance);
-            let next = b.use_var(run);
-            let next = b.ins().iadd_imm_s(next, 1);
-            b.def_var(run, next);
-            let from = b.use_var(run_end);
-            let ends = b.ins().iadd(from, len);
-            b.def_var(run_end, ends);
-            rebased(&mut b, next, from);
-            b.ins().jump(seg_go, &[]);
-            b.switch_to_block(seg_go);
-            let seg_start = b.use_var(i);
-            let ends = b.use_var(run_end);
-            (seg_start, b.ins().umin(ends, end), seg_head)
+            let (seg_start, mut stop) = if let Some((len, run, run_end)) = runs {
+                let [advance, seg_go] = [(); 2].map(|_| b.create_block());
+                let (at, ends) = (b.use_var(i), b.use_var(run_end));
+                let ended = b.ins().icmp(IntCC::Equal, at, ends);
+                b.ins().brif(ended, advance, &[], seg_go, &[]);
+                b.switch_to_block(advance);
+                let next = b.use_var(run);
+                let next = b.ins().iadd_imm_s(next, 1);
+                b.def_var(run, next);
+                let from = b.use_var(run_end);
+                let ends = b.ins().iadd(from, len);
+                b.def_var(run_end, ends);
+                rebased(&mut b, next, from);
+                b.ins().jump(seg_go, &[]);
+                b.switch_to_block(seg_go);
+                let seg_start = b.use_var(i);
+                let ends = b.use_var(run_end);
+                (seg_start, b.ins().umin(ends, end))
+            } else { (b.use_var(i), end) };
+            if let Some(chunk) = bool_chunk {
+                let cap = b.ins().iadd_imm_s(seg_start, chunk);
+                stop = b.ins().umin(stop, cap);
+            }
+            (seg_start, stop, seg_head)
         } else { (start, end, reduce) };
+
         let count = b.ins().isub(stop, seg_start);
         let mut bound = |items: i64| { let whole = b.ins().band_imm_s(count, -items); b.ins().iadd(seg_start, whole) };
         let (groups, singles) = (bound(group * lanes), bound(lanes));
-
         let looped = |b: &mut FunctionBuilder, end, items: i64, run: &mut dyn FnMut(&mut FunctionBuilder, Ir)| {
             // The exit is a block of its own: the next loop's preheader, outside this loop, where Cranelift lifts that loop's bounds and constants.
             let [head, body, done] = [(); 3].map(|_| b.create_block());
@@ -469,26 +479,17 @@ impl Kernel {
                 b.def_var(total, x);
             }
         });
+        if bool_chunk.is_some() {
+            reduce_acc(&mut b, 0);
+            let zero_v = accs[0].identity(&mut b, Some(accs[0].vector()));
+            for &v in &vector_totals[0] { b.def_var(v, zero_v); }
+        }
         b.ins().jump(after_loops, &[]);
 
-        // Each fold's accumulators, merged in pairs into one vector, then lane by lane, then with the items that the segments left over. A count's byte lanes widen to 16 bits before they merge.
         b.switch_to_block(reduce);
-        for ((acc, vars), &total) in accs.iter().zip(&vector_totals).zip(&scalar_totals) {
-            let mut v: Vec<Ir> = vars.iter().map(|&v| b.use_var(v)).collect();
-            if acc.ty == Ty::Bool && acc.lane == 1 { v = widen(&mut b, &v, true); }
-            while v.len() > 1 { v = v.chunks(2).map(|p| if let &[x, y] = p { acc.merged(&mut b, x, y) } else { p[0] }).collect(); }
-            let mut x = acc.lane(&mut b, v[0], 0);
-            for l in 1..b.func.dfg.value_type(v[0]).lane_count() as u8 {
-                let lane = acc.lane(&mut b, v[0], l);
-                x = acc.merged(&mut b, x, lane);
-            }
-            let left = b.use_var(total);
-            let x = acc.merged(&mut b, x, left);
-            b.def_var(total, x);
-        }
+        if bool_chunk.is_none() { for idx in 0..accs.len() { reduce_acc(&mut b, idx); } }
         b.ins().jump(block_end, &[]);
 
-        // The block's totals, then the next block.
         b.switch_to_block(block_end);
         let at = b.use_var(t);
         for (k, (acc, &total)) in accs.iter().zip(&scalar_totals).enumerate() {
@@ -506,7 +507,7 @@ impl Kernel {
         b.finalize(config);
     }
 
-    /// Each step's results for a group's items from item `i + skip`, as a list of vectors, each type taking as many vectors as its width needs, and each mask lying at its width from `widths`. Where `single` holds, the lists hold the one item `i + skip`, in the first lane of their first vector. `inputs` holds each array's pointer, with a strided array's stride in bytes, and each scalar's vector.
+    /// Each step's results for a group's items from item `i + skip`, or where `single` holds, the one item in lane 0 of the first vector.
     fn items(&self, b: &mut FunctionBuilder, i: Ir, skip: i64, single: bool, inputs: &[(Ir, Option<Ir>)], width: i64, widths: &[i64]) -> Vec<Vec<Ir>> {
         let mut results: Vec<Vec<Ir>> = Vec::with_capacity(self.steps.len());
         let mut loaded: Vec<Option<Vec<Ir>>> = vec![None; self.inputs.len()];
@@ -524,7 +525,6 @@ impl Kernel {
             };
             let x = read(b, step.x);
             let y = step.y.map(|y| read(b, y));
-            // A step on masks reads them at its own width.
             let (x, y) = if step.ty == Ty::Bool && self.ty(step.x) == Ty::Bool && !matches!(step.op, Op::Convert) {
                 (resize(b, x, false, widths[s]), y.map(|y| resize(b, y, false, widths[s])))
             } else { (x, y) };
@@ -540,7 +540,7 @@ impl Kernel {
         results
     }
 
-    /// Stores the results for an iteration's groups of items, group `u` holding the items from item `i + u × lanes`: each stored step's vectors for every group together, because stores that alternate between two arrays at one offset stall this Mac's cores: a stage that stored an output beside its result ran 2.4 times slower that way. A mask's vectors first narrow together to one byte an item (`in_bytes`), 0 or 1. Fewer than 16 bytes store as one lane: a few masks, or the one item of the scalar loop, whose `lanes` is 1, in the first lane of its first vector.
+    /// Stores each stored step's vectors across all `groups` together (avoiding alternating-array store stalls on Apple Silicon), or one lane for fewer than 16 bytes.
     fn store(&self, b: &mut FunctionBuilder, groups: &[Vec<Vec<Ir>>], i: Ir, lanes: i64, outs: &[Ir]) {
         for (&k, &base) in self.stores.iter().zip(outs) {
             let ty = self.steps[k].ty;
@@ -560,11 +560,10 @@ impl Kernel {
         }
     }
 
-    /// Stores and folds the results of an iteration's groups, as `store` stores them. `totals` holds each fold's accumulators.
     fn finish(&self, b: &mut FunctionBuilder, groups: &[Vec<Vec<Ir>>], i: Ir, lanes: i64, outs: &[Ir], accs: &[Acc], totals: &[Vec<Variable>]) {
         self.store(b, groups, i, lanes, outs);
         for (u, results) in groups.iter().enumerate() {
-            for ((acc, &(_, k)), vars) in accs.iter().zip(&self.folds).zip(totals) {
+            for ((&(_, k), &acc), vars) in self.folds.iter().zip(accs).zip(totals) {
                 let items = &results[k];
                 let first = (u % acc.sets) * items.len();
                 for (&x, &v) in items.iter().zip(&vars[first..]) {
@@ -577,7 +576,7 @@ impl Kernel {
     }
 }
 
-/// A fold's accumulators, in vectors of `lane`-byte lanes: `sets` sets of one vector for each vector of a group's items, of which unrolled group `u` steps set `u` modulo `sets`. A float sum or product keeps as many running results as rustymath's folds keep, one set for each group of an iteration, so that its association matches theirs. A float maximum or minimum, exact in any association, an integer sum and a count of Booleans keep enough sets that up to `UNROLL` groups step separate vectors, so that their adds don't wait on each other. A count keeps its counts in integer lanes as wide as the lanes its mask lies at (`Kernel::widths`). Byte lanes count at most 255 items in a block (`COUNTED`). `width` is the bytes of the kernel's narrowest type.
+/// A fold's accumulators, in vectors of `lane`-byte lanes: `sets` sets of one vector for each vector of a group's items, of which unrolled group `u` steps set `u` modulo `sets`. A float sum or product keeps `running(bytes)` totals to saturate FP pipelines; other folds keep enough sets that up to `UNROLL` groups step separate vectors without serial dependencies. A count keeps its counts in integer lanes as wide as its mask's (`Kernel::widths`). `width` is the bytes of the kernel's narrowest type.
 #[derive(Clone, Copy)]
 struct Acc { fold: Fold, ty: Ty, lane: i64, width: i64, sets: usize }
 
@@ -728,7 +727,6 @@ fn arith(b: &mut FunctionBuilder, op: Op, ty: Ty, x: Ir, y: Option<Ir>) -> Ir {
 /// `x`, floats, with the sign bit of each item cleared. A vector clears it with a constant mask, which a loop computes once, where `fabs` rebuilds the mask for each vector on x86-64.
 fn magnitude(b: &mut FunctionBuilder, x: Ir) -> Ir {
     let t = b.func.dfg.value_type(x);
-    if !t.is_vector() { return b.ins().fabs(x); }
     let lane = t.lane_type().bytes() as usize;
     let mask = b.func.dfg.constants.insert(ConstantData::from((0..16).map(|i| if i % lane == lane - 1 { 0x7f } else { 0xff }).collect::<Vec<u8>>()));
     let mask = b.ins().vconst(t, mask);
@@ -738,7 +736,7 @@ fn magnitude(b: &mut FunctionBuilder, x: Ir) -> Ir {
 /// `x × y`, wrapping for integers. A vector of bytes multiplies at 16 bits, because x86-64 has no vector multiply of bytes.
 fn multiply(b: &mut FunctionBuilder, ty: Ty, x: Ir, y: Ir) -> Ir {
     if ty.float() { return b.ins().fmul(x, y); }
-    if ty == Ty::I64 && b.func.dfg.value_type(x).is_vector() {
+    if ty == Ty::I64 {
         // Neither NEON nor SSE4.1 multiplies 64-bit lanes, and Cranelift's emulation of it costs more than two scalar multiplies.
         let products: Vec<Ir> = (0..2).map(|l| {
             let (p, q) = (b.ins().extractlane(x, l), b.ins().extractlane(y, l));
@@ -747,7 +745,7 @@ fn multiply(b: &mut FunctionBuilder, ty: Ty, x: Ir, y: Ir) -> Ir {
         let v = b.ins().splat(types::I64X2, products[0]);
         return b.ins().insertlane(v, products[1], 1);
     }
-    if ty.bytes() > 1 || !b.func.dfg.value_type(x).is_vector() { return b.ins().imul(x, y); }
+    if ty.bytes() > 1 { return b.ins().imul(x, y); }
     let (x, y) = (widen(b, &[x], true), widen(b, &[y], true));
     let products: Vec<Ir> = x.iter().zip(&y).map(|(&x, &y)| b.ins().imul(x, y)).collect();
     narrow(b, &products)[0]
@@ -927,7 +925,6 @@ impl Compiled {
     /// Each array must hold the `n` items that its read form reaches from its pointer, and each of `outs` must hold `n` items of its type.
     pub unsafe fn run(&self, n: usize, block: usize, arrays: &[*const u8], scalars: &[u64], outs: &[*mut u8], totals: &mut [u64]) {
         assert!(block > 0 || n == 0, "a kernel runs in blocks of at least one item");
-        assert!(self.takes(block), "a kernel that counts Booleans takes blocks of at most {COUNTED} items");
         let [a, s, o, folds] = self.counts;
         assert_eq!(
             [arrays.len(), scalars.len(), outs.len(), totals.len()], [a, s, o, folds * n.div_ceil(block.max(1))],
@@ -935,7 +932,4 @@ impl Compiled {
         );
         unsafe { (self.entry)(n, block, arrays.as_ptr(), scalars.as_ptr(), outs.as_ptr(), totals.as_mut_ptr()) };
     }
-
-    /// Whether the kernel takes blocks of `block` items: any block, except that a kernel that counts Booleans takes at most `COUNTED` items.
-    pub fn takes(&self, block: usize) -> bool { block <= self.most }
 }

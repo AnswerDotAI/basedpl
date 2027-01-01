@@ -23,39 +23,59 @@ fn given(program: &Program, value: Value, read: &Read) -> Value {
 }
 
 /// The value that `read` gives, taken from its node's value in `values`.
-pub(crate) fn taken(program: &Program, values: &mut [Option<Value>], read: &Read) -> Value {
+fn taken(program: &Program, values: &mut [Option<Value>], read: &Read) -> Value {
     given(program, values[read.of].take().expect("a read's node has its value"), read)
 }
 
-/// The values of `program`'s nodes after a replay on `inputs` from `plan`'s units in order, by node, which hold the result's and each output's value. A block stage whose inputs don't suit it runs its nodes on their own instead.
-pub(crate) fn values(program: &Program, plan: &Plan, inputs: &[&Value], span: &Span) -> Result<Vec<Option<Value>>, Error> {
+/// The values of `program`'s nodes after a replay on `inputs` from `plan`'s units in order, by node, which hold the result's and each output's value. A block stage whose inputs don't suit it runs its fallback nodes on their own instead.
+fn values(program: &Program, plan: &Plan, inputs: &[&Value], span: &Span) -> Result<Vec<Option<Value>>, Error> {
     let mut r = Replay { program, values: vec![None; program.nodes.len()], inputs };
     for (unit, drops) in &plan.units {
         match unit {
-            Unit::Node(j) => r.node(*j, drops, span)?, Unit::Pending(j) => r.pending(*j, span)?,
-            Unit::Blocks(b) => match b.run(&mut r.values) { Some(result) => result?, None => { for &j in &b.nodes { r.node(j, &[], span)?; } } }
+            Unit::Node(j) => r.node(*j, drops, span)?,
+            Unit::Pending(j) => r.pending(*j, span)?,
+            Unit::Blocks(b) => match b.run(&mut r.values) {
+                Some(result) => result?, None => { for &j in &b.nodes { if r.values[j].is_none() { r.node(j, &[], span)?; } } }
+            },
         }
         for &i in drops { r.values[i] = None; }
     }
     Ok(r.values)
 }
 
-/// The program's result. A plan of ordinary nodes can run a lone step on its bound operands directly.
+/// Runs `program` by `plan` on `inputs`, returning its result and each of its side outputs (moving on last use, cloning only shared nodes).
+pub(crate) fn execute(program: &Program, plan: &Plan, inputs: &[&Value], span: &Span) -> Result<(Value, Vec<Value>), Error> {
+    let mut values = values(program, plan, inputs, span)?;
+    let outputs = program.outputs.iter().enumerate().map(|(k, &j)| {
+        let shared = j == program.result.of || program.outputs[k + 1..].contains(&j);
+        if shared { values[j].clone() } else { values[j].take() }.expect("an output's value")
+    }).collect();
+    let result = taken(program, &mut values, &program.result);
+    Ok((result, outputs))
+}
+
+/// Runs `program` by `plan` on `inputs`, returning its result. A lone step runs directly on its bound operands without entering the plan loop.
 pub(crate) fn replay(program: &Program, plan: &Plan, inputs: &[&Value], span: &Span) -> Result<Value, Error> {
-    if plan.units.iter().all(|(u, _)| matches!(u, Unit::Node(_))) { if let Some(value) = lone(program, inputs, span) { return value; } }
+    if let Some(value) = lone(program, inputs, false, span) { return value; }
     Ok(taken(program, &mut values(program, plan, inputs, span)?, &program.result))
 }
 
+/// Runs `program` on `inputs`, skipping `program::planned` for a lone step.
+pub(crate) fn eval(program: &Program, inputs: &[&Value], span: &Span) -> Result<Value, Error> {
+    if let Some(value) = lone(program, inputs, true, span) { return value; }
+    Ok(taken(program, &mut values(program, &super::planned(program), inputs, span)?, &program.result))
+}
+
 /// The result of one step whose operands are held values or bound inputs, without making a block plan. No intermediate computation or side outputs enter this route.
-pub(crate) fn lone(program: &Program, inputs: &[&Value], span: &Span) -> Option<Result<Value, Error>> {
+pub(crate) fn lone(program: &Program, inputs: &[&Value], verify: bool, span: &Span) -> Option<Result<Value, Error>> {
     let j = program.result.of;
     let node = &program.nodes[j];
     let Origin::Step(step) = &node.origin else { return None };
     if !program.outputs.is_empty() { return None; }
     let leaf = |i: usize| match &program.nodes[i].origin { Origin::Input(k) => Some(inputs[*k]), Origin::Held(v) => Some(v), _ => None };
     if !program.nodes.iter().enumerate().all(|(i, _)| i == j || leaf(i).is_some()) { return None; }
-    if crate::settings::verifies() { super::verify::check(program); }
-    let result = run(step, &program.nodes, &|i| leaf(i).expect("a lone step reads inputs or held values"), None, &node.desc, span);
+    if verify && crate::settings::verifies() { super::verify::check(program); }
+    let result = run(step, &program.nodes, &|i| leaf(i).expect("a lone step reads inputs or held values"), None, false, &node.desc, span);
     Some(result.and_then(|value| checked(node, j, value, span)).map(|value| given(program, value, &program.result)))
 }
 
@@ -89,8 +109,7 @@ impl Replay<'_> {
                     _ => None,
                 };
                 let value = |i: usize| self.values[i].as_ref().expect("a step's operands have their values");
-                let result = if !self.program.takes(j) && let Some(copy) = copy_read(step, &value, &node.desc, span) { copy }
-                else { run(step, &self.program.nodes, &value, owned, &node.desc, span) };
+                let result = run(step, &self.program.nodes, &value, owned, !self.program.takes(j), &node.desc, span);
                 checked(node, j, result?, span)?
             }
         };
@@ -119,14 +138,9 @@ fn copied_result(value: Value, desc: &Desc) -> Result<Value, crate::ErrorKind> {
     value.relaid(desc.layout.clone())
 }
 
-/// An operand Copy is a logical read, not a demand for its expanded storage. Terminal program outputs use `run`, including when a pending copy is forced.
-pub(crate) fn copy_read<'a>(step: &Step, node: &dyn Fn(usize) -> &'a Value, desc: &Desc, span: &Span) -> Option<Result<Value, Error>> {
-    let Step::Copy { of, map } = step else { return None; };
-    Some(crate::fusion::copied(node(*of), desc.layout.clone(), map, None).and_then(|value| copied_result(value, desc)).described("a program's copy").at(span))
-}
-
-/// Executes `step` on its operands. A demanded Copy produces stored items; internal copies keep their logical read (`copy_read`). Carried operands go through their call boundary. `owned` gives an accumulation a base whose old value the replay no longer needs.
-pub(crate) fn run<'a>(step: &Step, nodes: &[Node], node: &dyn Fn(usize) -> &'a Value, owned: Option<Value>, desc: &Desc, span: &Span) -> Result<Value, Error> {
+/// Executes `step` on its operands. When `defer_copy` holds, `Step::Copy` keeps its logical read (`fusion::copied`); otherwise it produces stored items (`fusion::copied_now`). Carried operands go through their call boundary. `owned` gives an accumulation a base whose old value the replay no longer needs.
+pub(crate) fn run<'a>(
+    step: &Step, nodes: &[Node], node: &dyn Fn(usize) -> &'a Value, owned: Option<Value>, defer_copy: bool, desc: &Desc, span: &Span) -> Result<Value, Error> {
     let value = |r: &Read| through(node(r.of), r, nodes);
     match step {
         Step::Map { left, right, plan } => {
@@ -146,17 +160,19 @@ pub(crate) fn run<'a>(step: &Step, nodes: &[Node], node: &dyn Fn(usize) -> &'a V
             if crate::transform::carried(None, &of) { return crate::derivative::converted(&of, desc.dtype(), span); }
             of.converted(desc.dtype(), *numeric).described("a program's conversion").at(span)
         }
-        Step::Copy { of, map } => crate::fusion::copied_now(node(*of), desc.layout.clone(), map, None).and_then(|value| copied_result(value, desc))
-            .described("a program's copy").at(span),
+        Step::Copy { of, map } => {
+            let copied = if defer_copy { crate::fusion::copied } else { crate::fusion::copied_now };
+            copied(node(*of), desc.layout.clone(), map, None).and_then(|value| copied_result(value, desc)).described("a program's copy").at(span)
+        }
         Step::Structural { inputs, form, params, fill, plan } => {
-            let inputs: Vec<Value> = inputs.iter().map(|r| value(r).into_owned()).collect();
+            let inputs: Vec<Cow<'_, Value>> = inputs.iter().map(value).collect();
             let params: Vec<Value> = params.iter().map(|r| value(r).into_owned()).collect();
-            let fill = fill.as_ref().map(|r| value(r).into_owned());
-            let refs: Vec<&Value> = inputs.iter().collect();
+            let fill = fill.as_ref().map(value);
+            let refs: Vec<&Value> = inputs.iter().map(Cow::as_ref).collect();
             if let Some(carrier) = crate::transform::newest_carrier(params.iter().chain(refs.iter().copied())) {
-                return carrier.structural(form, &params, &refs, fill.as_ref());
+                return carrier.structural(form, &params, &refs, fill.as_deref());
             }
-            crate::fusion::structured(desc, plan, &refs, fill.as_ref())
+            crate::fusion::structured(desc, plan, &refs, fill.as_deref())
         }
         Step::Gather { of, by } => {
             let (source, parts) = (value(of), by.parts(|r| value(r).into_owned()));
@@ -198,9 +214,4 @@ pub(crate) fn selected_at(p: Primitive, mut base: Value, items: &Value, parts: &
 /// The value that `read` gives of its node's value `value`: the value as it is, or, where the read is a view (`Read::view`), its items under the read's layout. A read that isn't a view takes the value whatever its layout, as a recording replayed at new lengths reads each value.
 fn through<'a>(value: &'a Value, read: &Read, nodes: &[Node]) -> Cow<'a, Value> {
     if !read.view(nodes) { Cow::Borrowed(value) } else { Cow::Owned(value.relaid(read.layout.clone()).expect("a view has as many items as its node")) }
-}
-
-/// The value that `read` gives of its node's value in `values`, which stays there.
-pub(crate) fn read(program: &Program, values: &[Option<Value>], read: &Read) -> Value {
-    through(values[read.of].as_ref().expect("a read's node has its value"), read, &program.nodes).into_owned()
 }

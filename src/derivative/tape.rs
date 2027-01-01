@@ -1,4 +1,4 @@
-//! Reverse mode's tape. `linearized` runs a function once with each number of its argument seeded as the tangent of a dual, where the tangent is a tape value: a traced value whose role is `Role::Tape`. The rules then run as in forward mode, and their linear calls on tape values add steps to the tape's program in place of computing (`taped`, and `Traced`'s copies). `transpose` runs the program backwards from a cotangent of the result, each step's transpose an ordinary call, which gives the vector–Jacobian product. `Linearized::evaluated` runs it forwards on seed values (`run::values`), which gives a Jacobian–vector product without running the function again.
+//! Reverse mode's tape. `linearized` runs a function once with each number of its argument seeded as the tangent of a dual, where the tangent is a tape value: a traced value whose role is `Role::Tape`. The rules then run as in forward mode, and their linear calls on tape values add steps to the tape's program in place of computing (`taped`, and `Traced`'s copies). `transpose` runs the program backwards from a cotangent of the result, each step's transpose an ordinary call, which gives the vector–Jacobian product. `Linearized::evaluated` runs it forwards on seed values (`run::eval`), which gives a Jacobian–vector product without running the function again.
 //!
 //! A tape value has no items, so reading them is a bug (`Traced::storage`). Tape values live only in the tangents of duals, and only code that handles tangents meets them.
 use super::{complex, dual, numbers, numeric, packed, split, strip, zeros};
@@ -47,7 +47,7 @@ impl Linearized {
     /// The derivative along `seeds`, one for each part.
     pub(crate) fn evaluated(&self, seeds: &[Value], span: &Span) -> Result<Value, Error> {
         let Some(tape) = &self.tape else { return super::float_zeros(&self.value) };
-        run::replay(tape, &crate::program::planned(tape), &seeds.iter().collect::<Vec<_>>(), span)
+        run::eval(tape, &seeds.iter().collect::<Vec<_>>(), span)
     }
 
     /// `u` times the Jacobian, with the argument's layout.
@@ -154,7 +154,7 @@ fn transpose(tape: &Program, u: Value, seeds: usize, span: &Span) -> Result<Vec<
             Origin::Step(step) if step.reads().any(|i| values[i].is_none()) => None,
             Origin::Step(step) => {
                 let value = |i: usize| values[i].as_ref().expect("a coefficient's operands have their values");
-                Some(run::copy_read(step, &value, &node.desc, span).unwrap_or_else(|| run::run(step, nodes, &value, None, &node.desc, span))?)
+                Some(run::run(step, nodes, &value, None, true, &node.desc, span)?)
             }
         };
     }

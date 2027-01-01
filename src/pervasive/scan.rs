@@ -45,9 +45,8 @@ pub(crate) fn inverse_scan(p: Primitive, right: &Value, seed: Option<&Value>, ax
     if matches!(p, Primitive::Arithmetic(Arithmetic::Times | Arithmetic::Divide))
         && [Some(right), seed].into_iter().flatten().any(|v| v.view().is_none_or(Buffer::any_fill)) { return None; }
     let (p, flip) = match p {
-        Primitive::Compare(Comparison::Equal | Comparison::NotEqual) | Primitive::Arithmetic(Arithmetic::Minus | Arithmetic::Divide) => (p, false),
-        Primitive::Arithmetic(Arithmetic::Plus) => (Primitive::Arithmetic(Arithmetic::Minus), true),
-        Primitive::Arithmetic(Arithmetic::Times) => (Primitive::Arithmetic(Arithmetic::Divide), true), _ => return None
+        Primitive::Compare(Comparison::Equal | Comparison::NotEqual) => (p, false), Primitive::Arithmetic(_) => crate::primitive::dyadic_inverse(p, true)?,
+        _ => return None
     };
     let plan = scan_plan(p, right, seed);
     let numeric = plan.numeric;

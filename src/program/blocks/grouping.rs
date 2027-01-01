@@ -47,7 +47,7 @@ fn planned(program: &Program, units: Vec<Unit>) -> Plan {
 
 /// Nodes that one unit can compute: elementwise steps on values of one item count, the copies through which they read arrays made outside the group, and then a fold of the last step, which ends the group.
 #[derive(Default)]
-struct Group { items: Option<usize>, nodes: Vec<usize>, steps: usize, copies: bool, closed: bool }
+struct Group { items: Option<usize>, nodes: Vec<usize>, steps: usize, closed: bool }
 
 impl Group {
     /// Whether node `j` joins the group, which it then does.
@@ -57,11 +57,7 @@ impl Group {
         if self.closed { return false; }
         // A copy that only short folds read (`sources`) joins without items: the stage reads its source at each folded position and never makes it.
         if let Step::Copy { of, .. } = *step && sources(program, readers, j) && (!self.nodes.contains(&of) && input(program, of)
-                || self.nodes.contains(&of) && matches!(program.nodes[of].origin, Origin::Step(Step::Copy { .. }))) {
-                    self.copies = true;
-                    self.nodes.push(j);
-                    return true;
-                }
+                || self.nodes.contains(&of) && matches!(program.nodes[of].origin, Origin::Step(Step::Copy { .. }))) { self.nodes.push(j); return true; }
         // A short fold of a copy in the group gives steps of the group, which later steps read. The first of two short folds gives no items: the second's steps give both folds.
         if let Some((copy, _)) = short_fold(program, j) && self.nodes.contains(&copy) {
             if !partial(program, readers, j) {
@@ -101,7 +97,7 @@ impl Group {
         if fits {
             self.items.get_or_insert(items);
             self.nodes.push(j);
-            match step { Step::Copy { .. } => self.copies = true, _ => self.steps += 1 }
+            if !matches!(step, Step::Copy { .. }) { self.steps += 1; }
         }
         fits
     }
@@ -110,13 +106,27 @@ impl Group {
         let node = &program.nodes[read.of];
         self.nodes.contains(&read.of) || node.desc.atom || readable(node.desc.dtype())
     }
-    /// Adds the group's nodes to `units`, leaving the group empty: a block stage where the group forms one (`stages`), or each node on its own. A copy that a node outside the stage reads also runs on its own before the stage, for that node. A shape with no items takes its nodes one at a time, where a fold of no items gives the reduction's unit, such as 0 for a sum, rather than its identity, -0.0, at which a stage's fold starts.
+    /// Adds the group's nodes to `units`, leaving the group empty: a block stage where the group forms one (`stages`), or each node on its own. Copies unread by the group's own steps, or also read outside the stage, run on their own before the stage and are omitted from its fallback plan. A shape with no items takes its nodes one at a time, where a fold of no items gives the reduction's unit, such as 0 for a sum, rather than its identity, -0.0, at which a stage's fold starts.
     fn finish(&mut self, program: &Program, readers: &[Vec<usize>], units: &mut Vec<Unit>) {
-        let Group { items, nodes, steps, copies, closed } = std::mem::take(self);
-        if !items.is_some_and(|n| n > 0) || !stages(steps, closed, copies) { units.extend(nodes.into_iter().map(Unit::Node)); return; }
+        let Group { items, nodes, steps, closed } = std::mem::take(self);
+        if !items.is_some_and(|n| n > 0) { units.extend(nodes.into_iter().map(Unit::Node)); return; }
         let copy = |j: usize| matches!(program.nodes[j].origin, Origin::Step(Step::Copy { .. }));
-        let before: Vec<usize> = nodes.iter().copied().filter(|&j| copy(j) && (program.takes(j) || readers[j].iter().any(|r| !nodes.contains(r)))).collect();
-        let Some(unit) = Blocks::new(program, readers, &nodes, items.unwrap_or(0)).map(Unit::Blocks) else {
+        let mut used = vec![false; nodes.len()];
+        for (k, &j) in nodes.iter().enumerate().rev() {
+            if (!copy(j) || used[k]) && let Origin::Step(step) = &program.nodes[j].origin {
+                for i in step.reads() { if let Some(m) = nodes[..k].iter().position(|&n| n == i) { used[m] = true; } }
+            }
+        }
+        let members: Vec<usize> = nodes.iter().enumerate().filter_map(|(k, &j)| (!copy(j) || used[k]).then_some(j)).collect();
+        if !stages(steps, closed, members.iter().any(|&j| copy(j))) { units.extend(nodes.into_iter().map(Unit::Node)); return; }
+        let mut emit_before: Vec<bool> =
+            nodes.iter().enumerate().map(|(k, &j)| copy(j) && (!used[k] || program.takes(j) || readers[j].iter().any(|r| !members.contains(r)))).collect();
+        for (k, &j) in nodes.iter().enumerate().rev() {
+            if emit_before[k] && let Origin::Step(Step::Copy { of, .. }) = program.nodes[j].origin && let Some(m) = nodes[..k].iter().position(|&n| n == of)
+                && copy(of) { emit_before[m] = true; }
+        }
+        let before: Vec<usize> = nodes.iter().zip(&emit_before).filter_map(|(&j, &b)| b.then_some(j)).collect();
+        let Some(unit) = Blocks::new(program, readers, members, items.unwrap_or(0)).map(Unit::Blocks) else {
             units.extend(nodes.into_iter().map(Unit::Node));
             return;
         };

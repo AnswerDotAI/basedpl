@@ -624,11 +624,11 @@ pub(crate) static FORCING: LazyLock<Span> = LazyLock::new(|| Span { source: Sour
 
 /// The value of `program`'s result, run by its plan's units (`program::planned`) after its maps move to the storage order that their operands and readers need (`program::layout::reorder`). A program whose only step gives its result, as a lone call forced at once makes, runs that step on its own with no plan (`run::lone`). Each output's value becomes the items of the pending array that `kept` gives for it, which no `forced` row counts. An error from a call inside the program stops the run. The pending array that holds `program` keeps its own nodes. On failure, each uncomputed output's owner recovers a program for that output, including only its dependencies.
 fn replayed(program: &Program, kept: &[Arc<Pending>]) -> Result<Value, Error> {
-    if let Some(value) = run::lone(program, &[], &FORCING) { return value; }
+    if let Some(value) = run::lone(program, &[], true, &FORCING) { return value; }
     let moved = crate::program::layout::reorder(program);
     let program = moved.as_ref().unwrap_or(program);
-    let mut values = match run::values(program, &crate::program::planned(program), &[], &FORCING) {
-        Ok(values) => values,
+    let (result, outputs) = match run::execute(program, &crate::program::planned(program), &[], &FORCING) {
+        Ok(out) => out,
         Err(error) => {
             for (pending, &j) in kept.iter().zip(&program.outputs) {
                 if !pending.is_forced() { pending.put(Program::at(program.nodes.iter().cloned().collect(), j).live()); }
@@ -636,13 +636,8 @@ fn replayed(program: &Program, kept: &[Arc<Pending>]) -> Result<Value, Error> {
             return Err(error);
         }
     };
-    // Where two pending arrays compute the same items, their outputs share one node: each use before its last takes a clone.
-    for (k, (pending, &j)) in kept.iter().zip(&program.outputs).enumerate() {
-        let again = j == program.result.of || program.outputs[k + 1..].contains(&j);
-        let value = if again { values[j].clone() } else { values[j].take() }.expect("an output's value");
-        pending.result.set(pending.items(value)).expect("a pending array computes its items once");
-    }
-    Ok(run::taken(program, &mut values, &program.result))
+    for (pending, value) in kept.iter().zip(outputs) { pending.result.set(pending.items(value)).expect("a pending array computes its items once"); }
+    Ok(result)
 }
 
 /// The fold of a pending array along `axes[0]`, as `+/`, `⌈⌿` or a fold with an axis reduces it, computed block by block: the array's program with a `Fold` step, which a block stage runs. A view of all of a pending array's items folds the same way, by its own shape. Where another array also holds the array, as a name does, the same pass stores its items as an output of the program, and every later read uses them. Otherwise the fold never builds the array, and leaves its program in it, so a later read still computes the items, as the other tine of `(⊢÷+/)` does. A copy of windows folded along an axis that steps through its source folds through `pervasive::fold` instead, which rustymath runs as sliding folds over the source, whether or not another array holds it, except a short fold of windows over a pending copy, such as padding (`staged`). That fold runs as a block stage that reads the source through both copies, where sliding would first make the padded copy. The result holds the lanes' results by the fold's shape, which the fold's caller lays out (`folded` in `eval::operators`). A copy folds through its map where the caller's kernel can (`pervasive::mapped_fold`): `None` for a copy that no call moves under, which stays pending for the caller's kernel to read. A copy that repeats items, as a broadcast does, folds its source instead, where `program::contraction::fold_of_copy` allows. A seed, where the fold has one, joins each lane as its last item (`Step::Fold`), and a seeded fold never slides. A `+` fold of a `×` whose operands read their sources through affine maps runs as one product instead, which leaves the `×` pending (`program::contraction`). With several `axes`, the product folds along all of them, and the result keeps the array's other axes. The result comes with the number of `axes` it folds along. Where no product computes that fold, the fold runs along the first of them as above, because by then the pending arrays that the program reads have gathered into it, which can't be undone. Also `None` where no block stage takes the fold, after computing the array's items as usual. A program that fails returns its error, with the pending array's program restored for a later read.
