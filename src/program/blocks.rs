@@ -42,11 +42,6 @@ pub(crate) use grouping::*;
 use items::*;
 #[cfg(native_jit)] use record::*;
 
-/// The most arrays or stored values that a compiled part takes. A run passes them to the kernel in fixed arrays on its stack.
-#[cfg(native_jit)] const MOST: usize = 16;
-/// The most scalar slots that a compiled part takes: its scalars and strides, two for runs, then its constants (`jit::Kernel::constants`).
-#[cfg(native_jit)] const SCALARS: usize = 64;
-
 /// The fewest items of a run, and the largest stride in items, at which a compiled part reads an input run by run in place of a copy (`Reading::Tabled`). Starting each run costs the kernel a few instructions, and reads far apart miss the cache, where the copy reads the source in blocks. Where the stage's fold has a kernel that folds floats, a run must also hold one item for each of its running totals, 32 (`jit::Kernel::totals`). A shorter run never reaches the loop that steps them all, and its chain of steps of one vector of totals reads slower than the copy. On this Mac on 27 October 2026, `+/,2×a+⊗b`, where `a` repeats over `b`'s f64 items, cost 360 and 351 ps an item from the table for repeats of 16 and 24 against 342 and 305 through the copy, and 153 against 280 for repeats of 32, and rows of 16 and 24 items in `+/,2×[0 1]↓m` cost 319 and 317 against 214 and 210. Without the fold, the table is faster from 16 items: `2×a+⊗b` cost 228 and 203 against 351 and 297 through the copy, and rows of 16 and 32 bytes in `2ₓ₁×[0 1]↓u` cost 72 against 154 and 107. `2×⍉t` with rows of 64 f64 items cost 8.96 copies read at their stride against 3.81 through the copy.
 #[cfg(native_jit)] const RUNS: usize = 16;
 #[cfg(native_jit)] const STRIDE: usize = 16;
@@ -170,13 +165,18 @@ enum Operand { Input(usize), Constant(usize), Identity(Reduce), Step(usize) }
 /// A fold by `p` over `[outer, len, inner]` lanes. `desc` describes its published totals, including atom versus rank-0 array. The kernel folds at the last step's computing type; `seed` is the node taken as each total's last item.
 struct BlockFold { j: usize, p: Primitive, dims: [usize; 3], desc: Desc, seed: Option<usize>, numeric: Numeric, settings: Settings, kernel: Option<Kernel> }
 
+/// The most array or output slots that `Blocks::arguments` holds on the stack.
+#[cfg(native_jit)] const MOST: usize = 16;
+/// The most scalar slots that `Blocks::arguments` holds on the stack: scalars, strides, two run descriptors and constants.
+#[cfg(native_jit)] const SCALARS: usize = 64;
+
 /// A kernel and its code, compiled once, the first time a stage asks for it (`Blocks::compiles`). A kernel that fails to compile keeps its failure, and isn't tried again.
 #[cfg(native_jit)]
-struct Compiling { kernel: jit::Kernel, code: OnceLock<Option<Arc<jit::Compiled>>> }
+struct Compiling { kernel: jit::Kernel, constants: Box<[u64]>, code: OnceLock<Option<Arc<jit::Compiled>>> }
 
 #[cfg(native_jit)]
 impl Compiling {
-    fn new(kernel: jit::Kernel) -> Self { Compiling { kernel, code: OnceLock::new() } }
+    fn new(kernel: jit::Kernel) -> Self { let constants = kernel.constants().collect(); Compiling { kernel, constants, code: OnceLock::new() } }
 
     /// The kernel's code, compiled now where it isn't yet. `•explain` records a compile that no other stage made, with the glyphs that `glyphs` gives and the compile's time. `None` where the kernel doesn't compile.
     fn compiled(&self, glyphs: impl FnOnce() -> String) -> Option<&Arc<jit::Compiled>> {
@@ -194,19 +194,19 @@ impl Compiling {
 /// A run of a stage's steps, `steps`, which the kernel in `lowered` computes in one call where the stage runs compiled. Otherwise each step runs on its precompiled kernel. A stage's parts cover its steps in order.
 struct Part { steps: Range<usize>, #[cfg(native_jit)] lowered: Option<Lowered> }
 
-/// A compiled part: its kernel, what the kernel reads as arrays and as scalars, among them each strided array's stride, in the kernel's order, and where it stores each value that leaves the part, in the kernel's order.
+/// A compiled part: its kernel, one source per non-constant `kernel.inputs` entry in input order, and where it stores each value that leaves the part.
 #[cfg(native_jit)]
-struct Lowered { code: Compiling, arrays: Vec<Operand>, scalars: Vec<Scalar>, stores: Vec<Store> }
+struct Lowered { code: Compiling, inputs: Vec<Source>, stores: Vec<Store> }
 
 /// Where a compiled part stores a step's items for a run: the step's buffer, which a later part reads and from which a stored step goes to its output; the step's output in `outs`; or the stage's last step's slots or the block that the fold reads, which come last.
 #[cfg(native_jit)]
 #[derive(Clone, Copy)]
 enum Store { Buffer(usize), Out(usize), Last }
 
-/// Where a compiled part reads a scalar: input `k`, which each run reads as one item, step `s`'s constant operand `o`, at the step's type, or the stride of strided input `k`'s run.
+/// Where a compiled part reads a non-constant `jit::Input`: an array operand (including tabled runs and strides), a scalar input, or step `s`'s constant operand `o`.
 #[cfg(native_jit)]
 #[derive(Clone, Copy)]
-enum Scalar { Input(usize), Constant(usize, usize), Stride(usize) }
+enum Source { Array(Operand), ScalarInput(usize), Constant(usize, usize) }
 
 /// What `Blocks::new` collects from `members`, the nodes of its group: the stage's inputs, constants and steps.
 struct Collected<'a> { program: &'a Program, members: &'a [usize], block: usize, inputs: Vec<Input>, constants: Vec<usize>, steps: Vec<BlockStep> }
@@ -267,11 +267,11 @@ impl Collected<'_> {
 
 impl Blocks {
     /// The block stage that computes `members`, the nodes of a group of `n` items, with compiled parts where its steps lower (`parted`). A step that a node outside the stage reads, or whose value the caller takes (`Program::takes`), is stored. `None` where a step reads a step of the stage through a map other than the identity, or a copy's map doesn't compose with agreement's.
-    fn new(program: &Program, readers: &[Vec<usize>], members: &[usize], n: usize) -> Option<Self> {
+    fn new(program: &Program, readers: &[Vec<usize>], nodes: Vec<usize>, n: usize) -> Option<Self> {
         let sizes = crate::settings::sizes();
-        let mut c = Collected { program, members, block: sizes.block, inputs: Vec::new(), constants: Vec::new(), steps: Vec::new() };
+        let mut c = Collected { program, members: &nodes, block: sizes.block, inputs: Vec::new(), constants: Vec::new(), steps: Vec::new() };
         let mut fold = None;
-        for &j in members {
+        for &j in &nodes {
             let node = &program.nodes[j];
             let Origin::Step(step) = &node.origin else { return None };
             let shape = node.desc.shape();
@@ -300,7 +300,7 @@ impl Blocks {
                 Step::Copy { .. } => {}
                 &Step::Fold { p, axis, ref of, ref seed, numeric, .. } => match short_fold(program, j) {
                     // The first of two short folds runs as the second's steps.
-                    Some(_) if partial(program, readers, j) && readers[j].iter().all(|r| members.contains(r)) => {}
+                    Some(_) if partial(program, readers, j) && readers[j].iter().all(|r| nodes.contains(r)) => {}
                     Some((copy, axes)) => {
                         if node.desc.layout.count() != n { return None; }
                         c.window(j, p, copy, &axes, numeric)?;
@@ -320,7 +320,7 @@ impl Blocks {
         let last = steps.len().checked_sub(1)?;
         let stores: Vec<usize> = (0..steps.len()).filter(|&s| {
             let j = steps[s].j;
-            steps.get(s + 1).is_none_or(|t| t.j != j) && (program.takes(j) || readers[j].iter().any(|r| !members.contains(r)))
+            steps.get(s + 1).is_none_or(|t| t.j != j) && (program.takes(j) || readers[j].iter().any(|r| !nodes.contains(r)))
         }).collect();
         if fold.is_none() && !stores.contains(&last) { return None; }
         // A comparison at a float width that only steps at float widths read writes 1 and 0 as floats of its width, which those steps read as they read floats.
@@ -341,11 +341,11 @@ impl Blocks {
         let converted = steps.iter().map(|s| {
             s.constants(|k| match &program.nodes[constants[k]].origin { Origin::Held(v) => v.as_number(), _ => None })
         }).collect();
-        let glyphs = members.iter().filter_map(|&j| match &program.nodes[j].origin { Origin::Step(step) => Some(step.glyph()), _ => None }).collect();
+        let glyphs = nodes.iter().filter_map(|&j| match &program.nodes[j].origin { Origin::Step(step) => Some(step.glyph()), _ => None }).collect();
         let mut b = Blocks { n, laid: Laid::new(sizes, &inputs, n, count, size), direct: ReadPlan::input(0, n),
             single: ReadPlan::copy(0, 1, Mapping::Single, n, Missing::Default), extra: stores.into_iter().filter(|&s| s != last || fold.is_some()).collect(),
-            #[cfg(native_jit)] plain: inputs.iter().all(|x| matches!(*x.map, Mapping::Single | Mapping::Linear(1))), nodes: members.to_vec(), inputs, constants,
-            steps, fold, slots, kinds, converted, glyphs, parts: Vec::new(), #[cfg(native_jit)] folding: None, #[cfg(native_jit)] declines: Vec::new(),
+            #[cfg(native_jit)] plain: inputs.iter().all(|x| matches!(*x.map, Mapping::Single | Mapping::Linear(1))), nodes, inputs, constants, steps, fold,
+            slots, kinds, converted, glyphs, parts: Vec::new(), #[cfg(native_jit)] folding: None, #[cfg(native_jit)] declines: Vec::new(),
             #[cfg(native_jit)] tables: Vec::new() };
         #[cfg(native_jit)]
         {
@@ -524,7 +524,7 @@ impl Blocks {
     fn lowered(&self, steps: Range<usize>, program: &Program) -> Result<Lowered, Option<usize>> {
         let (run, last) = (self.laid.sizes.run, self.steps.len() - 1);
         let mut kernel = jit::Kernel { inputs: Vec::new(), steps: Vec::new(), stores: Vec::new(), folds: Vec::new() };
-        let (mut arrays, mut scalars, mut stores) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut inputs, mut stores) = (Vec::new(), Vec::new());
         // The kernel's input for each operand from outside the part, at each type that reads it, and the kernel's step that gives each step of the part.
         let (mut taken, mut index): (Vec<(Operand, jit::Ty, usize)>, Vec<usize>) = (Vec::new(), Vec::new());
         for s in steps.clone() {
@@ -536,22 +536,17 @@ impl Blocks {
                     let (mut value, u) = if let Operand::Step(r) = operand && steps.contains(&r) {
                         (jit::Value::Step(index[r - steps.start]), self.steps[r].made())
                     } else {
-                        let (u, scalar) = match operand {
-                            Operand::Constant(_) | Operand::Identity(_) => (step.at, Some(Scalar::Constant(s, o))), Operand::Input(k) => (
+                        let (u, source) = match operand {
+                            Operand::Constant(_) | Operand::Identity(_) => (step.at, Source::Constant(s, o)), Operand::Input(k) => (
                                 program.nodes[self.inputs[k].of].desc.dtype(),
-                                one_item(&self.inputs[k].map, self.laid.reads[k], run).then_some(Scalar::Input(k))),
-                            Operand::Step(r) => (self.steps[r].made(), None)
+                                if one_item(&self.inputs[k].map, self.laid.reads[k], run) { Source::ScalarInput(k) } else { Source::Array(operand) }),
+                            Operand::Step(r) => (self.steps[r].made(), Source::Array(operand))
                         };
                         let t = jit::Ty::of(u)?;
                         let input = taken.iter().find(|h| h.0 == operand && h.1 == t).map(|h| h.2).unwrap_or_else(|| {
-                            kernel.inputs.push(match scalar {
-                                Some(scalar) => { scalars.push(scalar); jit::Input::Scalar(t) }
-                                None => {
-                                    arrays.push(operand);
-                                    let read = self.read(operand);
-                                    if let (jit::Read::Runs(jit::Within::Strided), Operand::Input(k)) = (read, operand) { scalars.push(Scalar::Stride(k)); }
-                                    jit::Input::Array(t, read)
-                                }
+                            inputs.push(source);
+                            kernel.inputs.push(match source {
+                                Source::Array(op) => jit::Input::Array(t, self.read(op)), Source::ScalarInput(_) | Source::Constant(..) => jit::Input::Scalar(t)
                             });
                             taken.push((operand, t, kernel.inputs.len() - 1));
                             kernel.inputs.len() - 1
@@ -597,8 +592,9 @@ impl Blocks {
             };
             lower().ok_or(Some(s))?;
         }
-        if arrays.len().max(kernel.stores.len()) > MOST || scalars.len() + 2 + kernel.constants().count() > SCALARS { return Err(None); }
-        Ok(Lowered { code: Compiling::new(kernel), arrays, scalars, stores })
+        let [arrays, scalars, stores_n, _] = kernel.slots();
+        if arrays.max(stores_n) > MOST || scalars > SCALARS { return Err(None); }
+        Ok(Lowered { code: Compiling::new(kernel), inputs, stores })
     }
 
     /// The last step's items for the whole stage, which each block writes straight into their slots, in ranges of whole blocks that split across threads. `None` where a kernel fails.
@@ -697,7 +693,7 @@ impl Blocks {
         ok
     }
 
-    /// Runs a stage of one compiled part over a stretch of whole blocks from the start of `range` in one call, and gives where the stretch ends. Its steps keep their values in registers, which need no blocks that fit in the cache. A stage with no fold whose inputs read in place (`plain`) computes the whole range. A stage with a fold runs its folding kernel on the blocks that come in one run and lie in one lane along the last axis, and `last`'s fold gets each block's total with the block's position. It takes one block where an input doesn't read in place, so that it copies no more than a block of each input. `None`, having written nothing, where the stage has other parts or doesn't run compiled, the first block doesn't qualify, or the folding kernel doesn't take blocks of the stage's size (`jit::Compiled::takes`).
+    /// Runs a stage of one compiled part over a stretch of whole blocks from the start of `range` in one call, and gives where the stretch ends. Its steps keep their values in registers, which need no blocks that fit in the cache. A stage with no fold whose inputs read in place (`plain`) computes the whole range. A stage with a fold runs its folding kernel on the blocks that come in one run and lie in one lane along the last axis, and `last`'s fold gets each block's total with the block's position. It takes one block where an input doesn't read in place, so that it copies no more than a block of each input. `None`, having written nothing, where the stage has other parts or doesn't run compiled, or the first block doesn't qualify.
     #[cfg(native_jit)]
     fn over(&self, range: Range<usize>, run: &Run<'_>, copies: &mut [Buffer], outs: &[Option<Shared>], last: &mut Last<'_, '_>) -> Option<usize> {
         let [Part { lowered: Some(lowered), .. }] = &self.parts[..] else { return None };
@@ -706,7 +702,6 @@ impl Blocks {
             Last::Fold(fold) => {
                 let folding = self.folding.as_ref()?;
                 let (code, [_, len, inner], block) = (folding.code()?, self.fold.as_ref()?.dims, self.laid.block);
-                if !code.takes(block) { return None; }
                 let takes = |from: usize| {
                     let n = block.min(range.end - from);
                     inner == 1 && from % len + n <= len && self.laid.reads.iter().all(|r| r.end(from, true) >= from + n)
@@ -716,10 +711,10 @@ impl Blocks {
                 let n = to - range.start;
                 if n == 0 { return None; }
                 let got = self.prepared(run, copies, range.start, n)?;
-                let (arrays, scalars, places, a, c) = self.arguments(lowered, run, &got, &mut [], range.start, n, outs)?;
+                let (arrays, scalars, places, a, s) = self.arguments(lowered, run, &got, &mut [], range.start, n, outs)?;
                 let mut totals = vec![0; n.div_ceil(block)];
                 // SAFETY: as in `called`, with no place for the last step, which the kernel folds.
-                unsafe { code.run(n, block, &arrays[..a], &scalars[..c], &places[..lowered.stores.len() - 1], &mut totals) };
+                unsafe { code.run(n, block, &arrays[..a], &scalars[..s], &places[..lowered.stores.len() - 1], &mut totals) };
                 ran_compiled(n);
                 for (k, &total) in totals.iter().enumerate() {
                     let from = range.start + k * block;
@@ -742,13 +737,13 @@ impl Blocks {
     ) -> bool {
         use rustymath::buffer::OutputItem;
         let Some(code) = lowered.code.code() else { return false };
-        let Some((arrays, scalars, mut places, a, c)) = self.arguments(lowered, run, got, bufs, from, n, outs) else { return false };
+        let Some((arrays, scalars, mut places, a, s)) = self.arguments(lowered, run, got, bufs, from, n, outs) else { return false };
         let k = lowered.stores.len();
         let ends = matches!(lowered.stores.last(), Some(Store::Last));
         let mut call = |to: *mut u8| {
             if ends { places[k - 1] = to; }
             // SAFETY: each array holds the run's `n` items of its type, and each place has room for `n` items of its step's type (`arguments`).
-            unsafe { code.run(n, n, &arrays[..a], &scalars[..c], &places[..k], &mut []) };
+            unsafe { code.run(n, n, &arrays[..a], &scalars[..s], &places[..k], &mut []) };
             ran_compiled(n);
         };
         match (ends, last) {
@@ -781,69 +776,73 @@ impl Blocks {
         true
     }
 
-    /// A compiled part's arguments for the run of items from item `from`: each array, from an input's items in `got`, a tabled input's item 0 and table, or an earlier part's buffer in `bufs`, then each scalar, from an input's one item in `got`, a tabled input's stride or the run's constants, in its 8-byte slot (`Item::slot`), with the runs' length and the items left in the first run after them where the part reads runs, then the place of each value that leaves the part, emptying each buffer that it writes, and the counts of array and scalar slots. The stage's last step's place is left for the caller. `None` where an input's items don't come as the kernel reads them.
+    /// A compiled part's packed ABI arguments for the run of `n` items from item `from`, emptying each buffer that it writes. The stage's last step's place is left for the caller. `None` where an input's items don't come as the kernel reads them.
     #[cfg(native_jit)]
     fn arguments(
         &self, lowered: &Lowered, run: &Run<'_>, got: &[View<'_>], bufs: &mut [Buffer], from: usize, n: usize, outs: &[Option<Shared>]
     ) -> Option<([*const u8; MOST], [u64; SCALARS], [*mut u8; MOST], usize, usize)> {
-        let (mut arrays, mut a, mut runs) = ([std::ptr::null::<u8>(); MOST], 0, None);
-        for (&operand, t) in lowered.arrays.iter().zip(lowered.code.kernel.inputs.iter().filter_map(|i| match *i {
-            jit::Input::Array(t, _) => Some(t), _ => None
-        })) {
-            if let Operand::Input(k) = operand && jit::Ty::of(run.inputs[k].view.dtype()) != Some(t) { return None; }
-            // Tabled reads still point at the source buffer, so its actual type must be checked before either ABI branch.
-            if let jit::Read::Runs(_) = self.read(operand) {
-                let Operand::Input(k) = operand else { return None };
-                let (Reading::Tabled, Some((len, _, starts))) = (self.laid.reads[k], self.tables[k].as_ref()) else { return None };
-                *arrays.get_mut(a)? = run.inputs[k].view.as_ptr();
-                *arrays.get_mut(a + 1)? = starts.get(from / len..)?.as_ptr().cast::<u8>();
-                runs = Some([*len as u64, (len - from % len) as u64]);
-                a += 2;
-                continue;
+        let (mut arrays, mut a, mut scalars, mut s, mut runs) = ([std::ptr::null(); MOST], 0, [0; SCALARS], 0, None);
+        let mut sources = lowered.inputs.iter();
+        for &input in &lowered.code.kernel.inputs {
+            match input {
+                jit::Input::Constant(..) => continue,
+                jit::Input::Array(t, read) => {
+                    let &Source::Array(operand) = sources.next()? else { return None };
+                    if let jit::Read::Runs(within) = read {
+                        let Operand::Input(k) = operand else { return None };
+                        if jit::Ty::of(run.inputs[k].view.dtype()) != Some(t) { return None; }
+                        let (Reading::Tabled, Some((len, step, starts))) = (self.laid.reads[k], self.tables[k].as_ref()) else { return None };
+                        *arrays.get_mut(a)? = run.inputs[k].view.as_ptr();
+                        *arrays.get_mut(a + 1)? = starts.get(from / len..)?.as_ptr().cast();
+                        a += 2;
+                        if within == jit::Within::Strided {
+                            *scalars.get_mut(s)? = *step as u64;
+                            s += 1;
+                        }
+                        runs = Some([*len as u64, (len - from % len) as u64]);
+                    } else {
+                        let view = match operand { Operand::Input(k) => got[k], Operand::Step(r) => bufs[self.slots[r]?].view(), _ => return None };
+                        if jit::Ty::of(view.dtype()) != Some(t) || view.len() < n { return None; }
+                        *arrays.get_mut(a)? = view.as_ptr();
+                        a += 1;
+                    }
+                }
+                jit::Input::Scalar(t) => {
+                    let item = match *sources.next()? {
+                        Source::ScalarInput(k) => {
+                            let v = got[k];
+                            if jit::Ty::of(v.dtype()) != Some(t) { return None; }
+                            v
+                        }
+                        Source::Constant(s, o) => run.constants[s][o].as_ref()?.view()?,
+                        Source::Array(_) => return None,
+                    };
+                    if item.len() != 1 { return None; }
+                    *scalars.get_mut(s)? = with_item!(item.dtype(), A => A::of(item).expect("a scalar slot has its argument's dtype")[0].slot());
+                    s += 1;
+                }
             }
-            let view = match operand {
-                Operand::Input(k) => got[k], Operand::Step(r) => bufs[self.slots[r]?].view(), Operand::Constant(_) | Operand::Identity(_) => return None
-            };
-            if jit::Ty::of(view.dtype()) != Some(t) || view.len() < n { return None; }
-            *arrays.get_mut(a)? = view.as_ptr();
-            a += 1;
         }
-        let mut scalars = [0; SCALARS];
-        let types = lowered.code.kernel.inputs.iter().filter_map(|input| match *input {
-            jit::Input::Scalar(t) => Some(Some(t)), jit::Input::Array(_, jit::Read::Runs(jit::Within::Strided)) => Some(None), _ => None
-        });
-        for ((slot, &scalar), ty) in scalars.iter_mut().zip(&lowered.scalars).zip(types) {
-            let item = match scalar {
-                Scalar::Input(k) => got[k], Scalar::Constant(s, o) => run.constants[s][o].as_ref()?.view()?,
-                Scalar::Stride(k) => { *slot = self.tables[k].as_ref()?.1 as u64; continue; }
-            };
-            if item.len() != 1 { return None; }
-            if matches!(scalar, Scalar::Input(_)) && jit::Ty::of(item.dtype()) != ty { return None; }
-            *slot = with_item!(item.dtype(), A => A::of(item).expect("a scalar slot has its argument's dtype")[0].slot());
-        }
-        let mut c = lowered.scalars.len();
         if let Some(runs) = runs {
-            scalars.get_mut(c..c + 2)?.copy_from_slice(&runs);
-            c += 2;
+            scalars.get_mut(s..s + 2)?.copy_from_slice(&runs);
+            s += 2;
         }
-        for bits in lowered.code.kernel.constants() {
-            *scalars.get_mut(c)? = bits;
-            c += 1;
-        }
-        let mut places = [std::ptr::null_mut::<u8>(); MOST];
+        scalars.get_mut(s..s + lowered.code.constants.len())?.copy_from_slice(&lowered.code.constants);
+        s += lowered.code.constants.len();
+        let mut places = [std::ptr::null_mut(); MOST];
         for (place, &store) in places.iter_mut().zip(&lowered.stores) {
             *place = match store {
                 Store::Buffer(s) => {
-                    let buffer = &mut bufs[self.slots[s]?];
-                    buffer.clear();
-                    buffer.as_mut_ptr()
+                    let b = &mut bufs[self.slots[s]?];
+                    b.clear();
+                    b.as_mut_ptr()
                 }
                 // SAFETY: each output has room for the stage's `n` items, and this run writes its items from `from`.
                 Store::Out(s) => unsafe { outs[s].as_ref()?.0.add(from * self.steps[s].made().bytes()) },
                 Store::Last => std::ptr::null_mut(),
             };
         }
-        Some((arrays, scalars, places, a, c))
+        Some((arrays, scalars, places, a, s))
     }
 
     /// Geometry-normalized spans for the compiled ABI, at their actual storage dtype. Native steps use the same reads directly.

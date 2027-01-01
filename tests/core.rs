@@ -660,3 +660,19 @@ fn numeric_scripts_share_rank_index_and_power() {
     assert_eq!(strand.kind, "Strand");
     assert_eq!(strand.children.iter().map(|n| &"2 3²"[n.range.clone()]).collect::<Vec<_>>(), ["2", "3²"]);
 }
+
+#[test]
+fn inverse_batch_and_blocks_regressions() {
+    let s = Session::new();
+    for (expr, want) in [
+        (r#"a←["row":"a" "b" ; "col":"x" "y"] : [1 2 ◇ 3 4] ◇ a ≡ ⊃(⊃⍠"col"⁻) a"#, "$t"),
+        ("2↕⁻ (2↕[1 2 ◇ 3 4 ◇ 5 6])", "[1 2 ◇ 3 4 ◇ 5 6]"), ("2↣⊥⁻ 0.5", "[0.5]"), ("*⁻ₐ 2", "⊛2"), ("2π⁻ (2π 0.5)", "0.5"),
+        ("⌽⁻⍤1 [1 2 ◇ 3 4]", "[2 1 ◇ 4 3]"), ("{+/0 1=⁻ω}∂ 0 1", "0 0"),
+        (r#"r←•explain "{x←ω ◇ +/(,({x{α+2×ω}⁰ 1 2}⁰ 3 4))}∂ 1 2" ◇ [r.value; +/r.routes.calls×("batching"≡)¨r.routes.route]"#, "[2 2; 2ₓ]"),
+        ("f←{a←⌽ω ◇ b←ω+1 ◇ c←2×b ◇ 4↑c,a} ◇ _←f⍣3 (1 2 3 4) ◇ f∂ 1 2 3 4", "[2 0 0 0 ◇ 0 2 0 0 ◇ 0 0 2 0 ◇ 0 0 0 2]"),
+        ("f←{a←1⌽ω ◇ w←2↕a ◇ b←a+1 ◇ c←2×b ◇ (+/w),c} ◇ _←f¨10ρ⊂0.5+ι4 ◇ f∂ 1 2 3 4", "[0 1 1 0 ◇ 0 0 1 1 ◇ 1 0 0 1 ◇ 0 2 0 0 ◇ 0 0 2 0 ◇ 0 0 0 2 ◇ 2 0 0 0]"),
+    ] { equiv_in(&s, expr, want); }
+    fails_in(&s, "DOMAIN", &["([1; 0]↣×)⁻ [2; 0]", "0π⁻ 5", "(π↢0)⁻ 5", "2↣⊥⁻ ∞", "((100000000000000001ᵣ÷100000000000000000ᵣ)↣⊥)⁻ 1.0"]);
+    assert!(s.eval(r#"" " ×⁻ 5"#).error.unwrap().message.contains("numeric"));
+    fails_in(&s, "LIMIT", &["⍸⁻ [18446744073709551615ᵣ]"]);
+}

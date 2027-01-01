@@ -98,6 +98,8 @@ const CASES: &[Case] = &[
     case("{ω⊥1 2 3}", 0.5, 2.0, &[], Oracle::Complex),
     case("{ω⊥1 2 3}", 0.5, 2.0, &[3], Oracle::Complex),
     case("{+/,⊃[ω;2×ω]}", -2.0, 2.0, &[3], Oracle::Complex),
+    case("{([6 3]ρ1 3↕ω)+.×([3 2]ρ1 2 3 4 5 6)}", -2.0, 2.0, &[2, 5], Oracle::Complex),
+    case("{([9 8]ρ2 2↕ω)+.×([8 3]ρι24)}", -2.0, 2.0, &[4, 4, 2], Oracle::Complex),
 ];
 
 /// A small xorshift generator, so that each run draws the same points.

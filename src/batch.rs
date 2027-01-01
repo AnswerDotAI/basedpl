@@ -515,10 +515,10 @@ pub(crate) struct Arguments<T = (Value, usize)> { pub(crate) left: Option<T>, pu
 
 impl<T> Arguments<T> {
     fn iter(&self) -> impl Iterator<Item = &T> { self.left.iter().chain([&self.right]) }
-    /// `f` of each argument, or `None` where it gives none for one of them.
-    fn each<U>(self, mut f: impl FnMut(T) -> Option<U>) -> Option<Arguments<U>> {
-        let left = match self.left { Some(x) => Some(f(x)?), None => None };
-        Some(Arguments { left, right: f(self.right)? })
+    /// `f` of each argument, or `f`'s error for one of them.
+    fn try_map<U, E>(self, mut f: impl FnMut(T) -> Result<U, E>) -> Result<Arguments<U>, E> {
+        let left = self.left.map(&mut f).transpose()?;
+        Ok(Arguments { left, right: f(self.right)? })
     }
 }
 
@@ -538,20 +538,43 @@ enum Side { Batched(Value), Constant(Value) }
 /// How a batched try's run takes its level: it begins a batched run, or it widens batched run `level`, whose frame is `outer`, for a map inside that run (`transform::Levels::widen`). A widened run's frame is `outer` followed by the map's frame.
 enum Entry { Begin, Widen { level: u64, outer: Layout } }
 
-/// An argument whose cells have rank `rank`, as a side of a batched try that enters its run by `entry`, whose frame is `frame`, or `None` where the try can't batch it. An argument with no frame is a constant, which every cell reads whole. An argument with a frame, which its map laid over the map's frame, is a batch where it is compact. A batch has no names on its frame axes (`unnamed_frame`), as the run has none on its frame (`tried`). A widening lays each batch of the running run over `frame`, whether or not its cells have the map's frame (`laid_over`), and spreads a constant with a frame over the run's frame. It can't batch a value that carries another level's data.
-fn side((value, rank): (Value, usize), entry: &Entry, frame: &Layout) -> Option<Side> {
+/// An argument whose cells have rank `rank` as a side of a batched try that enters its run by `entry`, whose frame is `frame`, or the decline reason where the try can't batch it.
+fn side((value, rank): (Value, usize), entry: &Entry, frame: &Layout) -> Result<Side, &'static str> {
+    let too_large = |_| "an argument too large to lay over the frame";
     let value = match entry {
         Entry::Begin => value,
         Entry::Widen { level, outer } => {
             let value = joined(&value).unwrap_or(value);
             match value.carrier_at(*level).and_then(Carrier::batch) {
-                Some(b) => laid_over(&b.whole, b.whole.shape().len().checked_sub(rank).filter(|&axes| axes >= b.frame)?, frame).ok()?,
-                None if value.carried() => return None, None if value.shape().len() > rank => spread(&value, outer).ok()?, None => value
+                Some(b) => laid_over(&b.whole, b.frame + value.shape().len() - rank, frame).map_err(too_large)?,
+                None if value.newest().is_some_and(|m| m.id() >= *level) => return Err("an argument carrying another level"),
+                None if value.shape().len() > rank => spread(&value, outer).map_err(too_large)?, None => value
             }
         }
     };
-    if value.shape().len() == rank { return Some(Side::Constant(value)); }
-    value.template_dtype().is_some().then(|| Side::Batched(value.unnamed_frame(rank)))
+    if value.shape().len() == rank { return Ok(Side::Constant(value)); }
+    value.template_dtype().is_some().then(|| Side::Batched(value.unnamed_frame(rank))).ok_or("an argument that isn't compact")
+}
+
+/// One batched run of `operand` on the cells that `frame` lays out, entered by `entry`, returning the whole of the cells' results (`whole_over`).
+fn run(operand: &Function, sides: &Arguments<Side>, frame: &Layout, entry: &Entry, itemwise: bool, span: &Span) -> Result<Value, Ended> {
+    let call = |level: u64| -> Result<Value, Error> {
+        let wrapped = |side: &Side| match side { Side::Batched(v) => batch(level, v.clone(), frame.shape().len()), Side::Constant(c) => c.clone() };
+        let value = operand.call_array(sides.left.as_ref().map(wrapped).as_ref(), &wrapped(&sides.right), span)?;
+        // The run's cells share each name that `•index` draws, where calls on single cells would each draw their own (`transform::Levels::keep_fresh`).
+        if session().holds_fresh(&value) { return Err(Stop::new(level, Cause::Effect).into()); }
+        Ok(value)
+    };
+    let (level, called) = match entry {
+        Entry::Begin => session().with_level(crate::transform::Kind::batched(frame.clone(), itemwise), |level| (level, call(level))),
+        Entry::Widen { level, .. } => (*level, session().widened(frame, || call(*level))),
+    };
+    match called {
+        Ok(value) => whole_over(value, level, frame).ok_or(Ended::Fell("the result")),
+        Err(e) => Err(match e.kind {
+            ErrorKind::Stop(stop) if stop.level() == level => Ended::Stopped(stop, None), _ if e.kind.is_control() => Ended::Passed(e), _ => Ended::Failed(e)
+        }),
+    }
 }
 
 /// `whole`, whose first `axes` axes are its frame, laid over `frame`, which starts with those axes, as leading-axis agreement lays it: repeated along `frame`'s further axes, or `whole` itself where its frame is `frame`.
@@ -584,7 +607,8 @@ pub(crate) fn cohorts<K: Ord>(
         let mut values = vec![Value::integer(0); count];
         for positions in cohorts.into_values() {
             let frame = Layout::from([positions.len()]);
-            let sides = arguments(&positions, &frame).and_then(|a| a.each(|a| side(a, &Entry::Begin, &frame))).ok_or(Ended::Fell("a cohort's arguments"))?;
+            let sides = arguments(&positions, &frame).ok_or(Ended::Fell("a cohort's arguments"))?.try_map(|a| side(a, &Entry::Begin, &frame))
+                .map_err(|_| Ended::Fell("a cohort's arguments"))?;
             let whole = run(operand, &sides, &frame, &Entry::Begin, false, span)?;
             let cells = whole.cells(whole.shape().len() - 1).map_err(|_| Ended::Fell("a cohort's result"))?;
             for (i, position) in positions.into_iter().enumerate() {
@@ -628,27 +652,6 @@ fn ragged(operand: &Function, arguments: Arguments, layout: &Layout, span: &Span
         })
     })
 }
-/// One batched run of `operand` on the cells that `frame` lays out, entered by `entry`, with a batch of the cells of each batched side, and each constant as it is. It gives the whole of the cells' results (`whole_over`).
-fn run(operand: &Function, sides: &Arguments<Side>, frame: &Layout, entry: &Entry, itemwise: bool, span: &Span) -> Result<Value, Ended> {
-    let call = |level: u64| -> Result<Value, Error> {
-        let wrapped = |side: &Side| match side { Side::Batched(v) => batch(level, v.clone(), frame.shape().len()), Side::Constant(c) => c.clone() };
-        let value = operand.call_array(sides.left.as_ref().map(&wrapped).as_ref(), &wrapped(&sides.right), span)?;
-        // The run's cells share each name that `•index` draws, where calls on single cells would each draw their own (`transform::Levels::keep_fresh`).
-        if session().holds_fresh(&value) { return Err(Stop::new(level, Cause::Effect).into()); }
-        Ok(value)
-    };
-    let (level, called) = match entry {
-        Entry::Begin => session().with_level(crate::transform::Kind::batched(frame.clone(), itemwise), |level| (level, call(level))),
-        Entry::Widen { level, .. } => (*level, session().widened(frame, || call(*level))),
-    };
-    match called {
-        Ok(value) => whole_over(value, level, frame).ok_or(Ended::Fell("the result")),
-        Err(e) => Err(match e.kind {
-            ErrorKind::Stop(stop) if stop.level() == level => Ended::Stopped(stop, None), _ if e.kind.is_control() => Ended::Passed(e), _ => Ended::Failed(e)
-        }),
-    }
-}
-
 /// The whole of the cells' results from batched runs of `operand` on successive chunks of `chunk` cells of the frame that `frame` lays out, each run on its chunk's cells of the batched sides. The chunks' results join as the run over cells assembles its cells' results (`Widening::Items`). Each generator first gets back its state from before the try, so the chunks draw what one run on all the cells would draw.
 fn chunked(operand: &Function, sides: &Arguments<Side>, frame: &Layout, chunk: usize, span: &Span) -> Result<Value, Ended> {
     crate::distribution::settle(&session().drawn, true);
@@ -668,7 +671,7 @@ fn chunked(operand: &Function, sides: &Arguments<Side>, frame: &Layout, chunk: u
             Side::Constant(c) => Side::Constant(c.clone()),
         };
         let sides = Arguments { left: sides.left.as_ref().map(&slice), right: slice(&sides.right) };
-        wholes.push(run(operand, &sides, &Layout::from(vec![len]), &Entry::Begin, true, span)?);
+        wholes.push(run(operand, &sides, &Layout::from([len]), &Entry::Begin, true, span)?);
     }
     let cell = wholes[0].layout().axes(1..wholes[0].shape().len());
     if wholes.iter().any(|w| w.layout().axes(1..w.shape().len()) != cell) { return Err(Ended::Fell("the result")); }
@@ -703,11 +706,11 @@ pub(crate) fn tried(
     // The run's frame has no axis names. Every argument is laid over the frame already, so names stay on cell axes, which pair by name as separate calls on cells pair them. The result gets the frame's names back.
     let unnamed = if layout.has_names() { Cow::Owned(layout.clone().inherit_names(Vec::new())) } else { Cow::Borrowed(layout) };
     let run_frame = match &entry { Entry::Begin => unnamed, Entry::Widen { outer, .. } => Cow::Owned(outer.concat(&unnamed)) };
-    let Some(sides) = arguments.each(|a| side(a, &entry, &run_frame)) else { return declined("an argument that isn't compact") };
+    let sides = match arguments.try_map(|a| side(a, &entry, &run_frame)) { Ok(sides) => sides, Err(reason) => return declined(reason) };
     let signature = |with_frame: bool| signature(&sides, run_frame.shape(), with_frame);
     if memory != NOTHING && memory & !CAUSE == signature(memory & 1 == 1) { return fell_back(Earlier::of(memory), cells); }
     let mut ran = run(operand, &sides, &run_frame, &entry, true, span);
-    if let Entry::Begin = entry {
+    if matches!(entry, Entry::Begin) {
         while let Err(Ended::Stopped(stop, _)) = &ran && let Some(chunk) = stop.chunk() { ran = chunked(operand, &sides, layout, chunk, span); }
         crate::distribution::settle(&session().drawn, ran.is_err());
     }

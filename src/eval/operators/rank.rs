@@ -124,7 +124,7 @@ fn vector_product(f: Primitive, g: Primitive, x: &Value, y: &Value, span: &Span)
 fn cell_rule(f: &Function, y: &Value, k: usize, span: &Span) -> Option<Result<Value, Error>> {
     use {crate::primitive::CellRule, FunctionNode as N, Operand::{Function as F, Value as V}, OperatorKind::{Atop, Axis, Before}};
     match f.node() {
-        N::Primitive(p) => primitive_cells(*p, None, y, k, span),
+        _ if let Some(p) = f.primitive_for(false) => primitive_cells(p, None, y, k, span),
         N::Fold(g, kind) => folded_cells(pervasive_primitive(g, true)?, *kind, &[kind.default_axis(k)], None, y, k, span),
         N::Composed(Before, [V(a), F(g)]) => primitive_cells(g.dyadic_primitive()?, Some(a), y, k, span),
         N::Composed(Axis, [F(g), V(spec)]) if spec.keys(0).is_none() => {

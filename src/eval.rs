@@ -301,7 +301,7 @@ impl Function {
                     crate::primitive::Marked::Primitive(p) => Some(p), crate::primitive::Marked::Arguments(_) => None
                 }
             }
-            FunctionNode::Inverse(g) if dyadic => g.primitive_for(true)?.left_inverse(),
+            FunctionNode::Inverse(g) => { let p = g.primitive_for(dyadic)?; if dyadic { p.left_inverse() } else { p.monadic_inverse() } }
             _ => None,
         }
     }

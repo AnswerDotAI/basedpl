@@ -399,3 +399,33 @@ fn compiled_stages_match_interpreted_plus_1() { compiled_stages_match_interprete
 fn compiled_stages_match_interpreted_plus_7() { compiled_stages_match_interpreted(7) }
 #[test]
 fn compiled_stages_match_interpreted_plus_37() { compiled_stages_match_interpreted(37) }
+
+/// Narrow Boolean counts flush across `Read::Runs` segments and large blocks without lane overflow, and non-Bool conversions to `Ty::Bool` are rejected.
+#[test]
+fn bool_count_runs_and_validation() {
+    let eq_count = |ty, read| {
+        Kernel { inputs: vec![Input::Array(ty, read), Input::Scalar(ty)],
+            steps: vec![Step { op: Op::Compare(Cmp::Eq), ty: Ty::Bool, x: Value::Input(0), y: Some(Value::Input(1)) }], stores: vec![],
+            folds: vec![(Fold::Sum, 0)] }.compile().unwrap()
+    };
+    let (len, runs, src, starts, mut totals) = (16, 256, vec![7u8; 16], vec![0usize; 256], [0u64]);
+    let n = len * runs;
+    unsafe {
+        eq_count(Ty::U8, Read::Runs(Within::Forward)).run(n, n, &[src.as_ptr(), starts.as_ptr().cast()], &[7, len as u64, len as u64], &[], &mut totals);
+    }
+    assert_eq!(totals, [n as u64]);
+
+    let big_u8: Vec<u8> = (0..20_003).map(|i| u8::from(i % 7 != 0)).collect();
+    unsafe { eq_count(Ty::U8, Read::Forward).run(big_u8.len(), big_u8.len(), &[big_u8.as_ptr()], &[1], &[], &mut totals) };
+    assert_eq!(totals, [big_u8.iter().filter(|&&b| b == 1).count() as u64]);
+
+    let big_i16 = vec![3i16; 600_005];
+    unsafe { eq_count(Ty::I16, Read::Forward).run(big_i16.len(), big_i16.len(), &[big_i16.as_ptr().cast()], &[3], &[], &mut totals) };
+    assert_eq!(totals, [big_i16.len() as u64]);
+
+    let conv = |from| {
+        Kernel { inputs: vec![Input::Array(from, Read::Forward)], steps: vec![Step { op: Op::Convert, ty: Ty::Bool, x: Value::Input(0), y: None }],
+            stores: vec![0], folds: vec![] }.check()
+    };
+    assert!(conv(Ty::U8).is_err() && conv(Ty::Bool).is_ok());
+}

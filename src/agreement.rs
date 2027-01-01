@@ -71,8 +71,8 @@ pub(crate) fn laid_cells(value: &Value, rank: usize, mapping: &Mapping, frame: &
     let n = value.shape().len();
     let layout = frame.concat(&value.layout().axes(n - rank..n));
     if value.is_atom() { generated_len(layout.shape())?; return Ok(layout.filled(value)); }
-    // A value whose frame is `frame` already holds each cell where the mapping reads it.
-    if *value.layout().axes(0..n - rank) == **frame { return value.relaid(layout); }
+    // A value whose frame maps in order over `frame` already holds each cell where the mapping reads it.
+    if mapping.in_order(crate::array::count(&value.shape()[..n - rank]), frame.shape()) { return value.relaid(layout); }
     crate::fusion::copied(value, layout, &Mapping::Steps { base: 0, steps: broadcast_tables(mapping, frame.shape(), &value.shape()[n - rank..]) }, None)
 }
 
